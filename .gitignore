@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+mobile-android/node_modules/
+mobile-android/android/
+google-services.json
+*firebase-adminsdk*.json
+gs_b64.txt
+fcm_b64.txt

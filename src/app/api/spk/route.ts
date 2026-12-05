@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { notifyNewSpk } from '@/lib/notify';
 
 function parseDateParam(raw: string | null): string | null {
   if (!raw) return null;
@@ -125,7 +126,24 @@ export async function POST(req: NextRequest) {
       RETURNING *
     `;
 
-    return NextResponse.json({ success: true, spk: inserted[0] });
+    const createdSpk = inserted[0];
+    let notified = false;
+    if (createdSpk) {
+      notified = await notifyNewSpk({
+        no_spk: createdSpk.no_spk,
+        tanggal,
+        jam_kejadian,
+        departemen,
+        shift,
+        requester,
+        equipment,
+        sub_equipment: sub_equipment || 'UMUM / SELURUH MESIN',
+        kondisi_mesin_saat_lapor,
+        masalah,
+      });
+    }
+
+    return NextResponse.json({ success: true, spk: createdSpk, notified });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal menyimpan SPK';
     return NextResponse.json({ error: message }, { status: 500 });

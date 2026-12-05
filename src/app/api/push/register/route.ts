@@ -1,0 +1,48 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { sql } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
+
+export async function POST(req: NextRequest) {
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const token = String(body?.token || '').trim();
+    const platform = String(body?.platform || 'android').trim().slice(0, 20);
+
+    if (!token || token.length < 20) {
+      return NextResponse.json({ error: 'Token perangkat tidak valid.' }, { status: 400 });
+    }
+
+    await sql`
+      INSERT INTO device_push_tokens (id_teknisi, fcm_token, platform, updated_at)
+      VALUES (${user.id_teknisi}, ${token}, ${platform}, NOW())
+      ON CONFLICT (fcm_token)
+      DO UPDATE SET
+        id_teknisi = EXCLUDED.id_teknisi,
+        platform = EXCLUDED.platform,
+        updated_at = NOW()
+    `;
+
+    return NextResponse.json({ success: true });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Gagal menyimpan token push';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const token = String(body?.token || '').trim();
+    if (token) {
+      await sql`DELETE FROM device_push_tokens WHERE fcm_token = ${token}`;
+    }
+    return NextResponse.json({ success: true });
+  } catch {
+    return NextResponse.json({ success: false }, { status: 500 });
+  }
+}

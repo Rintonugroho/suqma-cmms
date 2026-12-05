@@ -1,0 +1,17 @@
+{
+  "appId": "com.suqma.cmms",
+  "appName": "SUQMA CMMS",
+  "webDir": "www",
+  "server": {
+    "url": "https://suqma-cmms-ss1p.vercel.app/dashboard",
+    "cleartext": false,
+    "allowNavigation": [
+      "suqma-cmms-ss1p.vercel.app"
+    ]
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

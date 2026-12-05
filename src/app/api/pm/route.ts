@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { notifyNewSpk } from '@/lib/notify';
 
 export async function GET(req: NextRequest) {
   try {
@@ -14,7 +15,6 @@ export async function GET(req: NextRequest) {
     const requestedPic = searchParams.get('pic') || 'ALL';
     const freq = searchParams.get('freq') || 'NON_HARIAN';
 
-    // Teknisi non-Admin hanya boleh melihat jadwal PM miliknya sendiri
     const effectivePic = user.role_akses === 'ADMIN' ? requestedPic : user.nama_panggilan;
 
     const rows = await sql`
@@ -54,7 +54,6 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const { mode, id_jadwal, kode_equipment, new_pic, hasil, comment, create_spk_ng } = body;
 
-    // Mode Admin 1: Pindah PIC 1 item jadwal PM
     if (mode === 'REASSIGN_SINGLE') {
       if (user.role_akses !== 'ADMIN') {
         return NextResponse.json({ error: 'Hanya Admin yang dapat mengubah PIC PM.' }, { status: 403 });
@@ -67,7 +66,6 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: true, message: `PIC jadwal PM diubah ke ${new_pic}.` });
     }
 
-    // Mode Admin 2: Pindah PIC 1 Equipment secara massal (master_task_list + seluruh jadwal Open)
     if (mode === 'REASSIGN_EQUIPMENT') {
       if (user.role_akses !== 'ADMIN') {
         return NextResponse.json({ error: 'Hanya Admin yang dapat mengalokasikan PIC mesin.' }, { status: 403 });
@@ -95,7 +93,6 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    // Mode Default: Eksekusi Checklist PM (OK / NG)
     const updated = await sql`
       UPDATE jadwal_pm
       SET
@@ -114,6 +111,9 @@ export async function PATCH(req: NextRequest) {
     let createdSpk = null;
 
     if (hasil === 'NG' && create_spk_ng) {
+      const masalahText = `[TEMUAN NG PM ${pmRow.kode_task}] ${pmRow.maintenance_task} | Catatan: ${comment || '-'}`;
+      const requesterText = `PM Inspection (${user.nama_panggilan})`;
+
       const spkRes = await sql`
         WITH next_num AS (
           SELECT COALESCE(MAX(no_spk), 0) + 1 AS next_no FROM spk_corrective
@@ -125,15 +125,31 @@ export async function PATCH(req: NextRequest) {
         )
         SELECT
           next_no, NOW(), '6. Maintenance', '1', CURRENT_DATE, LOCALTIME(0),
-          ${'PM Inspection (' + user.nama_panggilan + ')'},
+          ${requesterText},
           ${pmRow.grup_equipment}, ${pmRow.equipment}, ${pmRow.sub_equipment},
           ${pmRow.kode_sub_equipment}, 'RUNNING ABNORMAL / MASIH JALAN',
-          ${'[TEMUAN NG PM ' + pmRow.kode_task + '] ' + pmRow.maintenance_task + ' | Catatan: ' + (comment || '-')},
+          ${masalahText},
           ${user.nama_panggilan}, 'OPEN', 'CORRECTIVE'
         FROM next_num
-        RETURNING no_spk
+        RETURNING no_spk, tanggal, jam_kejadian
       `;
-      createdSpk = spkRes[0]?.no_spk;
+      const spkRow = spkRes[0];
+      createdSpk = spkRow?.no_spk;
+
+      if (spkRow) {
+        await notifyNewSpk({
+          no_spk: spkRow.no_spk,
+          tanggal: spkRow.tanggal,
+          jam_kejadian: spkRow.jam_kejadian,
+          departemen: '6. Maintenance',
+          shift: '1',
+          requester: requesterText,
+          equipment: pmRow.equipment,
+          sub_equipment: pmRow.sub_equipment,
+          kondisi_mesin_saat_lapor: 'RUNNING ABNORMAL / MASIH JALAN',
+          masalah: masalahText,
+        });
+      }
     }
 
     return NextResponse.json({ success: true, pm: pmRow, escalatedNoSpk: createdSpk });

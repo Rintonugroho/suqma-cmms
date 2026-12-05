@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import NativePushBridge from '@/components/NativePushBridge';
 import PmExcelImporter from '@/components/PmExcelImporter';
 
 interface SessionUser {
@@ -873,6 +874,13 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
+      <NativePushBridge
+        userId={currentUser.id_teknisi}
+        onPushReceived={(title) => {
+          setBanner(title);
+          loadSpk();
+        }}
+      />
       <header className="bg-slate-900 px-4 py-4 text-white shadow">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <div>
