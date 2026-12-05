@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import PmExcelImporter from '@/components/PmExcelImporter';
 
 interface SessionUser {
   id_teknisi: number;
@@ -114,6 +115,9 @@ export default function DashboardPage() {
   const [spkList, setSpkList] = useState<SpkItem[]>([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [spkScope, setSpkScope] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('MINE');
+  const [spkFromDate, setSpkFromDate] = useState('');
+  const [spkToDate, setSpkToDate] = useState('');
+  const [exportingSpk, setExportingSpk] = useState(false);
   const [editingSpk, setEditingSpk] = useState<SpkItem | null>(null);
 
   // Modal Update SPK
@@ -184,11 +188,18 @@ export default function DashboardPage() {
 
   const loadSpk = useCallback(async () => {
     setLoadingData(true);
-    const res = await fetch(`/api/spk?status=${statusFilter}&scope=${spkScope}`);
+    const params = new URLSearchParams({
+      status: statusFilter,
+      scope: spkScope,
+    });
+    if (spkFromDate) params.set('from', spkFromDate);
+    if (spkToDate) params.set('to', spkToDate);
+
+    const res = await fetch(`/api/spk?${params.toString()}`);
     const d = await res.json();
     setSpkList(d.data || []);
     setLoadingData(false);
-  }, [statusFilter, spkScope]);
+  }, [statusFilter, spkScope, spkFromDate, spkToDate]);
 
   const loadPm = useCallback(async () => {
     setLoadingData(true);
@@ -207,7 +218,6 @@ export default function DashboardPage() {
       setPendingRegs(regs);
       setAdminUsers(users);
 
-      // Otomatis sarankan pencocokan nama jika mirip dengan master_teknisi yang belum punya akun
       const available = users.filter((u) => !u.username || u.status_akun === 'BELUM_DAFTAR');
       setLinkChoices((prev) => {
         const next = { ...prev };
@@ -245,6 +255,42 @@ export default function DashboardPage() {
       loadPm();
     }
   }, [currentUser, tab, loadPm]);
+
+  async function handleExportSpkExcel() {
+    setExportingSpk(true);
+    try {
+      const params = new URLSearchParams({
+        status: statusFilter,
+        scope: spkScope,
+      });
+      if (spkFromDate) params.set('from', spkFromDate);
+      if (spkToDate) params.set('to', spkToDate);
+
+      const res = await fetch(`/api/spk/export?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || 'Gagal mengunduh file Excel.');
+        return;
+      }
+
+      const blob = await res.blob();
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const match = disposition.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : `SUQMA_Work_Order_SPK.xlsx`;
+
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      setBanner(`File Excel "${filename}" berhasil diunduh.`);
+    } finally {
+      setExportingSpk(false);
+    }
+  }
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -907,7 +953,7 @@ export default function DashboardPage() {
 
         {tab === 'SPK' && (
           <>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
               <div className="flex flex-wrap gap-2">
                 {currentUser.role_akses === 'ADMIN' ? (
                   <>
@@ -956,6 +1002,47 @@ export default function DashboardPage() {
                     </button>
                   </>
                 )}
+              </div>
+
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500">Dari Tanggal</label>
+                  <input
+                    type="date"
+                    value={spkFromDate}
+                    onChange={(e) => setSpkFromDate(e.target.value)}
+                    className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500">Sampai Tanggal</label>
+                  <input
+                    type="date"
+                    value={spkToDate}
+                    onChange={(e) => setSpkToDate(e.target.value)}
+                    className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  />
+                </div>
+                {(spkFromDate || spkToDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpkFromDate('');
+                      setSpkToDate('');
+                    }}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleExportSpkExcel}
+                  disabled={exportingSpk}
+                  className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:bg-slate-400"
+                >
+                  {exportingSpk ? 'Menyiapkan Excel...' : 'Export Excel (.xlsx)'}
+                </button>
               </div>
             </div>
 
@@ -1108,6 +1195,16 @@ export default function DashboardPage() {
               </form>
             )}
 
+            {currentUser.role_akses === 'ADMIN' && (
+              <PmExcelImporter
+                onImported={(firstDate) => {
+                  if (firstDate) setPmDate(firstDate);
+                  loadPm();
+                }}
+                onBanner={(msg) => setBanner(msg)}
+              />
+            )}
+
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-4 shadow-sm">
               <div className="flex flex-wrap gap-3">
                 <div>
@@ -1248,7 +1345,7 @@ export default function DashboardPage() {
                   {pendingRegs.map((reg) => (
                     <div
                       key={reg.id_reg}
-                      className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 space-y-2.5"
+                      className="space-y-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3.5"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>

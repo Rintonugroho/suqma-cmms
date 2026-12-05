@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 
+function parseDateParam(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -12,6 +18,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const status = searchParams.get('status') || 'ALL';
     const scope = searchParams.get('scope') || (user.role_akses === 'ADMIN' ? 'ALL' : 'MINE');
+    const fromDate = parseDateParam(searchParams.get('from'));
+    const toDate = parseDateParam(searchParams.get('to'));
 
     let rows;
 
@@ -20,6 +28,8 @@ export async function GET(req: NextRequest) {
         SELECT *
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
+          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
         ORDER BY
           CASE UPPER(status)
             WHEN 'OPEN' THEN 1
@@ -31,22 +41,24 @@ export async function GET(req: NextRequest) {
         LIMIT 300
       `;
     } else if (scope === 'UNASSIGNED') {
-      // SPK Corrective baru dari operator yang belum diambil teknisi mana pun
       rows = await sql`
         SELECT *
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
+          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
           AND (teknisi IS NULL OR TRIM(teknisi) = '')
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         ORDER BY no_spk DESC
         LIMIT 200
       `;
     } else {
-      // Tugas milik user yang sedang login saja (mendukung format multi-teknisi dipisahkan koma)
       rows = await sql`
         SELECT *
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
+          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
           AND EXISTS (
             SELECT 1
             FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
