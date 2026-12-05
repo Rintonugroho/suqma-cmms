@@ -51,7 +51,7 @@ export default function DashboardPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [editingSpk, setEditingSpk] = useState<SpkItem | null>(null);
 
-  const [formTeknisi, setFormTeknisi] = useState('');
+  const [formTeknisiList, setFormTeknisiList] = useState<string[]>([]);
   const [formStatus, setFormStatus] = useState('IN PROGRESS');
   const [formAction, setFormAction] = useState('');
   const [formPart, setFormPart] = useState('');
@@ -104,8 +104,14 @@ export default function DashboardPage() {
     const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
       .toISOString()
       .slice(0, 16);
+    const existingTeknisi = item.teknisi
+      ? item.teknisi
+          .split(',')
+          .map((n) => n.trim())
+          .filter(Boolean)
+      : [];
     setEditingSpk(item);
-    setFormTeknisi(item.teknisi || '');
+    setFormTeknisiList(existingTeknisi);
     setFormStatus(item.status === 'OPEN' ? 'IN PROGRESS' : item.status);
     setFormAction(item.action || '');
     setFormPart(item.sparepart_dipakai || '');
@@ -113,15 +119,26 @@ export default function DashboardPage() {
     setFormEnd(nowLocal);
   }
 
+  function toggleTeknisi(nama: string) {
+    setFormTeknisiList((prev) =>
+      prev.includes(nama) ? prev.filter((item) => item !== nama) : [...prev, nama]
+    );
+  }
+
   async function saveSpkUpdate(e: React.FormEvent) {
     e.preventDefault();
     if (!editingSpk) return;
+    if (formTeknisiList.length === 0) {
+      alert('Pilih minimal 1 teknisi pelaksana.');
+      return;
+    }
+
     const res = await fetch(`/api/spk/${editingSpk.id_spk}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         pin,
-        teknisi: formTeknisi,
+        teknisi: formTeknisiList.join(', '),
         status: formStatus,
         action: formAction,
         sparepart_dipakai: formPart,
@@ -251,7 +268,10 @@ export default function DashboardPage() {
             >
               JADWAL PM (2027–2032)
             </button>
-            <Link href="/spk?from=dashboard" className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">
+            <Link
+              href="/spk?from=dashboard"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+            >
               + Buat SPK
             </Link>
           </div>
@@ -480,39 +500,55 @@ export default function DashboardPage() {
 
       {editingSpk && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form onSubmit={saveSpkUpdate} className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl space-y-3">
-            <h2 className="text-base font-bold">Update SPK #{editingSpk.no_spk} — {editingSpk.equipment}</h2>
+          <form
+            onSubmit={saveSpkUpdate}
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl space-y-3"
+          >
+            <h2 className="text-base font-bold">
+              Update SPK #{editingSpk.no_spk} — {editingSpk.equipment}
+            </h2>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold">Teknisi Pelaksana</label>
-                <select
-                  required
-                  value={formTeknisi}
-                  onChange={(e) => setFormTeknisi(e.target.value)}
-                  className="mt-1 w-full rounded-lg border p-2 text-xs bg-white"
-                >
-                  <option value="">-- Pilih Teknisi --</option>
-                  {teknisiList.map((t) => (
-                    <option key={t.nama_panggilan} value={t.nama_panggilan}>
+            <div>
+              <label className="block text-xs font-semibold">
+                Teknisi Pelaksana *{' '}
+                <span className="font-normal text-slate-500">
+                  ({formTeknisiList.length} dipilih — bisa lebih dari satu)
+                </span>
+              </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                {teknisiList.map((t) => {
+                  const selected = formTeknisiList.includes(t.nama_panggilan);
+                  return (
+                    <button
+                      key={t.nama_panggilan}
+                      type="button"
+                      onClick={() => toggleTeknisi(t.nama_panggilan)}
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                        selected
+                          ? 'border-sky-700 bg-sky-700 text-white shadow-sm'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {selected ? '✓ ' : '+ '}
                       {t.nama_panggilan}
-                    </option>
-                  ))}
-                </select>
+                    </button>
+                  );
+                })}
               </div>
-              <div>
-                <label className="block text-xs font-semibold">Status SPK</label>
-                <select
-                  value={formStatus}
-                  onChange={(e) => setFormStatus(e.target.value)}
-                  className="mt-1 w-full rounded-lg border p-2 text-xs bg-white"
-                >
-                  <option value="OPEN">OPEN</option>
-                  <option value="IN PROGRESS">IN PROGRESS</option>
-                  <option value="PENDING PART">PENDING PART</option>
-                  <option value="CLOSED">CLOSED (SELESAI)</option>
-                </select>
-              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold">Status SPK</label>
+              <select
+                value={formStatus}
+                onChange={(e) => setFormStatus(e.target.value)}
+                className="mt-1 w-full rounded-lg border p-2 text-xs bg-white"
+              >
+                <option value="OPEN">OPEN</option>
+                <option value="IN PROGRESS">IN PROGRESS</option>
+                <option value="PENDING PART">PENDING PART</option>
+                <option value="CLOSED">CLOSED (SELESAI)</option>
+              </select>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
