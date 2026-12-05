@@ -170,7 +170,6 @@ function SpkFormContent() {
                 <option value="1">Shift 1</option>
                 <option value="2">Shift 2</option>
                 <option value="3">Shift 3</option>
-                <option value="NS">Non-Shift (NS)</option>
               </select>
             </div>
           </div>
