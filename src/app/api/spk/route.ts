@@ -1,25 +1,68 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Silakan login terlebih dahulu.' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const status = searchParams.get('status') || 'ALL';
+    const scope = searchParams.get('scope') || (user.role_akses === 'ADMIN' ? 'ALL' : 'MINE');
 
-    const rows = await sql`
-      SELECT *
-      FROM spk_corrective
-      WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-      ORDER BY
-        CASE UPPER(status)
-          WHEN 'OPEN' THEN 1
-          WHEN 'IN PROGRESS' THEN 2
-          WHEN 'PENDING PART' THEN 3
-          ELSE 4
-        END,
-        no_spk DESC
-      LIMIT 300
-    `;
+    let rows;
+
+    if (user.role_akses === 'ADMIN' && scope === 'ALL') {
+      rows = await sql`
+        SELECT *
+        FROM spk_corrective
+        WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+        ORDER BY
+          CASE UPPER(status)
+            WHEN 'OPEN' THEN 1
+            WHEN 'IN PROGRESS' THEN 2
+            WHEN 'PENDING PART' THEN 3
+            ELSE 4
+          END,
+          no_spk DESC
+        LIMIT 300
+      `;
+    } else if (scope === 'UNASSIGNED') {
+      // SPK Corrective baru dari operator yang belum diambil teknisi mana pun
+      rows = await sql`
+        SELECT *
+        FROM spk_corrective
+        WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+          AND (teknisi IS NULL OR TRIM(teknisi) = '')
+          AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+        ORDER BY no_spk DESC
+        LIMIT 200
+      `;
+    } else {
+      // Tugas milik user yang sedang login saja (mendukung format multi-teknisi dipisahkan koma)
+      rows = await sql`
+        SELECT *
+        FROM spk_corrective
+        WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+          AND EXISTS (
+            SELECT 1
+            FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
+            WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+          )
+        ORDER BY
+          CASE UPPER(status)
+            WHEN 'OPEN' THEN 1
+            WHEN 'IN PROGRESS' THEN 2
+            WHEN 'PENDING PART' THEN 3
+            ELSE 4
+          END,
+          no_spk DESC
+        LIMIT 300
+      `;
+    }
 
     return NextResponse.json({ data: rows });
   } catch (error: unknown) {
@@ -57,36 +100,15 @@ export async function POST(req: NextRequest) {
         SELECT COALESCE(MAX(no_spk), 0) + 1 AS next_no FROM spk_corrective
       )
       INSERT INTO spk_corrective (
-        no_spk,
-        timestamp_input,
-        departemen,
-        shift,
-        tanggal,
-        jam_kejadian,
-        requester,
-        grup_equipment,
-        equipment,
-        sub_equipment,
-        kode_sub_equipment,
-        kondisi_mesin_saat_lapor,
-        masalah,
-        status
+        no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
+        requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
+        kondisi_mesin_saat_lapor, masalah, status
       )
       SELECT
-        next_no,
-        NOW(),
-        ${departemen},
-        ${shift},
-        ${tanggal},
-        ${jam_kejadian},
-        ${requester},
-        ${grup_equipment || ''},
-        ${equipment},
-        ${sub_equipment || 'UMUM / SELURUH MESIN'},
-        ${validSubKode},
-        ${kondisi_mesin_saat_lapor},
-        ${masalah},
-        'OPEN'
+        next_no, NOW(), ${departemen}, ${shift}, ${tanggal}, ${jam_kejadian},
+        ${requester}, ${grup_equipment || ''}, ${equipment},
+        ${sub_equipment || 'UMUM / SELURUH MESIN'}, ${validSubKode},
+        ${kondisi_mesin_saat_lapor}, ${masalah}, 'OPEN'
       FROM next_num
       RETURNING *
     `;

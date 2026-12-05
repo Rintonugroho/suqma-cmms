@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const secret = searchParams.get('secret') || req.headers.get('x-cron-secret');
-  const pin = searchParams.get('pin');
   const testDate = searchParams.get('date');
 
-  if (secret !== process.env.CRON_SECRET && pin !== process.env.MAINTENANCE_PIN) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const isCronValid = Boolean(secret && secret === process.env.CRON_SECRET);
+  if (!isCronValid) {
+    const user = await getSessionUser();
+    if (!user || user.role_akses !== 'ADMIN') {
+      return NextResponse.json({ error: 'Unauthorized (Khusus Admin / Cron)' }, { status: 401 });
+    }
   }
 
   try {

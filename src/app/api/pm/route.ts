@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Silakan login terlebih dahulu.' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const date = searchParams.get('date') || '2027-01-04';
-    const pic = searchParams.get('pic') || 'ALL';
+    const requestedPic = searchParams.get('pic') || 'ALL';
     const freq = searchParams.get('freq') || 'NON_HARIAN';
+
+    // Teknisi non-Admin hanya boleh melihat jadwal PM miliknya sendiri
+    const effectivePic = user.role_akses === 'ADMIN' ? requestedPic : user.nama_panggilan;
 
     const rows = await sql`
       SELECT
@@ -18,7 +27,7 @@ export async function GET(req: NextRequest) {
       FROM jadwal_pm j
       LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
       WHERE j.date = ${date}::date
-        AND (${pic} = 'ALL' OR j.responsible_party = ${pic})
+        AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
         AND (
           ${freq} = 'ALL'
           OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
@@ -37,26 +46,74 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { pin, id_jadwal, hasil, comment, teknisi, create_spk_ng } = body;
-
-    if (pin !== process.env.MAINTENANCE_PIN) {
-      return NextResponse.json({ error: 'PIN Maintenance salah.' }, { status: 401 });
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
     }
 
+    const body = await req.json();
+    const { mode, id_jadwal, kode_equipment, new_pic, hasil, comment, create_spk_ng } = body;
+
+    // Mode Admin 1: Pindah PIC 1 item jadwal PM
+    if (mode === 'REASSIGN_SINGLE') {
+      if (user.role_akses !== 'ADMIN') {
+        return NextResponse.json({ error: 'Hanya Admin yang dapat mengubah PIC PM.' }, { status: 403 });
+      }
+      await sql`
+        UPDATE jadwal_pm
+        SET responsible_party = ${String(new_pic)}
+        WHERE id_jadwal = ${Number(id_jadwal)}
+      `;
+      return NextResponse.json({ success: true, message: `PIC jadwal PM diubah ke ${new_pic}.` });
+    }
+
+    // Mode Admin 2: Pindah PIC 1 Equipment secara massal (master_task_list + seluruh jadwal Open)
+    if (mode === 'REASSIGN_EQUIPMENT') {
+      if (user.role_akses !== 'ADMIN') {
+        return NextResponse.json({ error: 'Hanya Admin yang dapat mengalokasikan PIC mesin.' }, { status: 403 });
+      }
+      if (!kode_equipment || !new_pic) {
+        return NextResponse.json({ error: 'Pilih equipment dan teknisi PIC tujuan.' }, { status: 400 });
+      }
+
+      await sql`
+        UPDATE master_task_list
+        SET pelaksana_usulan = ${String(new_pic)}
+        WHERE kode_equipment = ${String(kode_equipment)}
+      `;
+      const updatedJadwal = await sql`
+        UPDATE jadwal_pm
+        SET responsible_party = ${String(new_pic)}
+        WHERE kode_equipment = ${String(kode_equipment)}
+          AND LOWER(TRIM(COALESCE(status, 'open'))) = 'open'
+        RETURNING id_jadwal
+      `;
+
+      return NextResponse.json({
+        success: true,
+        message: `PIC mesin ${kode_equipment} berhasil diubah ke ${new_pic} (${updatedJadwal.length} jadwal Open diperbarui).`,
+      });
+    }
+
+    // Mode Default: Eksekusi Checklist PM (OK / NG)
     const updated = await sql`
       UPDATE jadwal_pm
       SET
         status = ${hasil === 'NG' ? 'NG - Escalated' : 'Closed'},
-        comment = ${comment || null}
+        comment = ${comment ? `[${user.nama_panggilan}] ${comment}` : `[${user.nama_panggilan}] OK`}
       WHERE id_jadwal = ${Number(id_jadwal)}
+        AND (${user.role_akses === 'ADMIN'} OR responsible_party = ${user.nama_panggilan})
       RETURNING *
     `;
 
     const pmRow = updated[0];
+    if (!pmRow) {
+      return NextResponse.json({ error: 'Jadwal PM tidak ditemukan atau bukan tugas Anda.' }, { status: 403 });
+    }
+
     let createdSpk = null;
 
-    if (hasil === 'NG' && create_spk_ng && pmRow) {
+    if (hasil === 'NG' && create_spk_ng) {
       const spkRes = await sql`
         WITH next_num AS (
           SELECT COALESCE(MAX(no_spk), 0) + 1 AS next_no FROM spk_corrective
@@ -67,12 +124,12 @@ export async function PATCH(req: NextRequest) {
           kondisi_mesin_saat_lapor, masalah, teknisi, status, jenis_spk
         )
         SELECT
-          next_no, NOW(), '6. Maintenance', 'NS', CURRENT_DATE, LOCALTIME(0),
-          ${'PM Inspection (' + (teknisi || pmRow.responsible_party) + ')'},
+          next_no, NOW(), '6. Maintenance', '1', CURRENT_DATE, LOCALTIME(0),
+          ${'PM Inspection (' + user.nama_panggilan + ')'},
           ${pmRow.grup_equipment}, ${pmRow.equipment}, ${pmRow.sub_equipment},
           ${pmRow.kode_sub_equipment}, 'RUNNING ABNORMAL / MASIH JALAN',
           ${'[TEMUAN NG PM ' + pmRow.kode_task + '] ' + pmRow.maintenance_task + ' | Catatan: ' + (comment || '-')},
-          ${teknisi || pmRow.responsible_party}, 'OPEN', 'CORRECTIVE'
+          ${user.nama_panggilan}, 'OPEN', 'CORRECTIVE'
         FROM next_num
         RETURNING no_spk
       `;

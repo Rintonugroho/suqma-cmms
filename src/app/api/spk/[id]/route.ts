@@ -1,17 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
 
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+
     const { id } = await params;
     const idSpk = Number(id);
     const body = await req.json();
 
     const {
-      pin,
       teknisi,
       action,
       sparepart_dipakai,
@@ -22,10 +27,6 @@ export async function PATCH(
       waktu_datang_part,
       selesai_pasang_part,
     } = body;
-
-    if (pin !== process.env.MAINTENANCE_PIN) {
-      return NextResponse.json({ error: 'PIN Maintenance salah.' }, { status: 401 });
-    }
 
     const startMs = start_perbaikan ? new Date(start_perbaikan).getTime() : 0;
     const endMs = selesai_perbaikan ? new Date(selesai_perbaikan).getTime() : 0;
@@ -43,7 +44,7 @@ export async function PATCH(
     const updated = await sql`
       UPDATE spk_corrective
       SET
-        teknisi = ${teknisi || null},
+        teknisi = ${teknisi || user.nama_panggilan},
         action = ${action || null},
         sparepart_dipakai = ${sparepart_dipakai || null},
         status = ${status || 'OPEN'},
