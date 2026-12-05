@@ -15,6 +15,7 @@ interface EquipRow {
 function SpkFormContent() {
   const searchParams = useSearchParams();
   const qrEquipCode = searchParams.get('eq')?.toUpperCase() || '';
+  const fromDashboard = searchParams.get('from') === 'dashboard';
 
   const [departemenList, setDepartemenList] = useState<{ nama_departemen: string }[]>([]);
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
@@ -120,9 +121,14 @@ function SpkFormContent() {
             <h1 className="text-lg font-bold">FORM REQUEST SPK MAINTENANCE</h1>
             <p className="text-xs text-sky-100">PT Summa Makmur Persada — Work Order Lapangan</p>
           </div>
-          <Link href="/" className="rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold hover:bg-sky-900">
-            Menu
-          </Link>
+          {fromDashboard && (
+            <Link
+              href="/dashboard"
+              className="rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold hover:bg-sky-900"
+            >
+              &larr; Dashboard
+            </Link>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">

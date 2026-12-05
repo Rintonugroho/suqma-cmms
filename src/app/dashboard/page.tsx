@@ -215,7 +215,7 @@ export default function DashboardPage() {
             MASUK DASHBOARD
           </button>
           <Link href="/" className="mt-3 block text-center text-xs text-slate-400 hover:underline">
-            &larr; Kembali ke Menu Utama
+            &larr; Kembali ke Form SPK
           </Link>
         </form>
       </main>
@@ -251,7 +251,7 @@ export default function DashboardPage() {
             >
               JADWAL PM (2027–2032)
             </button>
-            <Link href="/spk" className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">
+            <Link href="/spk?from=dashboard" className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">
               + Buat SPK
             </Link>
           </div>
