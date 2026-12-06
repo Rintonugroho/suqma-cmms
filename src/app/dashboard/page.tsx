@@ -150,7 +150,11 @@ export default function DashboardPage() {
   const [formEnd, setFormEnd] = useState('');
 
   // PM state
-  const [pmDate, setPmDate] = useState(() => getTodayWib());
+  const [pmDate, setPmDate] = useState('');
+
+  useEffect(() => {
+    setPmDate(getTodayWib());
+  }, []);
   const [pmDays, setPmDays] = useState<number>(3);
   const [pmPic, setPmPic] = useState('ALL');
   const [pmFreq, setPmFreq] = useState('SMART_UPCOMING');
@@ -224,6 +228,7 @@ export default function DashboardPage() {
   }, [statusFilter, spkScope, spkFromDate, spkToDate]);
 
   const loadPm = useCallback(async () => {
+    if (!pmDate) return;
     setLoadingData(true);
     const res = await fetch(
       `/api/pm?date=${pmDate}&days=${pmDays}&pic=${encodeURIComponent(pmPic)}&freq=${pmFreq}`
