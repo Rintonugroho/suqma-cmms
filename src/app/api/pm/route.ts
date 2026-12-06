@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { notifyNewSpk } from '@/lib/notify';
+import { evaluatePdmValue, formatThresholdLabel } from '@/lib/pdm';
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,7 +24,11 @@ export async function GET(req: NextRequest) {
         j.kode_equipment, j.equipment, j.kode_sub_equipment, j.sub_equipment,
         j.kode_task, j.maintenance_task, j.frequency, j.kondisi_mesin,
         j.durasi_menit, j.responsible_party, j.comment, j.status,
-        t.metode_pemeriksaan, t.kriteria_standar
+        j.nilai_aktual, j.satuan_aktual, j.hasil_eval, j.executed_at, j.executed_by,
+        t.metode_pemeriksaan, t.kriteria_standar,
+        COALESCE(t.is_predictive, FALSE) AS is_predictive,
+        t.parameter_ukur, t.satuan_ukur,
+        t.batas_min, t.batas_warning, t.batas_max, t.aturan_eval
       FROM jadwal_pm j
       LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
       WHERE j.date = ${date}::date
@@ -52,7 +57,16 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { mode, id_jadwal, kode_equipment, new_pic, hasil, comment, create_spk_ng } = body;
+    const {
+      mode,
+      id_jadwal,
+      kode_equipment,
+      new_pic,
+      hasil,
+      comment,
+      create_spk_ng,
+      nilai_aktual,
+    } = body;
 
     if (mode === 'REASSIGN_SINGLE') {
       if (user.role_akses !== 'ADMIN') {
@@ -93,25 +107,94 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
+    // Ambil detail jadwal & threshold predictive dari master_task_list
+    const existingRows = await sql`
+      SELECT
+        j.*,
+        COALESCE(t.is_predictive, FALSE) AS is_predictive,
+        t.parameter_ukur, t.satuan_ukur,
+        t.batas_min, t.batas_warning, t.batas_max, t.aturan_eval
+      FROM jadwal_pm j
+      LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
+      WHERE j.id_jadwal = ${Number(id_jadwal)}
+        AND (${user.role_akses === 'ADMIN'} OR j.responsible_party = ${user.nama_panggilan})
+      LIMIT 1
+    `;
+
+    const existing = existingRows[0];
+    if (!existing) {
+      return NextResponse.json({ error: 'Jadwal PM tidak ditemukan atau bukan tugas Anda.' }, { status: 403 });
+    }
+
+    let numericValue: number | null = null;
+    let evalStatus: string | null = null;
+    let effectiveHasil = hasil === 'NG' ? 'NG' : 'OK';
+    const unit = existing.satuan_ukur ? String(existing.satuan_ukur) : null;
+
+    if (existing.is_predictive) {
+      const parsed =
+        nilai_aktual !== undefined && nilai_aktual !== null && String(nilai_aktual).trim() !== ''
+          ? Number(nilai_aktual)
+          : NaN;
+
+      if (!Number.isFinite(parsed)) {
+        return NextResponse.json(
+          {
+            error: `Task ini wajib diisi nilai ukur aktual (${existing.parameter_ukur || 'Angka'}${unit ? ' dalam ' + unit : ''}).`,
+          },
+          { status: 400 }
+        );
+      }
+
+      numericValue = parsed;
+      evalStatus = evaluatePdmValue(parsed, {
+        aturan_eval: existing.aturan_eval,
+        batas_min: existing.batas_min,
+        batas_warning: existing.batas_warning,
+        batas_max: existing.batas_max,
+        satuan_ukur: unit,
+      });
+
+      // Jika melewati batas NG, paksa status menjadi NG agar tidak bisa dicentang OK
+      if (evalStatus === 'NG') {
+        effectiveHasil = 'NG';
+      }
+    }
+
+    const measurementNote =
+      numericValue !== null
+        ? `Aktual: ${numericValue}${unit ? ' ' + unit : ''} (${evalStatus})`
+        : null;
+    const mergedComment = [
+      `[${user.nama_panggilan}]`,
+      measurementNote,
+      comment ? String(comment).trim() : effectiveHasil === 'OK' ? 'OK' : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
     const updated = await sql`
       UPDATE jadwal_pm
       SET
-        status = ${hasil === 'NG' ? 'NG - Escalated' : 'Closed'},
-        comment = ${comment ? `[${user.nama_panggilan}] ${comment}` : `[${user.nama_panggilan}] OK`}
+        status = ${effectiveHasil === 'NG' ? 'NG - Escalated' : 'Closed'},
+        comment = ${mergedComment},
+        nilai_aktual = ${numericValue},
+        satuan_aktual = ${unit},
+        hasil_eval = ${evalStatus},
+        executed_at = NOW(),
+        executed_by = ${user.nama_panggilan}
       WHERE id_jadwal = ${Number(id_jadwal)}
-        AND (${user.role_akses === 'ADMIN'} OR responsible_party = ${user.nama_panggilan})
       RETURNING *
     `;
 
     const pmRow = updated[0];
-    if (!pmRow) {
-      return NextResponse.json({ error: 'Jadwal PM tidak ditemukan atau bukan tugas Anda.' }, { status: 403 });
-    }
-
     let createdSpk = null;
 
-    if (hasil === 'NG' && create_spk_ng) {
-      const masalahText = `[TEMUAN NG PM ${pmRow.kode_task}] ${pmRow.maintenance_task} | Catatan: ${comment || '-'}`;
+    if (effectiveHasil === 'NG' && create_spk_ng) {
+      const thresholdSummary = existing.is_predictive
+        ? ` | ${measurementNote} | Standar: ${formatThresholdLabel(existing)}`
+        : '';
+      const masalahText = `[TEMUAN NG PM ${pmRow.kode_task}] ${pmRow.maintenance_task}${thresholdSummary} | Catatan: ${comment || '-'}`;
       const requesterText = `PM Inspection (${user.nama_panggilan})`;
 
       const spkRes = await sql`
@@ -152,7 +235,12 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, pm: pmRow, escalatedNoSpk: createdSpk });
+    return NextResponse.json({
+      success: true,
+      pm: pmRow,
+      evalStatus,
+      escalatedNoSpk: createdSpk,
+    });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal update PM';
     return NextResponse.json({ error: message }, { status: 500 });
