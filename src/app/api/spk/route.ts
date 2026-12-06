@@ -101,6 +101,13 @@ export async function POST(req: NextRequest) {
       masalah,
     } = body;
 
+    if (kondisi_mesin_saat_lapor === 'BREAKDOWN / STOP TOTAL') {
+      const stopTime = Date.parse(String(tanggal) + 'T' + String(jam_kejadian) + '+07:00');
+      if (!Number.isFinite(stopTime) || stopTime > Date.now()) {
+        return NextResponse.json({error: 'Waktu breakdown harus valid dan sudah terjadi (WIB).'}, {status: 400});
+      }
+    }
+
     if (!departemen || !tanggal || !jam_kejadian || !requester || !equipment || !masalah) {
       return NextResponse.json({ error: 'Semua kolom wajib harus diisi.' }, { status: 400 });
     }
@@ -115,13 +122,14 @@ export async function POST(req: NextRequest) {
       INSERT INTO spk_corrective (
         no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
         requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
-        kondisi_mesin_saat_lapor, masalah, status
+        kondisi_mesin_saat_lapor, masalah, status, stop_at
       )
       SELECT
         next_no, NOW(), ${departemen}, ${shift}, ${tanggal}, ${jam_kejadian},
         ${requester}, ${grup_equipment || ''}, ${equipment},
         ${sub_equipment || 'UMUM / SELURUH MESIN'}, ${validSubKode},
-        ${kondisi_mesin_saat_lapor}, ${masalah}, 'OPEN'
+        ${kondisi_mesin_saat_lapor}, ${masalah}, 'OPEN',
+        CASE WHEN ${kondisi_mesin_saat_lapor} = 'BREAKDOWN / STOP TOTAL' THEN (${tanggal}::date + ${jam_kejadian}::time) AT TIME ZONE 'Asia/Jakarta' END
       FROM next_num
       RETURNING *
     `;

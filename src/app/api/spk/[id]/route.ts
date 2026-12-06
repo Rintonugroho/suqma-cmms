@@ -42,9 +42,16 @@ export async function PATCH(
         : 0;
     const totalDowntimeMenit = waktuPerbaikanMenit + waktuPasangPartMenit;
 
+    const stop = body.stop_at || null;
+    const ready = body.ready_at || null;
+    if ([stop,ready].some(v => v && (typeof v !== 'string' || !Number.isFinite(Date.parse(v)) || Date.parse(v) > Date.now()))) {
+      return NextResponse.json({error:'Periksa waktu stop dan siap produksi.'},{status:400});
+    }
     const updated = await sql`
       UPDATE spk_corrective
       SET
+        stop_at = COALESCE(stop_at, ${stop}::timestamptz),
+        ready_at = COALESCE(ready_at, ${ready}::timestamptz),
         teknisi = ${teknisi || user.nama_panggilan},
         action = ${action || null},
         sparepart_dipakai = ${sparepart_dipakai || null},
@@ -58,10 +65,14 @@ export async function PATCH(
         total_waktu_pasang_part_menit = ${waktuPasangPartMenit},
         total_downtime_menit = ${totalDowntimeMenit}
       WHERE id_spk = ${idSpk}
+        AND (kondisi_mesin_saat_lapor = 'BREAKDOWN / STOP TOTAL' OR (${stop}::timestamptz IS NULL AND ${ready}::timestamptz IS NULL))
+        AND (COALESCE(ready_at,${ready}::timestamptz) IS NULL OR COALESCE(ready_at,${ready}::timestamptz) >= COALESCE(stop_at,${stop}::timestamptz))
+        AND (kondisi_mesin_saat_lapor IS DISTINCT FROM 'BREAKDOWN / STOP TOTAL' OR ${status || 'OPEN'} <> 'CLOSED' OR COALESCE(ready_at,${ready}::timestamptz) IS NOT NULL)
       RETURNING *
     `;
 
-    if (updated.length) await syncSpkBadges();
+    if (!updated.length) return NextResponse.json({error:'Periksa urutan waktu stop dan waktu siap produksi.'},{status:400});
+    await syncSpkBadges();
     return NextResponse.json({ success: true, spk: updated[0] });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memperbarui SPK';

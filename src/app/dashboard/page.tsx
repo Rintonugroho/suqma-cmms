@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import Availability from '@/components/Availability';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
 import PmNumericInput from '@/components/PmNumericInput';
 import PmTrendModal from '@/components/PmTrendModal';
@@ -54,6 +55,8 @@ interface EquipRow {
 }
 
 interface SpkItem {
+  stop_at?: string | null;
+  ready_at?: string | null;
   id_spk: number;
   no_spk: number;
   departemen: string;
@@ -128,7 +131,7 @@ export default function DashboardPage() {
   const [regSetupPin, setRegSetupPin] = useState('');
 
   // Dashboard state
-  const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS'>('PM');
+  const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS' | 'AVAILABILITY'>('PM');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showPmFilter, setShowPmFilter] = useState(false);
   const [teknisiList, setTeknisiList] = useState<{ nama_panggilan: string }[]>([]);
@@ -147,6 +150,8 @@ export default function DashboardPage() {
   const [formStatus, setFormStatus] = useState('IN PROGRESS');
   const [formAction, setFormAction] = useState('');
   const [formPart, setFormPart] = useState('');
+  const [stopWib,setStopWib]=useState('');
+  const [readyWib,setReadyWib]=useState('');
   const [formStart, setFormStart] = useState('');
   const [formEnd, setFormEnd] = useState('');
 
@@ -442,6 +447,9 @@ export default function DashboardPage() {
   }
 
   function openEditSpk(item: SpkItem) {
+    const wibInput = (value?: string | null) => value ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0,16) : '';
+    setStopWib(wibInput(item.stop_at));
+    setReadyWib(wibInput(item.ready_at));
     const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
       .toISOString()
       .slice(0, 16);
@@ -484,6 +492,8 @@ export default function DashboardPage() {
         status: formStatus,
         action: formAction,
         sparepart_dipakai: formPart,
+        stop_at: editingSpk.stop_at || (stopWib ? stopWib + ':00+07:00' : null),
+        ready_at: editingSpk.ready_at || (readyWib ? readyWib + ':00+07:00' : null),
         start_perbaikan: formStart,
         selesai_perbaikan: formStatus === 'CLOSED' ? formEnd : null,
       }),
@@ -1024,6 +1034,7 @@ export default function DashboardPage() {
           </div>
 
           <div className="hidden lg:flex items-center gap-2">
+                <button type="button" aria-pressed={tab === 'AVAILABILITY'} onClick={() => {setTab('AVAILABILITY');setSidebarOpen(false);}} className={`rounded-lg px-3 py-2 text-xs font-bold text-left ${tab==='AVAILABILITY'?'bg-sky-600 text-white':'bg-slate-800 text-slate-200'}`}>Analisis Maintenance</button>
             <button
               type="button"
               onClick={() => setTab("PM")}
@@ -1119,6 +1130,7 @@ export default function DashboardPage() {
               </div>
 
               <nav className="space-y-2">
+                <button type="button" aria-pressed={tab === 'AVAILABILITY'} onClick={() => {setTab('AVAILABILITY');setSidebarOpen(false);}} className={`rounded-lg px-3 py-2 text-xs font-bold text-left ${tab==='AVAILABILITY'?'bg-sky-600 text-white':'bg-slate-800 text-slate-200'}`}>Analisis Maintenance</button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1204,6 +1216,7 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {tab === 'AVAILABILITY' && <Availability />}
         {tab === 'SPK' && (
           <>
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
@@ -1854,7 +1867,11 @@ export default function DashboardPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold">Mulai Perbaikan</label>
+                {editingSpk.kondisi_mesin_saat_lapor === 'BREAKDOWN / STOP TOTAL' && <div className="mb-3 space-y-2">
+                    <label className="block text-xs font-semibold">Mesin stop sejak (WIB)<input type="datetime-local" className="mt-1 w-full rounded border p-2" value={stopWib} required disabled={!!editingSpk.stop_at} onChange={e=>setStopWib(e.target.value)} /></label>
+                    <label className="block text-xs font-semibold">Siap produksi kembali (WIB)<input type="datetime-local" className="mt-1 w-full rounded border p-2" value={readyWib} min={stopWib} required={formStatus==='CLOSED'} disabled={!!editingSpk.ready_at} onChange={e=>setReadyWib(e.target.value)} /></label>
+                  </div>}
+                  <label className="block text-xs font-semibold">Mulai Perbaikan</label>
                 <input
                   type="datetime-local"
                   value={formStart}
