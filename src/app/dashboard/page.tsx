@@ -3,6 +3,9 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import NativePushBridge from '@/components/NativePushBridge';
+import PmNumericInput from '@/components/PmNumericInput';
+import PmTrendModal from '@/components/PmTrendModal';
+import { evaluatePdmValue } from '@/lib/pdm';
 import PmExcelImporter from '@/components/PmExcelImporter';
 
 interface SessionUser {
@@ -84,10 +87,22 @@ interface PmItem {
   status: string;
   metode_pemeriksaan: string | null;
   kriteria_standar: string | null;
+  is_predictive?: boolean;
+  parameter_ukur?: string | null;
+  satuan_ukur?: string | null;
+  batas_min?: number | string | null;
+  batas_warning?: number | string | null;
+  batas_max?: number | string | null;
+  aturan_eval?: string | null;
+  nilai_aktual?: number | string | null;
+  satuan_aktual?: string | null;
+  hasil_eval?: string | null;
 }
 
 export default function DashboardPage() {
   const [authLoading, setAuthLoading] = useState(true);
+  const [pmNumericValues, setPmNumericValues] = useState<Record<string, string>>({});
+  const [trendKodeTask, setTrendKodeTask] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [hasAdmin, setHasAdmin] = useState(true);
   const [unregisteredList, setUnregisteredList] = useState<UnregisteredPerson[]>([]);
@@ -428,14 +443,37 @@ export default function DashboardPage() {
   }
 
   async function handlePmCheck(item: PmItem, hasil: 'OK' | 'NG') {
+    let finalHasil: 'OK' | 'NG' = hasil;
+    let numericVal: number | undefined = undefined;
+
+    if (item.is_predictive) {
+      const rawVal = (pmNumericValues[String(item.id_jadwal)] ?? '').trim();
+      const parsed = rawVal !== '' ? Number(rawVal) : NaN;
+      if (!Number.isFinite(parsed)) {
+        alert(
+          'Isi dulu Nilai Ukur Aktual (' + (item.parameter_ukur || 'Angka') + (item.satuan_ukur ? ' dalam ' + item.satuan_ukur : '') + ') pada kotak input sebelum menyimpan.'
+        );
+        return;
+      }
+      numericVal = parsed;
+      const autoEval = evaluatePdmValue(parsed, item);
+      if (autoEval === 'NG' && hasil === 'OK') {
+        const lanjutNg = confirm(
+          'Nilai ' + parsed + (item.satuan_ukur ? ' ' + item.satuan_ukur : '') + ' melewati ambang batas standar (Status Otomatis: NG).\nSimpan sebagai temuan NG?'
+        );
+        if (!lanjutNg) return;
+        finalHasil = 'NG';
+      }
+    }
+
     const catatan =
-      hasil === 'NG'
-        ? prompt(`Temuan NG pada ${item.equipment} (${item.kode_task}):`, 'Abnormal / perlu perbaikan')
+      finalHasil === 'NG'
+        ? prompt('Temuan NG pada ' + item.equipment + ' (' + item.kode_task + '):', 'Abnormal / perlu perbaikan')
         : 'Normal / OK';
-    if (hasil === 'NG' && !catatan) return;
+    if (finalHasil === 'NG' && !catatan) return;
 
     const buatSpk =
-      hasil === 'NG'
+      finalHasil === 'NG'
         ? confirm('Terbitkan SPK Corrective tindak lanjut otomatis dari temuan NG ini?')
         : false;
 
@@ -444,17 +482,24 @@ export default function DashboardPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id_jadwal: item.id_jadwal,
-        hasil,
+        hasil: finalHasil,
         comment: catatan,
         create_spk_ng: buatSpk,
+        ...(numericVal !== undefined ? { nilai_aktual: numericVal } : {}),
       }),
     });
     const d = await res.json();
     if (res.ok && d.success) {
+      setPmNumericValues((prev) => {
+        const next = { ...prev };
+        delete next[String(item.id_jadwal)];
+        return next;
+      });
+      const evalInfo = d.evalStatus ? ' [' + d.evalStatus + ']' : '';
       setBanner(
         d.escalatedNoSpk
-          ? `PM ${item.kode_task} ditandai NG & SPK #${d.escalatedNoSpk} otomatis terbit!`
-          : `Checklist ${item.kode_task} disimpan (${hasil}).`
+          ? 'PM ' + item.kode_task + ' ditandai NG' + evalInfo + ' & SPK #' + d.escalatedNoSpk + ' otomatis terbit!'
+          : 'Checklist ' + item.kode_task + ' disimpan (' + finalHasil + evalInfo + ').'
       );
       loadPm();
       if (d.escalatedNoSpk) loadSpk();
@@ -874,6 +919,7 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
+      <PmTrendModal kodeTask={trendKodeTask} onClose={() => setTrendKodeTask(null)} />
       <NativePushBridge
         userId={currentUser.id_teknisi}
         onPushReceived={(title) => {
@@ -1296,6 +1342,50 @@ export default function DashboardPage() {
                             <b>Standar:</b> {pm.kriteria_standar}
                           </p>
                         )}
+                {pm.is_predictive && (
+                  <div className="mt-2 space-y-2">
+                    {String(pm.status || '').toLowerCase() === 'open' ? (
+                      <PmNumericInput
+                        task={pm}
+                        value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
+                        onChange={(val) =>
+                          setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
+                        }
+                      />
+                    ) : (
+                      pm.nilai_aktual !== null &&
+                      pm.nilai_aktual !== undefined && (
+                        <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                          <span>
+                            Aktual: {pm.nilai_aktual} {pm.satuan_aktual || pm.satuan_ukur || ''}
+                          </span>
+                          {pm.hasil_eval && (
+                            <span
+                              className={
+                                pm.hasil_eval === 'NG'
+                                  ? 'text-red-600'
+                                  : pm.hasil_eval === 'WARNING'
+                                    ? 'text-amber-600'
+                                    : 'text-emerald-600'
+                              }
+                            >
+                              ({pm.hasil_eval})
+                            </span>
+                          )}
+                        </div>
+                      )
+                    )}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setTrendKodeTask(pm.kode_task)}
+                        className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-50"
+                      >
+                        Lihat Tren
+                      </button>
+                    </div>
+                  </div>
+                )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
