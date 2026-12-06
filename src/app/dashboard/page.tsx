@@ -6,6 +6,8 @@ import NativePushBridge from '@/components/NativePushBridge';
 import PmNumericInput from '@/components/PmNumericInput';
 import PmTrendModal from '@/components/PmTrendModal';
 import { evaluatePdmValue } from '@/lib/pdm';
+import LiveClock from '@/components/LiveClock';
+import { getMachineConditionVisual, getPmDayInfo, getTodayWib } from '@/lib/pmStatus';
 import PmExcelImporter from '@/components/PmExcelImporter';
 
 interface SessionUser {
@@ -96,6 +98,7 @@ interface PmItem {
   aturan_eval?: string | null;
   nilai_aktual?: number | string | null;
   satuan_aktual?: string | null;
+  kondisi_mesin?: string | null;
   hasil_eval?: string | null;
 }
 
@@ -125,7 +128,9 @@ export default function DashboardPage() {
   const [regSetupPin, setRegSetupPin] = useState('');
 
   // Dashboard state
-  const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS'>('SPK');
+  const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS'>('PM');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showPmFilter, setShowPmFilter] = useState(false);
   const [teknisiList, setTeknisiList] = useState<{ nama_panggilan: string }[]>([]);
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
   const [spkList, setSpkList] = useState<SpkItem[]>([]);
@@ -145,9 +150,10 @@ export default function DashboardPage() {
   const [formEnd, setFormEnd] = useState('');
 
   // PM state
-  const [pmDate, setPmDate] = useState('2027-01-04');
+  const [pmDate, setPmDate] = useState(() => getTodayWib());
+  const [pmDays, setPmDays] = useState<number>(3);
   const [pmPic, setPmPic] = useState('ALL');
-  const [pmFreq, setPmFreq] = useState('NON_HARIAN');
+  const [pmFreq, setPmFreq] = useState('SMART_UPCOMING');
   const [pmList, setPmList] = useState<PmItem[]>([]);
   const [reassignEquip, setReassignEquip] = useState('');
   const [reassignPic, setReassignPic] = useState('');
@@ -219,11 +225,13 @@ export default function DashboardPage() {
 
   const loadPm = useCallback(async () => {
     setLoadingData(true);
-    const res = await fetch(`/api/pm?date=${pmDate}&pic=${encodeURIComponent(pmPic)}&freq=${pmFreq}`);
+    const res = await fetch(
+      `/api/pm?date=${pmDate}&days=${pmDays}&pic=${encodeURIComponent(pmPic)}&freq=${pmFreq}`
+    );
     const d = await res.json();
     setPmList(d.data || []);
     setLoadingData(false);
-  }, [pmDate, pmPic, pmFreq]);
+  }, [pmDate, pmDays, pmPic, pmFreq]);
 
   const loadAdminUsers = useCallback(async () => {
     const res = await fetch('/api/admin/users');
@@ -443,6 +451,13 @@ export default function DashboardPage() {
   }
 
   async function handlePmCheck(item: PmItem, hasil: 'OK' | 'NG') {
+    const dayInfo = getPmDayInfo(item.date, pmDate);
+    if (dayInfo.isUpcoming) {
+      const lanjutAwal = confirm(
+        `Task ${item.kode_task} dijadwalkan untuk ${dayInfo.dayLabel} (${dayInfo.formattedDate}). Yakin ingin dikerjakan sekarang?`
+      );
+      if (!lanjutAwal) return;
+    }
     let finalHasil: 'OK' | 'NG' = hasil;
     let numericVal: number | undefined = undefined;
 
@@ -927,48 +942,64 @@ export default function DashboardPage() {
           loadSpk();
         }}
       />
-      <header className="bg-slate-900 px-4 py-4 text-white shadow">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base font-bold sm:text-lg">SUQMA CMMS — MAINTENANCE CONTROL</h1>
-            <p className="text-xs text-slate-300">
-              Login: <b>{currentUser.nama_panggilan}</b> ({currentUser.username}) •{' '}
-              <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                  currentUser.role_akses === 'ADMIN'
-                    ? 'bg-amber-500/20 text-amber-300'
-                    : 'bg-sky-500/20 text-sky-300'
-                }`}
-              >
-                {currentUser.role_akses}
-              </span>
-            </p>
+      <header className="sticky top-0 z-30 bg-slate-900 px-3 py-2.5 text-white shadow">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label="Buka atau tutup menu navigasi"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-lg font-bold text-white hover:bg-slate-700 lg:hidden"
+            >
+              {sidebarOpen ? "✕" : "☰"}
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold sm:text-base">
+                SUQMA CMMS <span className="hidden sm:inline">— MAINTENANCE CONTROL</span>
+              </h1>
+              <p className="truncate text-[11px] text-slate-300">
+                <b>{currentUser.nama_panggilan}</b> • {currentUser.role_akses}
+                {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab("SPK")}
+                    className="ml-2 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                  >
+                    SPK Open: {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length}
+                  </button>
+                )}
+              </p>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+
+          <div className="hidden lg:flex items-center gap-2">
             <button
-              onClick={() => setTab('SPK')}
+              type="button"
+              onClick={() => setTab("PM")}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                tab === 'SPK' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
+                tab === "PM" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >
-              {currentUser.role_akses === 'ADMIN' ? 'WORK ORDER (SPK)' : 'SPK TUGAS SAYA'}
+              {currentUser.role_akses === "ADMIN" ? "JADWAL PM" : "PM TUGAS SAYA"}
             </button>
             <button
-              onClick={() => setTab('PM')}
+              type="button"
+              onClick={() => setTab("SPK")}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                tab === 'PM' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
+                tab === "SPK" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >
-              {currentUser.role_akses === 'ADMIN' ? 'JADWAL PM' : 'PM TUGAS SAYA'}
+              {currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "SPK TUGAS SAYA"}
             </button>
-            {currentUser.role_akses === 'ADMIN' && (
+            {currentUser.role_akses === "ADMIN" && (
               <button
+                type="button"
                 onClick={() => {
-                  setTab('USERS');
+                  setTab("USERS");
                   loadAdminUsers();
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                  tab === 'USERS' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-300'
+                  tab === "USERS" ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                 }`}
               >
                 KELOLA AKUN
@@ -981,19 +1012,136 @@ export default function DashboardPage() {
             )}
             <Link
               href="/spk?from=dashboard"
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
             >
               + Buat SPK
             </Link>
             <button
+              type="button"
               onClick={handleLogout}
               className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
             >
               Keluar
             </button>
           </div>
+
+          <div className="shrink-0">
+            <LiveClock />
+          </div>
         </div>
       </header>
+
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px]"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[82vw] flex-col justify-between bg-slate-900 p-4 text-white shadow-2xl">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold">SUQMA CMMS</h2>
+                  <p className="text-[11px] text-slate-400">Maintenance Control</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-300"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="rounded-lg bg-slate-800/80 p-3 text-xs">
+                <p className="font-bold text-white">{currentUser.nama_panggilan}</p>
+                <p className="text-slate-400">{currentUser.username}</p>
+                <span
+                  className={`mt-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    currentUser.role_akses === "ADMIN"
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "bg-sky-500/20 text-sky-300"
+                  }`}
+                >
+                  {currentUser.role_akses}
+                </span>
+              </div>
+
+              <nav className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab("PM");
+                    setSidebarOpen(false);
+                  }}
+                  className={`w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
+                    tab === "PM" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  {currentUser.role_akses === "ADMIN" ? "JADWAL PM" : "PM TUGAS SAYA"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab("SPK");
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
+                    tab === "SPK" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  <span>{currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "SPK TUGAS SAYA"}</span>
+                  {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length > 0 && (
+                    <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] text-white">
+                      {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length}
+                    </span>
+                  )}
+                </button>
+                {currentUser.role_akses === "ADMIN" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("USERS");
+                      loadAdminUsers();
+                      setSidebarOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
+                      tab === "USERS" ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    <span>KELOLA AKUN</span>
+                    {pendingRegs.length > 0 && (
+                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] text-white">
+                        {pendingRegs.length}
+                      </span>
+                    )}
+                  </button>
+                )}
+              </nav>
+            </div>
+
+            <div className="space-y-2 border-t border-slate-800 pt-3">
+              <Link
+                href="/spk?from=dashboard"
+                onClick={() => setSidebarOpen(false)}
+                className="block w-full rounded-lg bg-emerald-600 px-3 py-2.5 text-center text-xs font-bold text-white"
+              >
+                + Buat SPK Baru
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  handleLogout();
+                }}
+                className="w-full rounded-lg border border-slate-600 px-3 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
+              >
+                Keluar
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
 
       <main className="mx-auto max-w-6xl p-4">
         {banner && (
@@ -1323,14 +1471,28 @@ export default function DashboardPage() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {pmList.map((pm) => (
-                  <div key={pm.id_jadwal} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                {pmList
+                  .map((pm) => ({
+                    pm,
+                    cond: getMachineConditionVisual(pm.kondisi_mesin),
+                    dayInfo: getPmDayInfo(pm.date, pmDate),
+                  }))
+                  .map(({ pm, cond, dayInfo }) => (
+                  <div key={pm.id_jadwal} className={`rounded-xl border p-4 shadow-sm ${cond.cardClass}`}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <span className="rounded bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-800">
-                          {pm.frequency}
-                        </span>
-                        <span className="ml-2 text-xs font-semibold text-slate-500">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${dayInfo.badgeClass}`}>
+                            {dayInfo.dayLabel} • {dayInfo.formattedDate}
+                          </span>
+                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${cond.badgeClass}`}>
+                            {cond.label}
+                          </span>
+                          <span className="rounded bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                            {pm.frequency}
+                          </span>
+                        </div>
+                        <span className="text-xs font-semibold text-slate-600">
                           {pm.kode_task} • PIC: <b>{pm.responsible_party}</b>
                         </span>
                         <h4 className="mt-1 text-sm font-bold">

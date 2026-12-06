@@ -4,6 +4,15 @@ import { getSessionUser } from '@/lib/auth';
 import { notifyNewSpk } from '@/lib/notify';
 import { evaluatePdmValue, formatThresholdLabel } from '@/lib/pdm';
 
+function getTodayWib(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -12,7 +21,10 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const date = searchParams.get('date') || '2027-01-04';
+    const date = searchParams.get('date') || getTodayWib();
+    const daysRaw = Number(searchParams.get('days') || '1');
+    const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.floor(daysRaw), 1), 7) : 1;
+    const endOffset = days - 1;
     const requestedPic = searchParams.get('pic') || 'ALL';
     const freq = searchParams.get('freq') || 'NON_HARIAN';
 
@@ -31,15 +43,25 @@ export async function GET(req: NextRequest) {
         t.batas_min, t.batas_warning, t.batas_max, t.aturan_eval
       FROM jadwal_pm j
       LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
-      WHERE j.date = ${date}::date
+      WHERE j.date >= ${date}::date
+        AND j.date <= (${date}::date + ${endOffset}::int)
         AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
         AND (
           ${freq} = 'ALL'
+          OR (${freq} = 'SMART_UPCOMING' AND (j.date = ${date}::date OR LOWER(j.frequency) <> 'harian'))
           OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
           OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
         )
-      ORDER BY j.kode_equipment, j.kode_task
-      LIMIT 400
+      ORDER BY
+        j.date ASC,
+        CASE
+          WHEN LOWER(COALESCE(j.kondisi_mesin, '')) ~ '(stop|shutdown|loto|off|mati)' THEN 0
+          WHEN LOWER(COALESCE(j.kondisi_mesin, '')) ~ '(standby|praoperasi|pra-operasi)' THEN 1
+          ELSE 2
+        END ASC,
+        j.kode_equipment ASC,
+        j.kode_task ASC
+      LIMIT 800
     `;
 
     return NextResponse.json({ data: rows });
@@ -107,7 +129,6 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    // Ambil detail jadwal & threshold predictive dari master_task_list
     const existingRows = await sql`
       SELECT
         j.*,
@@ -155,7 +176,6 @@ export async function PATCH(req: NextRequest) {
         satuan_ukur: unit,
       });
 
-      // Jika melewati batas NG, paksa status menjadi NG agar tidak bisa dicentang OK
       if (evalStatus === 'NG') {
         effectiveHasil = 'NG';
       }
