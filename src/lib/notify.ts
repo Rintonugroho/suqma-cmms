@@ -1,9 +1,11 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging, type SendResponse } from 'firebase-admin/messaging';
 import { sql } from '@/lib/db';
+import { getSpkBadges } from '@/lib/spkBadge';
 
 export interface SpkNotifyPayload {
   no_spk: number | string;
+  assignedTo?: string;
   tanggal?: unknown;
   jam_kejadian?: unknown;
   departemen?: string | null;
@@ -76,7 +78,7 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
       SELECT d.fcm_token
       FROM device_push_tokens d
       JOIN master_teknisi m ON m.id_teknisi = d.id_teknisi
-      WHERE m.status_akun = 'ACTIVE'
+      WHERE m.status_akun = 'ACTIVE' AND d.platform IS DISTINCT FROM 'android-spk-v2'
     `;
     const tokens = tokenRows.map((r) => String(r.fcm_token)).filter(Boolean);
     if (tokens.length === 0) return false;
@@ -132,12 +134,54 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
   }
 }
 
+// Send absolute snapshots. Each device accepts only its current user and newest revision.
+export async function syncSpkBadges(spk?: SpkNotifyPayload): Promise<boolean> {
+  try {
+    const messaging = getFirebaseMessaging();
+    if (!messaging) return false;
+    const badges = await getSpkBadges(null);
+    if (!badges.length) return false;
+    const byUser = new Map(badges.map(b => [b.userId, b]));
+    const devices = await sql`
+      SELECT d.id_teknisi, d.fcm_token FROM device_push_tokens d
+      JOIN master_teknisi m ON m.id_teknisi = d.id_teknisi
+      WHERE d.platform = 'android-spk-v2' AND m.status_akun = 'ACTIVE'
+    `;
+    const messages = devices.flatMap(d => {
+      const badge = byUser.get(Number(d.id_teknisi));
+      if (!badge) return [];
+      const relevant = spk && (!spk.assignedTo || spk.assignedTo.split(',').some(name => name.trim().toLowerCase() === badge.nickname.trim().toLowerCase()));
+      const breakdown = String(spk?.kondisi_mesin_saat_lapor || '').toUpperCase().includes('BREAKDOWN');
+      return [{ token: String(d.fcm_token), android: { priority: 'high' as const }, data: {
+        type: 'spk_badge', user: String(badge.userId), open: String(badge.open),
+        pending: String(badge.pending), revision: badge.revision,
+        title: relevant && spk ? (breakdown ? 'URGENT BREAKDOWN' : 'SPK Baru') + ' #' + spk.no_spk : '',
+        detail: relevant && spk ? [spk.equipment, spk.masalah].filter(Boolean).join(' · ').slice(0, 180) : '',
+      }}];
+    });
+    let sent = 0;
+    for (let start = 0; start < messages.length; start += 500) {
+      const batch = messages.slice(start, start + 500);
+      const response = await messaging.sendEach(batch);
+      sent += response.successCount;
+      const stale = response.responses.flatMap((r, i) =>
+        ['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(r.error?.code || '') ? [batch[i].token] : []);
+      if (stale.length) await sql`DELETE FROM device_push_tokens WHERE fcm_token = ANY(${stale}::text[])`;
+    }
+    return sent > 0;
+  } catch (error) {
+    console.error('Gagal sinkronisasi badge SPK:', error);
+    return false;
+  }
+}
+
 export async function notifyNewSpk(spk: SpkNotifyPayload): Promise<boolean> {
-  const [emailRes, pushRes] = await Promise.allSettled([
+  const [emailRes, pushRes, badgeRes] = await Promise.allSettled([
     sendEmailWebhook(spk),
     sendNativePush(spk),
+    syncSpkBadges(spk),
   ]);
   const emailOk = emailRes.status === 'fulfilled' && emailRes.value;
   const pushOk = pushRes.status === 'fulfilled' && pushRes.value;
-  return emailOk || pushOk;
+  return emailOk || pushOk || (badgeRes.status === 'fulfilled' && badgeRes.value);
 }

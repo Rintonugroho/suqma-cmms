@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { syncSpkBadges } from '@/lib/notify';
 import { getSessionUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
       ? await sql`SELECT generate_spk_pm_h3(${testDate}::date) AS created`
       : await sql`SELECT generate_spk_pm_h3() AS created`;
 
+    if (Number(res[0]?.created) > 0) await syncSpkBadges();
     return NextResponse.json({
       success: true,
       spk_pm_terbit: res[0]?.created ?? 0,

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import NativePushBridge from '@/components/NativePushBridge';
+import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
 import PmNumericInput from '@/components/PmNumericInput';
 import PmTrendModal from '@/components/PmTrendModal';
 import { evaluatePdmValue } from '@/lib/pdm';
@@ -134,6 +134,7 @@ export default function DashboardPage() {
   const [teknisiList, setTeknisiList] = useState<{ nama_panggilan: string }[]>([]);
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
   const [spkList, setSpkList] = useState<SpkItem[]>([]);
+  const [badge, setBadge] = useState<SpkBadge | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [spkScope, setSpkScope] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('MINE');
   const [spkFromDate, setSpkFromDate] = useState('');
@@ -186,6 +187,18 @@ export default function DashboardPage() {
     [adminUsers]
   );
 
+  const resetSpkFilters = useCallback((role: string) => {
+    setSpkScope(role === 'ADMIN' ? 'ALL' : 'UNASSIGNED');
+    setStatusFilter(role === 'ADMIN' ? 'ALL' : 'OPEN');
+    setSpkFromDate('');
+    setSpkToDate('');
+  }, []);
+
+  function openSpkMenu() {
+    if (currentUser && currentUser.role_akses !== 'ADMIN') resetSpkFilters(currentUser.role_akses);
+    setTab('SPK');
+  }
+
   const checkAuth = useCallback(async () => {
     setAuthLoading(true);
     try {
@@ -195,7 +208,7 @@ export default function DashboardPage() {
       setHasAdmin(Boolean(d.hasAdmin));
       setUnregisteredList(d.unregisteredList || []);
       if (d.user) {
-        setSpkScope(d.user.role_akses === 'ADMIN' ? 'ALL' : 'MINE');
+        resetSpkFilters(d.user.role_akses);
         setPmPic(d.user.role_akses === 'ADMIN' ? 'ALL' : d.user.nama_panggilan);
       } else if (!d.hasAdmin) {
         setAuthMode('REGISTER');
@@ -203,7 +216,7 @@ export default function DashboardPage() {
     } finally {
       setAuthLoading(false);
     }
-  }, []);
+  }, [resetSpkFilters]);
 
   const loadMaster = useCallback(async () => {
     const res = await fetch('/api/master');
@@ -226,6 +239,34 @@ export default function DashboardPage() {
     setSpkList(d.data || []);
     setLoadingData(false);
   }, [statusFilter, spkScope, spkFromDate, spkToDate]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const abort = new AbortController();
+    async function refresh() {
+      if (document.hidden) return;
+      try {
+        const res = await fetch('/api/spk/badge', { cache: 'no-store', signal: abort.signal });
+        if (!res.ok) return;
+        const { badge: next } = await res.json() as { badge: SpkBadge | null };
+        if (!abort.signal.aborted && next && next.userId === currentUser?.id_teknisi) {
+          setBadge(prev => prev?.userId === next.userId && Number(prev.revision) >= Number(next.revision) ? prev : next);
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) console.error('Gagal memuat jumlah SPK', error);
+      }
+    }
+    void refresh();
+    const interval = window.setInterval(refresh, 60000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      abort.abort();
+      clearInterval(interval);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [currentUser, spkList]);
 
   const loadPm = useCallback(async () => {
     if (!pmDate) return;
@@ -335,7 +376,7 @@ export default function DashboardPage() {
 
     if (res.ok && d.success) {
       setCurrentUser(d.user);
-      setSpkScope(d.user.role_akses === 'ADMIN' ? 'ALL' : 'MINE');
+      resetSpkFilters(d.user.role_akses);
       setPmPic(d.user.role_akses === 'ADMIN' ? 'ALL' : d.user.nama_panggilan);
       setLoginPass('');
     } else {
@@ -390,6 +431,8 @@ export default function DashboardPage() {
   }
 
   async function handleLogout() {
+    await clearSpkDevice();
+    setBadge(null);
     await fetch('/api/auth/logout', { method: 'POST' });
     setCurrentUser(null);
     setTab('SPK');
@@ -933,6 +976,7 @@ export default function DashboardPage() {
     );
   }
 
+  const badgeTotal = badge?.userId === currentUser.id_teknisi ? badge.open + badge.pending : 0;
   const openCount = spkList.filter((s) => s.status === 'OPEN').length;
   const progCount = spkList.filter((s) => s.status === 'IN PROGRESS').length;
   const closedCount = spkList.filter((s) => s.status === 'CLOSED').length;
@@ -942,6 +986,8 @@ export default function DashboardPage() {
       <PmTrendModal kodeTask={trendKodeTask} onClose={() => setTrendKodeTask(null)} />
       <NativePushBridge
         userId={currentUser.id_teknisi}
+        badge={badge}
+        onPushOpened={openSpkMenu}
         onPushReceived={(title) => {
           setBanner(title);
           loadSpk();
@@ -964,13 +1010,13 @@ export default function DashboardPage() {
               </h1>
               <p className="truncate text-[11px] text-slate-300">
                 <b>{currentUser.nama_panggilan}</b> • {currentUser.role_akses}
-                {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length > 0 && (
+                {badgeTotal > 0 && (
                   <button
                     type="button"
-                    onClick={() => setTab("SPK")}
+                    onClick={openSpkMenu}
                     className="ml-2 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
                   >
-                    SPK Open: {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length}
+                    OPEN + PENDING PART: {badgeTotal}
                   </button>
                 )}
               </p>
@@ -989,12 +1035,12 @@ export default function DashboardPage() {
             </button>
             <button
               type="button"
-              onClick={() => setTab("SPK")}
+              onClick={openSpkMenu}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
                 tab === "SPK" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
               }`}
             >
-              {currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "SPK TUGAS SAYA"}
+              {currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "DAFTAR SPK"}
             </button>
             {currentUser.role_akses === "ADMIN" && (
               <button
@@ -1088,17 +1134,17 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setTab("SPK");
+                    openSpkMenu();
                     setSidebarOpen(false);
                   }}
                   className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
                     tab === "SPK" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300"
                   }`}
                 >
-                  <span>{currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "SPK TUGAS SAYA"}</span>
-                  {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length > 0 && (
+                  <span>{currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "DAFTAR SPK"}</span>
+                  {badgeTotal > 0 && (
                     <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] text-white">
-                      {spkList.filter((s) => String(s.status || "").toUpperCase() === "OPEN").length}
+                      {badgeTotal}
                     </span>
                   )}
                 </button>

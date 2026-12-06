@@ -36,10 +36,12 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const user = await getSessionUser();
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const body = await req.json().catch(() => ({}));
     const token = String(body?.token || '').trim();
     if (token) {
-      await sql`DELETE FROM device_push_tokens WHERE fcm_token = ${token}`;
+      await sql`DELETE FROM device_push_tokens WHERE fcm_token = ${token} AND id_teknisi = ${user.id_teknisi}`;
     }
     return NextResponse.json({ success: true });
   } catch {

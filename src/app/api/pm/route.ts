@@ -242,6 +242,7 @@ export async function PATCH(req: NextRequest) {
       if (spkRow) {
         await notifyNewSpk({
           no_spk: spkRow.no_spk,
+          assignedTo: user.nama_panggilan,
           tanggal: spkRow.tanggal,
           jam_kejadian: spkRow.jam_kejadian,
           departemen: '6. Maintenance',

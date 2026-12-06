@@ -43,6 +43,7 @@ jobs:
         working-directory: mobile-android
         run: |
           npx cap sync android
+          python3 native/install.py
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug

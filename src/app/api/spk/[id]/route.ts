@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { syncSpkBadges } from '@/lib/notify';
 import { getSessionUser } from '@/lib/auth';
 
 export async function PATCH(
@@ -60,6 +61,7 @@ export async function PATCH(
       RETURNING *
     `;
 
+    if (updated.length) await syncSpkBadges();
     return NextResponse.json({ success: true, spk: updated[0] });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memperbarui SPK';

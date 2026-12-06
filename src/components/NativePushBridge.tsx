@@ -2,6 +2,32 @@
 
 import { useEffect, useRef } from 'react';
 
+export interface SpkBadge {
+  userId: number;
+  open: number;
+  pending: number;
+  revision: string;
+}
+
+interface BadgePlugin {
+  bind(options: { userId: number }): Promise<void>;
+  show(options: SpkBadge): Promise<void>;
+  clear(): Promise<void>;
+}
+
+function capacitor() {
+  return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+}
+
+export async function clearSpkDevice() {
+  const cap = capacitor();
+  if (!cap?.isNativePlatform?.()) return;
+  await cap.Plugins?.SpkBadge?.clear().catch(() => {});
+  const token = localStorage.getItem('suqma_fcm_token');
+  if (token) await fetch('/api/push/register', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {});
+  localStorage.removeItem('suqma_fcm_token');
+}
+
 interface PushPlugin {
   requestPermissions: () => Promise<{ receive: string }>;
   createChannel?: (channel: {
@@ -25,16 +51,30 @@ interface CapacitorGlobal {
   getPlatform?: () => string;
   Plugins?: {
     PushNotifications?: PushPlugin;
+    SpkBadge?: BadgePlugin;
   };
 }
 
 export default function NativePushBridge({
   userId,
   onPushReceived,
+  onPushOpened,
+  badge,
 }: {
   userId: number;
+  badge: SpkBadge | null;
+  onPushOpened: () => void;
   onPushReceived?: (title: string) => void;
 }) {
+  useEffect(() => {
+    const plugin = capacitor()?.Plugins?.SpkBadge;
+    if (badge?.userId === userId && plugin) {
+      void plugin.show(badge).catch(console.error);
+    }
+  }, [badge, userId]);
+
+  const opened = useRef(onPushOpened);
+  useEffect(() => { opened.current = onPushOpened; }, [onPushOpened]);
   const onPushRef = useRef(onPushReceived);
   useEffect(() => {
     onPushRef.current = onPushReceived;
@@ -51,6 +91,8 @@ export default function NativePushBridge({
     async function setupNativePush() {
       if (!push) return;
       try {
+        await cap?.Plugins?.SpkBadge?.bind({ userId });
+        if (cancelled) return;
         if (push.createChannel) {
           await push.createChannel({
             id: 'spk_urgent',
@@ -68,26 +110,28 @@ export default function NativePushBridge({
 
         const regHandle = await push.addListener('registration', async (tokenObj) => {
           const token = String(tokenObj?.value || '');
-          if (!token) return;
+          if (!token || cancelled) return;
           localStorage.setItem('suqma_fcm_token', token);
           await fetch('/api/push/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               token,
-              platform: cap?.getPlatform?.() || 'android',
+              platform: cap?.Plugins?.SpkBadge ? 'android-spk-v2' : cap?.getPlatform?.() || 'android',
             }),
           });
         });
         handles.push(regHandle);
 
         const recvHandle = await push.addListener('pushNotificationReceived', (notif) => {
-          const title = String(notif?.title || 'SPK Baru Masuk');
+          const data = notif.data as { type?: string; title?: string } | undefined;
+          const title = String(notif.title || data?.title || (data?.type === 'spk_badge' ? 'Jumlah SPK diperbarui' : 'SPK Baru Masuk'));
           onPushRef.current?.(title);
         });
         handles.push(recvHandle);
 
         const actionHandle = await push.addListener('pushNotificationActionPerformed', () => {
+          opened.current();
           onPushRef.current?.('Membuka daftar SPK terbaru...');
         });
         handles.push(actionHandle);
