@@ -64,7 +64,28 @@ export async function GET(req: NextRequest) {
       LIMIT 800
     `;
 
-    return NextResponse.json({ data: rows });
+    let nearestDate: string | null = null;
+    if (rows.length === 0) {
+      const [nextRow, prevRow] = await Promise.all([
+        sql`
+          SELECT MIN(date)::text AS d
+          FROM jadwal_pm
+          WHERE date > (${date}::date + ${endOffset}::int)
+            AND (${effectivePic} = 'ALL' OR responsible_party = ${effectivePic})
+        `,
+        sql`
+          SELECT MAX(date)::text AS d
+          FROM jadwal_pm
+          WHERE date < ${date}::date
+            AND (${effectivePic} = 'ALL' OR responsible_party = ${effectivePic})
+        `,
+      ]);
+      nearestDate =
+        (nextRow[0]?.d ? String(nextRow[0].d).slice(0, 10) : null) ||
+        (prevRow[0]?.d ? String(prevRow[0].d).slice(0, 10) : null);
+    }
+
+    return NextResponse.json({ data: rows, nearestDate });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memuat jadwal PM';
     return NextResponse.json({ error: message }, { status: 500 });
