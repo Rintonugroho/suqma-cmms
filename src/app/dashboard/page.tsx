@@ -2,7 +2,14 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import Availability from '@/components/Availability';
+import AppShell, { type AnalisisSubTab, type NavSectionKey } from '@/components/AppShell';
+import AnalisisMaintenance from '@/components/AnalisisMaintenance';
+import { AnalisisPmTab, AnalisisSpkTab } from '@/components/AnalisisSpkPm';
+import BerandaView from '@/components/BerandaView';
+import DataMesinView from '@/components/DataMesinView';
+import MasterDataView from '@/components/MasterDataView';
+import LaporanView from '@/components/LaporanView';
+import PengaturanView from '@/components/PengaturanView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
 import PmNumericInput from '@/components/PmNumericInput';
 import PmTrendModal from '@/components/PmTrendModal';
@@ -131,8 +138,10 @@ export default function DashboardPage() {
   const [regSetupPin, setRegSetupPin] = useState('');
 
   // Dashboard state
-  const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS' | 'AVAILABILITY'>('PM');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<NavSectionKey>('analisis');
+  const [analisisSubTab, setAnalisisSubTab] = useState<AnalisisSubTab>('AVAILABILITY');
+  const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS' | 'AVAILABILITY'>('AVAILABILITY');
+  const [pmNearestDate, setPmNearestDate] = useState<string | null>(null);
   const [showPmFilter, setShowPmFilter] = useState(false);
   const [teknisiList, setTeknisiList] = useState<{ nama_panggilan: string }[]>([]);
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
@@ -200,6 +209,7 @@ export default function DashboardPage() {
   }, []);
 
   function openSpkMenu() {
+    setActiveSection('spk');
     if (currentUser && currentUser.role_akses !== 'ADMIN') resetSpkFilters(currentUser.role_akses);
     setTab('SPK');
   }
@@ -281,6 +291,7 @@ export default function DashboardPage() {
     );
     const d = await res.json();
     setPmList(d.data || []);
+      setPmNearestDate(typeof d.nearestDate === 'string' ? d.nearestDate : null);
     setLoadingData(false);
   }, [pmDate, pmDays, pmPic, pmFreq]);
 
@@ -433,6 +444,56 @@ export default function DashboardPage() {
     } else {
       setAuthMsg({ type: 'err', text: d.error || 'Gagal mendaftar.' });
     }
+  }
+
+  function handleSelectSection(section: NavSectionKey, subTab?: AnalisisSubTab) {
+    setActiveSection(section);
+    if (section === 'analisis') {
+      if (subTab) setAnalisisSubTab(subTab);
+      setTab('AVAILABILITY');
+    } else if (section === 'spk') {
+      setTab('SPK');
+      void loadSpk();
+    } else if (section === 'pm') {
+      setTab('PM');
+      void loadPm();
+    } else if (section === 'pengaturan') {
+      if (currentUser?.role_akses === 'ADMIN') {
+        setTab('USERS');
+        void loadAdminUsers();
+      }
+    }
+  }
+
+  async function handleOpenSpkByNo(ticketNo: string, machineName: string) {
+    const num = Number(ticketNo);
+    const localMatch = spkList.find((s) => Number(s.no_spk) === num);
+    if (localMatch) {
+      setActiveSection('spk');
+      setTab('SPK');
+      openEditSpk(localMatch);
+      return;
+    }
+    try {
+      const scopes = currentUser?.role_akses === 'ADMIN' ? ['ALL'] : ['UNASSIGNED', 'MINE'];
+      for (const sc of scopes) {
+        const res = await fetch(`/api/spk?status=ALL&scope=${sc}`, { cache: 'no-store' });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const found = (json.data || []).find((s: SpkItem) => Number(s.no_spk) === num);
+        if (found) {
+          setActiveSection('spk');
+          setTab('SPK');
+          openEditSpk(found);
+          return;
+        }
+      }
+    } catch {
+      // lanjut buka menu SPK
+    }
+    setActiveSection('spk');
+    setTab('SPK');
+    setBanner(`SPK #${ticketNo} (${machineName}) dibuka di Manajemen SPK sesuai cakupan akses akun Anda.`);
   }
 
   async function handleLogout() {
@@ -1003,210 +1064,23 @@ export default function DashboardPage() {
           loadSpk();
         }}
       />
-      <header className="sticky top-0 z-30 bg-slate-900 px-3 py-2.5 text-white shadow">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              aria-label="Buka atau tutup menu navigasi"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-lg font-bold text-white hover:bg-slate-700 lg:hidden"
-            >
-              {sidebarOpen ? "✕" : "☰"}
-            </button>
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold sm:text-base">
-                SUQMA CMMS <span className="hidden sm:inline">— MAINTENANCE CONTROL</span>
-              </h1>
-              <p className="truncate text-[11px] text-slate-300">
-                <b>{currentUser.nama_panggilan}</b> • {currentUser.role_akses}
-                {badgeTotal > 0 && (
-                  <button
-                    type="button"
-                    onClick={openSpkMenu}
-                    className="ml-2 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
-                  >
-                    OPEN + PENDING PART: {badgeTotal}
-                  </button>
-                )}
-              </p>
-            </div>
-          </div>
-
-          <div className="hidden lg:flex items-center gap-2">
-                <button type="button" aria-pressed={tab === 'AVAILABILITY'} onClick={() => {setTab('AVAILABILITY');setSidebarOpen(false);}} className={`rounded-lg px-3 py-2 text-xs font-bold text-left ${tab==='AVAILABILITY'?'bg-sky-600 text-white':'bg-slate-800 text-slate-200'}`}>Analisis Maintenance</button>
-            <button
-              type="button"
-              onClick={() => setTab("PM")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                tab === "PM" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-              }`}
-            >
-              {currentUser.role_akses === "ADMIN" ? "JADWAL PM" : "PM TUGAS SAYA"}
-            </button>
-            <button
-              type="button"
-              onClick={openSpkMenu}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                tab === "SPK" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-              }`}
-            >
-              {currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "DAFTAR SPK"}
-            </button>
-            {currentUser.role_akses === "ADMIN" && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTab("USERS");
-                  loadAdminUsers();
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                  tab === "USERS" ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
-              >
-                KELOLA AKUN
-                {pendingRegs.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] text-white">
-                    {pendingRegs.length}
-                  </span>
-                )}
-              </button>
-            )}
-            <Link
-              href="/spk?from=dashboard"
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-            >
-              + Buat SPK
-            </Link>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
-            >
-              Keluar
-            </button>
-          </div>
-
-          <div className="shrink-0">
+      <AppShell
+        activeSection={activeSection}
+        analisisSubTab={analisisSubTab}
+        onSelectSection={handleSelectSection}
+        userName={currentUser.nama_panggilan}
+        userRole={currentUser.role_akses}
+        badgeCount={(badge?.open || 0) + (badge?.pending || 0)}
+        notifToast={null}
+        onClearNotifToast={() => setBanner(null)}
+        onOpenNotifications={openSpkMenu}
+        onLogout={handleLogout}
+        rightHeaderSlot={
+          <div className="hidden md:block">
             <LiveClock />
           </div>
-        </div>
-      </header>
-
-      {sidebarOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px]"
-            onClick={() => setSidebarOpen(false)}
-          />
-          <aside className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[82vw] flex-col justify-between bg-slate-900 p-4 text-white shadow-2xl">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <div>
-                  <h2 className="text-sm font-bold">SUQMA CMMS</h2>
-                  <p className="text-[11px] text-slate-400">Maintenance Control</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(false)}
-                  className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-bold text-slate-300"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="rounded-lg bg-slate-800/80 p-3 text-xs">
-                <p className="font-bold text-white">{currentUser.nama_panggilan}</p>
-                <p className="text-slate-400">{currentUser.username}</p>
-                <span
-                  className={`mt-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                    currentUser.role_akses === "ADMIN"
-                      ? "bg-amber-500/20 text-amber-300"
-                      : "bg-sky-500/20 text-sky-300"
-                  }`}
-                >
-                  {currentUser.role_akses}
-                </span>
-              </div>
-
-              <nav className="space-y-2">
-                <button type="button" aria-pressed={tab === 'AVAILABILITY'} onClick={() => {setTab('AVAILABILITY');setSidebarOpen(false);}} className={`rounded-lg px-3 py-2 text-xs font-bold text-left ${tab==='AVAILABILITY'?'bg-sky-600 text-white':'bg-slate-800 text-slate-200'}`}>Analisis Maintenance</button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab("PM");
-                    setSidebarOpen(false);
-                  }}
-                  className={`w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
-                    tab === "PM" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300"
-                  }`}
-                >
-                  {currentUser.role_akses === "ADMIN" ? "JADWAL PM" : "PM TUGAS SAYA"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openSpkMenu();
-                    setSidebarOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
-                    tab === "SPK" ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300"
-                  }`}
-                >
-                  <span>{currentUser.role_akses === "ADMIN" ? "WORK ORDER (SPK)" : "DAFTAR SPK"}</span>
-                  {badgeTotal > 0 && (
-                    <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] text-white">
-                      {badgeTotal}
-                    </span>
-                  )}
-                </button>
-                {currentUser.role_akses === "ADMIN" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab("USERS");
-                      loadAdminUsers();
-                      setSidebarOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-bold ${
-                      tab === "USERS" ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    <span>KELOLA AKUN</span>
-                    {pendingRegs.length > 0 && (
-                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] text-white">
-                        {pendingRegs.length}
-                      </span>
-                    )}
-                  </button>
-                )}
-              </nav>
-            </div>
-
-            <div className="space-y-2 border-t border-slate-800 pt-3">
-              <Link
-                href="/spk?from=dashboard"
-                onClick={() => setSidebarOpen(false)}
-                className="block w-full rounded-lg bg-emerald-600 px-3 py-2.5 text-center text-xs font-bold text-white"
-              >
-                + Buat SPK Baru
-              </Link>
-              <button
-                type="button"
-                onClick={() => {
-                  setSidebarOpen(false);
-                  handleLogout();
-                }}
-                className="w-full rounded-lg border border-slate-600 px-3 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
-              >
-                Keluar
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      <main className="mx-auto max-w-6xl p-4">
+        }
+      >
         {banner && (
           <div className="mb-4 flex items-center justify-between rounded-lg bg-emerald-100 px-4 py-2.5 text-sm font-medium text-emerald-900">
             <span>{banner}</span>
@@ -1216,8 +1090,57 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {tab === 'AVAILABILITY' && <Availability />}
-        {tab === 'SPK' && (
+        {activeSection === 'beranda' && (
+          <BerandaView
+            userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
+            userRole={currentUser.role_akses}
+            onNavigate={handleSelectSection}
+            onJumpPmDate={(d) => {
+              setPmDate(d);
+              handleSelectSection('pm');
+            }}
+          />
+        )}
+
+        {activeSection === 'analisis' && (
+          <AnalisisMaintenance
+            subTab={analisisSubTab}
+            onChangeSubTab={(sub) => {
+              setAnalisisSubTab(sub);
+              setActiveSection('analisis');
+            }}
+            onOpenSpkDetail={handleOpenSpkByNo}
+            spkSlot={<AnalisisSpkTab onOpenSpk={handleOpenSpkByNo} />}
+            pmSlot={
+              <AnalisisPmTab
+                isAdmin={currentUser.role_akses === 'ADMIN'}
+                teknisiList={teknisiList}
+                onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
+              />
+            }
+          />
+        )}
+
+        {activeSection === 'mesin' && (
+          <DataMesinView onOpenSpk={handleOpenSpkByNo} />
+        )}
+
+        {activeSection === 'master' && (
+          <MasterDataView
+            isAdmin={currentUser.role_akses === 'ADMIN'}
+            onOpenSettings={() => handleSelectSection('pengaturan')}
+          />
+        )}
+
+        {activeSection === 'laporan' && (
+          <LaporanView
+            isAdmin={currentUser.role_akses === 'ADMIN'}
+            teknisiList={teknisiList}
+            onOpenSpk={handleOpenSpkByNo}
+            onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
+          />
+        )}
+        {activeSection === 'spk' && (
           <>
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
               <div className="flex flex-wrap gap-2">
@@ -1407,8 +1330,25 @@ export default function DashboardPage() {
           </>
         )}
 
-        {tab === 'PM' && (
+        {activeSection === 'pm' && (
           <>
+            {pmList.length === 0 && !loadingData && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
+                <span>
+                  Belum ada jadwal pada periode ini.
+                  {pmNearestDate ? ` Jadwal terdekat tersedia pada ${pmNearestDate}.` : ''}
+                </span>
+                {pmNearestDate && (
+                  <button
+                    type="button"
+                    onClick={() => setPmDate(pmNearestDate)}
+                    className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                  >
+                    Menuju Periode Terdekat (${pmNearestDate})
+                  </button>
+                )}
+              </div>
+            )}
             {currentUser.role_akses === 'ADMIN' && (
               <form
                 onSubmit={handleReassignEquipmentPm}
@@ -1656,7 +1596,14 @@ export default function DashboardPage() {
           </>
         )}
 
-        {tab === 'USERS' && currentUser.role_akses === 'ADMIN' && (
+        {activeSection === 'pengaturan' && (
+          <PengaturanView
+            isAdmin={currentUser.role_akses === 'ADMIN'}
+            userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
+            userRole={currentUser.role_akses}
+            adminUsersSlot={
+              <>
+                {currentUser.role_akses === 'ADMIN' && (
           <div className="space-y-4">
             <div className="rounded-xl bg-white p-4 shadow-sm">
               <h2 className="text-sm font-bold text-slate-900">
@@ -1810,7 +1757,11 @@ export default function DashboardPage() {
             </div>
           </div>
         )}
-      </main>
+                    </>
+            }
+          />
+        )}
+      </AppShell>
 
       {editingSpk && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
