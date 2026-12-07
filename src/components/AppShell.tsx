@@ -141,12 +141,9 @@ export default function AppShell({
   children,
 }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [analisisExpanded, setAnalisisExpanded] = useState(true);
+  const [analisisExpanded, setAnalisisExpanded] = useState(false);
 
   function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
-    if (key === 'analisis') {
-      setAnalisisExpanded(true);
-    }
     onSelectSection(key, subTab);
     setDrawerOpen(false);
   }
@@ -156,43 +153,77 @@ export default function AppShell({
       {NAV_ITEMS.map((item) => {
         const isActive = activeSection === item.key;
         const hasSub = Boolean(item.subItems?.length);
-        const expanded = item.key === 'analisis' ? analisisExpanded || isActive : false;
+        const expanded = item.key === 'analisis' ? analisisExpanded : false;
 
         return (
           <div key={item.key}>
-            <button
-              type="button"
-              onClick={() => {
-                if (hasSub) {
-                  if (item.key === 'analisis') {
-                    setAnalisisExpanded((prev) => !prev);
-                    onSelectSection('analisis', analisisSubTab);
-                    setDrawerOpen(false);
+            {hasSub ? (
+              <div
+                className={`flex w-full items-center rounded-lg transition ${
+                  isActive
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    chooseMenu(item.key, item.key === 'analisis' ? analisisSubTab : undefined)
                   }
-                } else {
-                  chooseMenu(item.key);
-                }
-              }}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium transition ${
-                isActive
-                  ? 'bg-sky-600 text-white shadow-sm'
-                  : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <NavIcon name={item.key} active={isActive} />
-                <span className="truncate">{item.label}</span>
-              </span>
-              {item.key === 'spk' && badgeCount > 0 && (
-                <span className="ml-2 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
-                  {badgeCount}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-l-lg px-3 py-2.5 text-left font-medium"
+                >
+                  <NavIcon name={item.key} active={isActive} />
+                  <span className="truncate">{item.label}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-label={
+                    expanded ? `Ringkas submenu ${item.label}` : `Buka submenu ${item.label}`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAnalisisExpanded((prev) => !prev);
+                  }}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-r-lg border-l transition ${
+                    isActive
+                      ? 'border-sky-400/40 text-white hover:bg-sky-700'
+                      : 'border-slate-700/80 text-sky-200 hover:bg-slate-700 hover:text-white'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 12 12"
+                    fill="currentColor"
+                    aria-hidden="true"
+                    className={`h-3 w-3 transition-transform duration-150 ${
+                      expanded ? 'rotate-0' : '-rotate-90'
+                    }`}
+                  >
+                    <path d="M2.5 4.25L6 8.25L9.5 4.25H2.5Z" />
+                  </svg>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => chooseMenu(item.key)}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium transition ${
+                  isActive
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <NavIcon name={item.key} active={isActive} />
+                  <span className="truncate">{item.label}</span>
                 </span>
-              )}
-              {hasSub && (
-                <span className="ml-2 text-xs text-sky-200">{expanded ? '▾' : '▸'}</span>
-              )}
-            </button>
-
+                {item.key === 'spk' && badgeCount > 0 && (
+                  <span className="ml-2 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                    {badgeCount}
+                  </span>
+                )}
+              </button>
+            )}
             {hasSub && expanded && (
               <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
                 {item.subItems!.map((sub) => {
