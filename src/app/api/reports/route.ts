@@ -1,0 +1,499 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getSessionUser } from '@/lib/auth';
+import { sql } from '@/lib/db';
+
+function parseDateParam(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+}
+
+function getTodayWib(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function isUtilityGroup(groupName: string): boolean {
+  const g = groupName.trim().toUpperCase();
+  return g === 'UTILITY & KELISTRIKAN' || g.includes('UTILITY') || g.includes('KELISTRIKAN');
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Silakan login.' }, { status: 401 });
+    }
+
+    const q = req.nextUrl.searchParams;
+    const type = (q.get('type') || 'overview').trim().toLowerCase();
+    const isAdmin = user.role_akses === 'ADMIN';
+    const today = getTodayWib();
+
+    if (type === 'overview') {
+      const [assetRows, spkStats, pmTodayStats, nextPmRow, prevPmRow] = await Promise.all([
+        sql`
+          SELECT
+            kode_equipment,
+            MAX(COALESCE(NULLIF(TRIM(grup_equipment), ''), 'LAINNYA')) AS grup_equipment,
+            COUNT(*)::int AS sub_count
+          FROM master_equipment_sub
+          WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
+          GROUP BY kode_equipment
+        `,
+        sql`
+          SELECT
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN')::int AS open_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'IN PROGRESS')::int AS progress_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending_part_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN' AND NULLIF(TRIM(teknisi), '') IS NULL)::int AS unassigned_open,
+            COUNT(DISTINCT UPPER(TRIM(equipment))) FILTER (WHERE stop_at IS NOT NULL AND ready_at IS NULL)::int AS stopped_now
+          FROM spk_corrective
+          WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+        `,
+        sql`
+          SELECT
+            COUNT(*)::int AS total_today,
+            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_today
+          FROM jadwal_pm
+          WHERE date = ${today}::date
+            AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+        `,
+        sql`
+          SELECT MIN(date)::text AS nearest_next
+          FROM jadwal_pm
+          WHERE date >= ${today}::date
+            AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+        `,
+        sql`
+          SELECT MAX(date)::text AS nearest_prev
+          FROM jadwal_pm
+          WHERE date < ${today}::date
+            AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+        `,
+      ]);
+
+      const totalMachines = assetRows.length;
+      const utilityMachines = assetRows.filter((r) => isUtilityGroup(String(r.grup_equipment))).length;
+      const totalSubEquipments = assetRows.reduce((s, r) => s + Number(r.sub_count || 0), 0);
+      const nearestDate =
+        (nextPmRow[0]?.nearest_next ? String(nextPmRow[0].nearest_next).slice(0, 10) : null) ||
+        (prevPmRow[0]?.nearest_prev ? String(prevPmRow[0].nearest_prev).slice(0, 10) : null);
+
+      return NextResponse.json(
+        {
+          today,
+          assets: {
+            totalMachines,
+            productionMachines: totalMachines - utilityMachines,
+            utilityMachines,
+            totalSubEquipments,
+          },
+          spk: {
+            open: Number(spkStats[0]?.open_count || 0),
+            inProgress: Number(spkStats[0]?.progress_count || 0),
+            pendingPart: Number(spkStats[0]?.pending_part_count || 0),
+            unassignedOpen: Number(spkStats[0]?.unassigned_open || 0),
+            stoppedNow: Number(spkStats[0]?.stopped_now || 0),
+          },
+          pm: {
+            todayTotal: Number(pmTodayStats[0]?.total_today || 0),
+            todayDone: Number(pmTodayStats[0]?.done_today || 0),
+            nearestDate,
+          },
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    if (type === 'spk') {
+      const fromDate = parseDateParam(q.get('from'));
+      const toDate = parseDateParam(q.get('to'));
+      const status = (q.get('status') || 'ALL').trim().toUpperCase();
+      const scope = (q.get('scope') || 'ALL').trim().toUpperCase();
+      const page = Math.max(1, Number(q.get('page') || 1));
+      const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
+      const offset = (page - 1) * pageSize;
+
+      const [summaryRows, topMachines, rows] = await Promise.all([
+        sql`
+          SELECT
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN')::int AS open_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'IN PROGRESS')::int AS progress_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending_part_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'CLOSED')::int AS closed_count,
+            COUNT(*) FILTER (WHERE UPPER(TRIM(COALESCE(apakah_menunggu_part, 'T'))) = 'Y')::int AS waiting_part_count,
+            COALESCE(SUM(COALESCE(total_downtime_menit, 0)), 0)::int AS total_downtime_min
+          FROM spk_corrective s
+          WHERE COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND (${status} = 'ALL' OR UPPER(TRIM(s.status)) = ${status})
+            AND (${fromDate}::date IS NULL OR s.tanggal >= ${fromDate}::date)
+            AND (${toDate}::date IS NULL OR s.tanggal <= ${toDate}::date)
+            AND (
+              ${scope} = 'ALL'
+              OR (${scope} = 'UTILITY' AND UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
+              OR (${scope} = 'PRODUCTION' AND NOT (UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)'))
+            )
+            AND (
+              ${isAdmin}
+              OR NULLIF(TRIM(s.teknisi), '') IS NULL
+              OR EXISTS (
+                SELECT 1 FROM unnest(string_to_array(COALESCE(s.teknisi, ''), ',')) AS t
+                WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+              )
+            )
+        `,
+        sql`
+          SELECT
+            UPPER(TRIM(s.equipment)) AS equipment,
+            COUNT(*)::int AS ticket_count,
+            COALESCE(SUM(COALESCE(s.total_downtime_menit, 0)), 0)::int AS downtime_min
+          FROM spk_corrective s
+          WHERE COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND (${status} = 'ALL' OR UPPER(TRIM(s.status)) = ${status})
+            AND (${fromDate}::date IS NULL OR s.tanggal >= ${fromDate}::date)
+            AND (${toDate}::date IS NULL OR s.tanggal <= ${toDate}::date)
+            AND (
+              ${scope} = 'ALL'
+              OR (${scope} = 'UTILITY' AND UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
+              OR (${scope} = 'PRODUCTION' AND NOT (UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)'))
+            )
+            AND (
+              ${isAdmin}
+              OR NULLIF(TRIM(s.teknisi), '') IS NULL
+              OR EXISTS (
+                SELECT 1 FROM unnest(string_to_array(COALESCE(s.teknisi, ''), ',')) AS t
+                WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+              )
+            )
+          GROUP BY UPPER(TRIM(s.equipment))
+          ORDER BY ticket_count DESC, downtime_min DESC
+          LIMIT 5
+        `,
+        sql`
+          SELECT
+            s.id_spk, s.no_spk, s.tanggal, s.jam_kejadian, s.shift,
+            s.grup_equipment, s.equipment, s.sub_equipment,
+            s.kondisi_mesin_saat_lapor, s.masalah, s.teknisi, s.action,
+            s.sparepart_dipakai, s.status, s.apakah_menunggu_part,
+            s.stop_at, s.ready_at, s.total_downtime_menit
+          FROM spk_corrective s
+          WHERE COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND (${status} = 'ALL' OR UPPER(TRIM(s.status)) = ${status})
+            AND (${fromDate}::date IS NULL OR s.tanggal >= ${fromDate}::date)
+            AND (${toDate}::date IS NULL OR s.tanggal <= ${toDate}::date)
+            AND (
+              ${scope} = 'ALL'
+              OR (${scope} = 'UTILITY' AND UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
+              OR (${scope} = 'PRODUCTION' AND NOT (UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)'))
+            )
+            AND (
+              ${isAdmin}
+              OR NULLIF(TRIM(s.teknisi), '') IS NULL
+              OR EXISTS (
+                SELECT 1 FROM unnest(string_to_array(COALESCE(s.teknisi, ''), ',')) AS t
+                WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+              )
+            )
+          ORDER BY s.no_spk DESC
+          LIMIT ${pageSize} OFFSET ${offset}
+        `,
+      ]);
+
+      const total = Number(summaryRows[0]?.total || 0);
+      const totalDowntimeMin = Number(summaryRows[0]?.total_downtime_min || 0);
+
+      return NextResponse.json(
+        {
+          summary: {
+            total,
+            open: Number(summaryRows[0]?.open_count || 0),
+            inProgress: Number(summaryRows[0]?.progress_count || 0),
+            pendingPart: Number(summaryRows[0]?.pending_part_count || 0),
+            closed: Number(summaryRows[0]?.closed_count || 0),
+            waitingPart: Number(summaryRows[0]?.waiting_part_count || 0),
+            totalDowntimeMin,
+            avgDowntimeMin: total > 0 ? Math.round(totalDowntimeMin / total) : 0,
+          },
+          topMachines,
+          rows,
+          pagination: { page, pageSize, totalRows: total },
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    if (type === 'pm') {
+      const fromDate = parseDateParam(q.get('from')) || today;
+      const toDate = parseDateParam(q.get('to')) || fromDate;
+      const freq = (q.get('freq') || 'ALL').trim().toUpperCase();
+      const status = (q.get('status') || 'ALL').trim().toUpperCase();
+      const requestedPic = (q.get('pic') || 'ALL').trim();
+      const effectivePic = isAdmin ? requestedPic : user.nama_panggilan;
+      const page = Math.max(1, Number(q.get('page') || 1));
+      const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
+      const offset = (page - 1) * pageSize;
+
+      const [summaryRows, rows, predictiveSeries] = await Promise.all([
+        sql`
+          SELECT
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) <> 'open')::int AS completed,
+            COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) = 'open')::int AS open_count,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) = 'NG' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG')::int AS ng_count,
+            COUNT(*) FILTER (WHERE j.nilai_aktual IS NOT NULL)::int AS predictive_filled,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(j.hasil_eval, '')) = 'NORMAL')::int AS eval_normal,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(j.hasil_eval, '')) = 'WARNING')::int AS eval_warning,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(j.hasil_eval, '')) = 'NG')::int AS eval_ng
+          FROM jadwal_pm j
+          WHERE j.date >= ${fromDate}::date
+            AND j.date <= ${toDate}::date
+            AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+            AND (
+              ${freq} = 'ALL'
+              OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
+              OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
+              OR UPPER(j.frequency) = ${freq}
+            )
+            AND (
+              ${status} = 'ALL'
+              OR (${status} = 'OPEN' AND LOWER(COALESCE(j.status, 'open')) = 'open')
+              OR (${status} = 'DONE' AND LOWER(COALESCE(j.status, 'open')) <> 'open')
+              OR UPPER(COALESCE(j.status, '')) = ${status}
+            )
+        `,
+        sql`
+          SELECT
+            j.id_jadwal, j.date, j.week_no, j.kode_equipment, j.equipment,
+            j.sub_equipment, j.kode_task, j.maintenance_task, j.frequency,
+            j.responsible_party, j.status, j.executed_at, j.executed_by,
+            j.nilai_aktual, j.satuan_aktual, j.hasil_eval, j.durasi_menit,
+            t.parameter_ukur, t.satuan_ukur, COALESCE(t.is_predictive, FALSE) AS is_predictive
+          FROM jadwal_pm j
+          LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
+          WHERE j.date >= ${fromDate}::date
+            AND j.date <= ${toDate}::date
+            AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+            AND (
+              ${freq} = 'ALL'
+              OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
+              OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
+              OR UPPER(j.frequency) = ${freq}
+            )
+            AND (
+              ${status} = 'ALL'
+              OR (${status} = 'OPEN' AND LOWER(COALESCE(j.status, 'open')) = 'open')
+              OR (${status} = 'DONE' AND LOWER(COALESCE(j.status, 'open')) <> 'open')
+              OR UPPER(COALESCE(j.status, '')) = ${status}
+            )
+          ORDER BY j.date ASC, j.kode_equipment ASC, j.kode_task ASC
+          LIMIT ${pageSize} OFFSET ${offset}
+        `,
+        sql`
+          SELECT
+            j.date, j.equipment, j.kode_task, j.nilai_aktual,
+            COALESCE(j.satuan_aktual, t.satuan_ukur, '') AS satuan,
+            j.hasil_eval, t.parameter_ukur
+          FROM jadwal_pm j
+          LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
+          WHERE j.nilai_aktual IS NOT NULL
+            AND j.date >= ${fromDate}::date
+            AND j.date <= ${toDate}::date
+            AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+          ORDER BY j.date DESC, j.executed_at DESC NULLS LAST
+          LIMIT 30
+        `,
+      ]);
+
+      const total = Number(summaryRows[0]?.total || 0);
+      const completed = Number(summaryRows[0]?.completed || 0);
+      let nearestDate: string | null = null;
+
+      if (total === 0) {
+        const [nextRow, prevRow] = await Promise.all([
+          sql`
+            SELECT MIN(date)::text AS d
+            FROM jadwal_pm
+            WHERE date > ${toDate}::date
+              AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
+          `,
+          sql`
+            SELECT MAX(date)::text AS d
+            FROM jadwal_pm
+            WHERE date < ${fromDate}::date
+              AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
+          `,
+        ]);
+        nearestDate =
+          (nextRow[0]?.d ? String(nextRow[0].d).slice(0, 10) : null) ||
+          (prevRow[0]?.d ? String(prevRow[0].d).slice(0, 10) : null);
+      }
+
+      return NextResponse.json(
+        {
+          summary: {
+            total,
+            completed,
+            open: Number(summaryRows[0]?.open_count || 0),
+            ngCount: Number(summaryRows[0]?.ng_count || 0),
+            predictiveFilled: Number(summaryRows[0]?.predictive_filled || 0),
+            compliancePct: total > 0 ? Math.round((completed / total) * 1000) / 10 : null,
+          },
+          predictiveStats: {
+            normal: Number(summaryRows[0]?.eval_normal || 0),
+            warning: Number(summaryRows[0]?.eval_warning || 0),
+            ng: Number(summaryRows[0]?.eval_ng || 0),
+          },
+          predictiveSeries,
+          nearestDate,
+          rows,
+          pagination: { page, pageSize, totalRows: total },
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    if (type === 'handover') {
+      const [stoppedMachines, unassignedSpk, pendingPartSpk, recentActions] = await Promise.all([
+        sql`
+          SELECT
+            id_spk, no_spk, equipment, sub_equipment, stop_at,
+            masalah, teknisi, action, status
+          FROM spk_corrective
+          WHERE stop_at IS NOT NULL
+            AND ready_at IS NULL
+            AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+          ORDER BY stop_at ASC
+          LIMIT 50
+        `,
+        sql`
+          SELECT
+            id_spk, no_spk, tanggal, jam_kejadian, shift,
+            equipment, sub_equipment, kondisi_mesin_saat_lapor, masalah, status
+          FROM spk_corrective
+          WHERE UPPER(TRIM(status)) = 'OPEN'
+            AND NULLIF(TRIM(teknisi), '') IS NULL
+            AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+          ORDER BY no_spk DESC
+          LIMIT 50
+        `,
+        sql`
+          SELECT
+            id_spk, no_spk, tanggal, equipment, sub_equipment,
+            masalah, teknisi, action, sparepart_dipakai, status
+          FROM spk_corrective
+          WHERE UPPER(TRIM(status)) <> 'CLOSED'
+            AND (
+              UPPER(TRIM(status)) = 'PENDING PART'
+              OR UPPER(TRIM(COALESCE(apakah_menunggu_part, 'T'))) = 'Y'
+            )
+            AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND (
+              ${isAdmin}
+              OR NULLIF(TRIM(teknisi), '') IS NULL
+              OR EXISTS (
+                SELECT 1 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
+                WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+              )
+            )
+          ORDER BY no_spk DESC
+          LIMIT 50
+        `,
+        sql`
+          SELECT
+            id_spk, no_spk, tanggal, shift, equipment, sub_equipment,
+            teknisi, action, sparepart_dipakai, status
+          FROM spk_corrective
+          WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND NULLIF(TRIM(action), '') IS NOT NULL
+            AND (
+              ${isAdmin}
+              OR NULLIF(TRIM(teknisi), '') IS NULL
+              OR EXISTS (
+                SELECT 1 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
+                WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+              )
+            )
+          ORDER BY no_spk DESC
+          LIMIT 20
+        `,
+      ]);
+
+      return NextResponse.json(
+        {
+          generatedAt: new Date().toISOString(),
+          stoppedMachines,
+          unassignedSpk,
+          pendingPartSpk,
+          recentActions,
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    if (type === 'templates') {
+      const search = (q.get('q') || '').trim();
+      const freq = (q.get('freq') || 'ALL').trim();
+      const page = Math.max(1, Number(q.get('page') || 1));
+      const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
+      const offset = (page - 1) * pageSize;
+      const like = `%${search}%`;
+
+      const [countRows, rows] = await Promise.all([
+        sql`
+          SELECT COUNT(*)::int AS total
+          FROM master_task_list
+          WHERE (${freq} = 'ALL' OR LOWER(frekuensi) = LOWER(${freq}))
+            AND (
+              ${search} = ''
+              OR kode_task ILIKE ${like}
+              OR equipment ILIKE ${like}
+              OR sub_equipment ILIKE ${like}
+              OR pekerjaan_pm ILIKE ${like}
+            )
+        `,
+        sql`
+          SELECT
+            kode_task, kode_equipment, equipment, kode_sub_equipment, sub_equipment,
+            frekuensi, pekerjaan_pm, metode_pemeriksaan, kriteria_standar,
+            pelaksana_usulan, durasi_estimasi_menit, jumlah_personel,
+            COALESCE(is_predictive, FALSE) AS is_predictive,
+            parameter_ukur, satuan_ukur
+          FROM master_task_list
+          WHERE (${freq} = 'ALL' OR LOWER(frekuensi) = LOWER(${freq}))
+            AND (
+              ${search} = ''
+              OR kode_task ILIKE ${like}
+              OR equipment ILIKE ${like}
+              OR sub_equipment ILIKE ${like}
+              OR pekerjaan_pm ILIKE ${like}
+            )
+          ORDER BY kode_equipment ASC, kode_task ASC
+          LIMIT ${pageSize} OFFSET ${offset}
+        `,
+      ]);
+
+      return NextResponse.json(
+        {
+          rows,
+          pagination: {
+            page,
+            pageSize,
+            totalRows: Number(countRows[0]?.total || 0),
+          },
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    return NextResponse.json({ error: 'Tipe laporan tidak dikenali.' }, { status: 400 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Gagal memuat laporan';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
