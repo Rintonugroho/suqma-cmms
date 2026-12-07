@@ -1,0 +1,347 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { useState } from 'react';
+
+export type NavSectionKey =
+  | 'beranda'
+  | 'analisis'
+  | 'spk'
+  | 'pm'
+  | 'mesin'
+  | 'master'
+  | 'laporan'
+  | 'pengaturan';
+
+export type AnalisisSubTab = 'AVAILABILITY' | 'SPK' | 'PM';
+
+interface NavItem {
+  key: NavSectionKey;
+  label: string;
+  subItems?: Array<{ key: AnalisisSubTab; label: string }>;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { key: 'beranda', label: 'Beranda' },
+  {
+    key: 'analisis',
+    label: 'Analisis Maintenance',
+    subItems: [
+      { key: 'AVAILABILITY', label: 'Availability' },
+      { key: 'SPK', label: 'SPK' },
+      { key: 'PM', label: 'PM' },
+    ],
+  },
+  { key: 'spk', label: 'Manajemen SPK' },
+  { key: 'pm', label: 'Preventive Maintenance' },
+  { key: 'mesin', label: 'Data Mesin' },
+  { key: 'master', label: 'Master Data' },
+  { key: 'laporan', label: 'Laporan' },
+  { key: 'pengaturan', label: 'Pengaturan' },
+];
+
+function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
+  const cls = `h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-sky-200/80'}`;
+  switch (name) {
+    case 'beranda':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
+        </svg>
+      );
+    case 'analisis':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 19h18M5 15l4.5-5 4 3.5L19 7" />
+          <circle cx="5" cy="15" r="1.2" fill="currentColor" />
+          <circle cx="9.5" cy="10" r="1.2" fill="currentColor" />
+          <circle cx="13.5" cy="13.5" r="1.2" fill="currentColor" />
+          <circle cx="19" cy="7" r="1.2" fill="currentColor" />
+        </svg>
+      );
+    case 'spk':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17l3 3 4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.3 2.3-2.8-2.8 2.3-2.3Z"
+          />
+        </svg>
+      );
+    case 'pm':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4" />
+        </svg>
+      );
+    case 'mesin':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 20V9l6 3V9l6 3V5h6v15H3Z" />
+          <path strokeLinecap="round" d="M7 16h2M12 16h2M17 16h1" />
+        </svg>
+      );
+    case 'master':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 3 3 8l9 5 9-5-9-5Z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 13l9 5 9-5M3 18l9 5 9-5" />
+        </svg>
+      );
+    case 'laporan':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M14 3v6h6M8 17v-3M12 17v-5M16 17v-2" />
+        </svg>
+      );
+    case 'pengaturan':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+          />
+        </svg>
+      );
+  }
+}
+
+interface AppShellProps {
+  activeSection: NavSectionKey;
+  analisisSubTab: AnalisisSubTab;
+  onSelectSection: (section: NavSectionKey, subTab?: AnalisisSubTab) => void;
+  userName: string;
+  userRole: string;
+  badgeCount: number;
+  notifToast: string | null;
+  onClearNotifToast: () => void;
+  onOpenNotifications: () => void;
+  onLogout: () => void;
+  rightHeaderSlot?: ReactNode;
+  children: ReactNode;
+}
+
+export default function AppShell({
+  activeSection,
+  analisisSubTab,
+  onSelectSection,
+  userName,
+  userRole,
+  badgeCount,
+  notifToast,
+  onClearNotifToast,
+  onOpenNotifications,
+  onLogout,
+  rightHeaderSlot,
+  children,
+}: AppShellProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [analisisExpanded, setAnalisisExpanded] = useState(true);
+
+  function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
+    if (key === 'analisis') {
+      setAnalisisExpanded(true);
+    }
+    onSelectSection(key, subTab);
+    setDrawerOpen(false);
+  }
+
+  const sidebarContent = (
+    <nav aria-label="Menu Utama" className="flex flex-col gap-1 px-2.5 py-3 text-sm">
+      {NAV_ITEMS.map((item) => {
+        const isActive = activeSection === item.key;
+        const hasSub = Boolean(item.subItems?.length);
+        const expanded = item.key === 'analisis' ? analisisExpanded || isActive : false;
+
+        return (
+          <div key={item.key}>
+            <button
+              type="button"
+              onClick={() => {
+                if (hasSub) {
+                  if (item.key === 'analisis') {
+                    setAnalisisExpanded((prev) => !prev);
+                    onSelectSection('analisis', analisisSubTab);
+                    setDrawerOpen(false);
+                  }
+                } else {
+                  chooseMenu(item.key);
+                }
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium transition ${
+                isActive
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name={item.key} active={isActive} />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.key === 'spk' && badgeCount > 0 && (
+                <span className="ml-2 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                  {badgeCount}
+                </span>
+              )}
+              {hasSub && (
+                <span className="ml-2 text-xs text-sky-200">{expanded ? '▾' : '▸'}</span>
+              )}
+            </button>
+
+            {hasSub && expanded && (
+              <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
+                {item.subItems!.map((sub) => {
+                  const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
+                  return (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => chooseMenu('analisis', sub.key)}
+                      className={`rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                        subActive
+                          ? 'bg-sky-600/90 text-white'
+                          : 'text-sky-200/80 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </nav>
+  );
+
+  return (
+    <div className="min-h-screen overflow-x-clip bg-slate-100 text-slate-900">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950 text-white shadow-sm">
+        <div className="flex min-h-14 items-center justify-between gap-2 px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              aria-label="Buka menu navigasi"
+              onClick={() => setDrawerOpen((prev) => !prev)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-white hover:bg-slate-800 lg:hidden"
+            >
+              <span className="text-base leading-none">☰</span>
+            </button>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white">
+              <NavIcon name="pengaturan" active={true} />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold tracking-wide text-white sm:text-sm">
+                SUQMA CMMS — MAINTENANCE CONTROL
+              </p>
+              <p className="truncate text-[11px] text-sky-200/80">
+                Cable Manufacturing Plant
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {rightHeaderSlot}
+            <button
+              type="button"
+              aria-label="Notifikasi SPK"
+              onClick={onOpenNotifications}
+              className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-sky-100 hover:bg-slate-800"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z"
+                />
+              </svg>
+              {badgeCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                  {badgeCount > 99 ? '99+' : badgeCount}
+                </span>
+              )}
+            </button>
+
+            <div className="hidden items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 sm:flex">
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white">
+                {userName.slice(0, 1).toUpperCase()}
+              </div>
+              <div className="leading-tight">
+                <p className="max-w-32 truncate text-xs font-semibold text-white">{userName}</p>
+                <p className="text-[10px] text-sky-300">{userRole}</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-sky-100 hover:bg-rose-600 hover:border-rose-600 hover:text-white"
+            >
+              Keluar
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {notifToast && (
+        <div className="mx-auto mt-2 max-w-7xl px-3 sm:px-5">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
+            <span>{notifToast}</span>
+            <button
+              type="button"
+              onClick={onClearNotifToast}
+              className="rounded px-2 py-0.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
+
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <button
+            type="button"
+            aria-label="Tutup menu navigasi"
+            onClick={() => setDrawerOpen(false)}
+            className="fixed inset-0 bg-slate-950/60"
+          />
+          <aside className="relative z-10 flex h-full w-64 max-w-[82vw] flex-col overflow-y-auto bg-slate-900 text-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+              <div>
+                <p className="text-xs font-bold text-white">{userName}</p>
+                <p className="text-[11px] text-sky-300">{userRole}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="rounded-md bg-slate-800 px-2 py-1 text-xs font-bold text-sky-100"
+              >
+                ✕
+              </button>
+            </div>
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      <div className="mx-auto flex max-w-7xl overflow-x-clip">
+        <aside className="hidden w-60 shrink-0 border-r border-slate-800 bg-slate-900 text-white lg:block">
+          <div className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto">
+            {sidebarContent}
+          </div>
+        </aside>
+
+        <main className="min-w-0 flex-1 overflow-x-clip p-3 sm:p-5">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
