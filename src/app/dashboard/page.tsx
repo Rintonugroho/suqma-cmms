@@ -1,5 +1,6 @@
 'use client';
 
+import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import AppShell, { type AnalisisSubTab, type NavSectionKey } from '@/components/AppShell';
@@ -62,6 +63,10 @@ interface EquipRow {
 }
 
 interface SpkItem {
+  version: string;
+  timestamp_input: string;
+  start_perbaikan?: string | null;
+  selesai_perbaikan?: string | null;
   stop_at?: string | null;
   ready_at?: string | null;
   id_spk: number;
@@ -163,6 +168,15 @@ export default function DashboardPage() {
   const [readyWib,setReadyWib]=useState('');
   const [formStart, setFormStart] = useState('');
   const [formEnd, setFormEnd] = useState('');
+  const [correctTimes, setCorrectTimes] = useState(false);
+  const [eventWib, setEventWib] = useState('');
+  const [reason, setReason] = useState('');
+  const [spkNow, setSpkNow] = useState(0);
+  useEffect(() => {
+    setSpkNow(Date.now());
+    const timer = window.setInterval(() => setSpkNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // PM state
   const [pmDate, setPmDate] = useState('');
@@ -508,12 +522,11 @@ export default function DashboardPage() {
   }
 
   function openEditSpk(item: SpkItem) {
-    const wibInput = (value?: string | null) => value ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0,16) : '';
-    setStopWib(wibInput(item.stop_at));
-    setReadyWib(wibInput(item.ready_at));
-    const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
+    setStopWib(item.stop_at ? wibInput(item.stop_at) : '');
+    setReadyWib(item.ready_at ? wibInput(item.ready_at) : '');
+    setCorrectTimes(false);
+    setReason('');
+    setEventWib(String(item.tanggal).slice(0,10) + 'T' + String(item.jam_kejadian || '').slice(0,5));
     const existingTeknisi = item.teknisi
       ? item.teknisi
           .split(',')
@@ -524,11 +537,11 @@ export default function DashboardPage() {
       : [];
     setEditingSpk(item);
     setFormTeknisiList(existingTeknisi);
-    setFormStatus(item.status === 'OPEN' ? 'IN PROGRESS' : item.status);
+    setFormStatus(item.status);
     setFormAction(item.action || '');
     setFormPart(item.sparepart_dipakai || '');
-    setFormStart(nowLocal);
-    setFormEnd(nowLocal);
+    setFormStart(item.start_perbaikan ? wibInput(item.start_perbaikan) : '');
+    setFormEnd(item.selesai_perbaikan ? wibInput(item.selesai_perbaikan) : '');
   }
 
   function toggleTeknisi(nama: string) {
@@ -553,10 +566,13 @@ export default function DashboardPage() {
         status: formStatus,
         action: formAction,
         sparepart_dipakai: formPart,
-        stop_at: editingSpk.stop_at || (stopWib ? stopWib + ':00+07:00' : null),
-        ready_at: editingSpk.ready_at || (readyWib ? readyWib + ':00+07:00' : null),
-        start_perbaikan: formStart,
-        selesai_perbaikan: formStatus === 'CLOSED' ? formEnd : null,
+        version: editingSpk.version,
+        alasan_koreksi: correctTimes ? reason : undefined,
+        koreksi: correctTimes,
+        kejadian_wib: correctTimes && eventWib !== String(editingSpk.tanggal).slice(0,10) + 'T' + String(editingSpk.jam_kejadian).slice(0,5) ? eventWib : undefined,
+        ...Object.fromEntries(([
+          ['stop_at', stopWib], ['ready_at', readyWib], ['start_perbaikan', formStart], ['selesai_perbaikan', formEnd],
+        ] as const).filter(([key, value]) => value !== (editingSpk[key] ? wibInput(editingSpk[key]!) : '') && (correctTimes || !editingSpk[key]))),
       }),
     });
     const d = await res.json();
@@ -1198,6 +1214,7 @@ export default function DashboardPage() {
                   <label className="block text-[11px] font-semibold text-slate-500">Dari Tanggal</label>
                   <input
                     type="date"
+                    title="Hari produksi mulai 08.00 WIB"
                     value={spkFromDate}
                     onChange={(e) => setSpkFromDate(e.target.value)}
                     className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
@@ -1207,6 +1224,7 @@ export default function DashboardPage() {
                   <label className="block text-[11px] font-semibold text-slate-500">Sampai Tanggal</label>
                   <input
                     type="date"
+                    title="Akhir hari produksi pukul 08.00 WIB keesokan hari"
                     value={spkToDate}
                     onChange={(e) => setSpkToDate(e.target.value)}
                     className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
@@ -1301,8 +1319,8 @@ export default function DashboardPage() {
                           {s.equipment} <span className="font-normal text-slate-500">&rarr; {s.sub_equipment}</span>
                         </h3>
                         <p className="text-xs text-slate-500">
-                          Pelapor: {s.requester} ({s.departemen} • Shift {s.shift}) | {String(s.tanggal).slice(0, 10)}{' '}
-                          {s.jam_kejadian}
+                          Pelapor: {s.requester} ({s.departemen} • Shift {s.shift}) | Kejadian: {String(s.tanggal).slice(0, 10)}{' '}
+                          {s.jam_kejadian} WIB · Laporan diterima: {labelWib(s.timestamp_input)}
                         </p>
                       </div>
                       <button
@@ -1316,13 +1334,12 @@ export default function DashboardPage() {
                     <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 p-2.5 text-xs text-slate-800">
                       {s.masalah}
                     </p>
-
-                    {(s.teknisi || s.action) && (
-                      <div className="mt-2 border-t pt-2 text-xs text-slate-600">
-                        <b>Teknisi:</b> {s.teknisi || '-'} | <b>Tindakan:</b> {s.action || '-'}{' '}
-                        {s.total_downtime_menit ? `| Downtime: ${s.total_downtime_menit} mnt` : ''}
-                      </div>
-                    )}
+                    <div className="mt-2 border-t pt-2 text-xs text-slate-600">
+                      <p><b>Teknisi:</b> {s.teknisi || '—'} · <b>Tindakan:</b> {s.action || '—'}</p>
+                      <p>Mulai perbaikan: {labelWib(s.start_perbaikan)} · Selesai: {labelWib(s.selesai_perbaikan)} · Durasi perbaikan: {spanMinutes(s.start_perbaikan, s.selesai_perbaikan) ?? '—'} mnt</p>
+                      {spkNow > 0 && spkTimeWarnings(s, spkNow) && <p className="text-amber-800">Cocokkan dengan log shift: {spkTimeWarnings(s, spkNow)}.</p>}
+                      <p>Mesin stop: {labelWib(s.stop_at)} · Siap produksi: {labelWib(s.ready_at)} · Downtime: {downtimeMinutes(s, spkNow) ?? '—'} mnt {s.stop_at && !s.ready_at ? '(berjalan)' : ''}</p>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1816,31 +1833,18 @@ export default function DashboardPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                {editingSpk.kondisi_mesin_saat_lapor === 'BREAKDOWN / STOP TOTAL' && <div className="mb-3 space-y-2">
-                    <label className="block text-xs font-semibold">Mesin stop sejak (WIB)<input type="datetime-local" className="mt-1 w-full rounded border p-2" value={stopWib} required disabled={!!editingSpk.stop_at} onChange={e=>setStopWib(e.target.value)} /></label>
-                    <label className="block text-xs font-semibold">Siap produksi kembali (WIB)<input type="datetime-local" className="mt-1 w-full rounded border p-2" value={readyWib} min={stopWib} required={formStatus==='CLOSED'} disabled={!!editingSpk.ready_at} onChange={e=>setReadyWib(e.target.value)} /></label>
-                  </div>}
-                  <label className="block text-xs font-semibold">Mulai Perbaikan</label>
-                <input
-                  type="datetime-local"
-                  value={formStart}
-                  onChange={(e) => setFormStart(e.target.value)}
-                  className="mt-1 w-full rounded-lg border p-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold">Selesai Perbaikan</label>
-                <input
-                  type="datetime-local"
-                  value={formEnd}
-                  onChange={(e) => setFormEnd(e.target.value)}
-                  className="mt-1 w-full rounded-lg border p-2 text-xs"
-                />
-              </div>
+            {currentUser?.role_akses === 'ADMIN' && <label className="block text-xs"><input type="checkbox" checked={correctTimes} onChange={e => setCorrectTimes(e.target.checked)} /> Koreksi waktu berdasarkan log shift</label>}
+            {correctTimes && <div className="space-y-2"><label className="block text-xs">Kejadian (WIB)<input type="datetime-local" value={eventWib} onChange={e=>setEventWib(e.target.value)} className="block w-full rounded border p-2" /></label><label className="block text-xs">Alasan koreksi dan referensi log shift<input required value={reason} onChange={e=>setReason(e.target.value)} className="block w-full rounded border p-2" /></label></div>}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div><label className="block text-xs font-semibold">Mesin stop sejak (WIB)<input type="datetime-local" value={stopWib} disabled={!!editingSpk.stop_at && !correctTimes} onChange={e=>setStopWib(e.target.value)} className="block w-full rounded border p-2" /></label>
+                {!editingSpk.stop_at && <button type="button" className="text-xs text-sky-700" onClick={()=>setStopWib(wibInput())}>Isi waktu sekarang</button>}</div>
+              <div><label className="block text-xs font-semibold">Mulai perbaikan (WIB)<input type="datetime-local" value={formStart} disabled={!!editingSpk.start_perbaikan && !correctTimes} onChange={e=>setFormStart(e.target.value)} className="block w-full rounded border p-2" /></label>
+                {!editingSpk.start_perbaikan && <button type="button" className="text-xs text-sky-700" onClick={()=>setFormStart(wibInput())}>Isi waktu sekarang</button>}</div>
+              <div><label className="block text-xs font-semibold">Selesai perbaikan (WIB)<input type="datetime-local" value={formEnd} disabled={!!editingSpk.selesai_perbaikan && !correctTimes} onChange={e=>setFormEnd(e.target.value)} className="block w-full rounded border p-2" /></label>
+                {!editingSpk.selesai_perbaikan && <button type="button" className="text-xs text-sky-700" onClick={()=>setFormEnd(wibInput())}>Isi waktu sekarang</button>}</div>
+              <div><label className="block text-xs font-semibold">Siap produksi kembali (WIB)<input type="datetime-local" value={readyWib} disabled={!!editingSpk.ready_at && !correctTimes} onChange={e=>setReadyWib(e.target.value)} className="block w-full rounded border p-2" /></label>
+                {!editingSpk.ready_at && <button type="button" className="text-xs text-sky-700" onClick={()=>setReadyWib(wibInput())}>Isi waktu sekarang</button>}</div>
             </div>
-
             <div>
               <label className="block text-xs font-semibold">Tindakan Perbaikan &amp; Akar Masalah *</label>
               <textarea

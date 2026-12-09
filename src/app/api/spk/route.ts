@@ -1,3 +1,4 @@
+import { wibInstant, shiftWib, downtimeMinutes } from '@/lib/spk-time';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -26,11 +27,11 @@ export async function GET(req: NextRequest) {
 
     if (user.role_akses === 'ADMIN' && scope === 'ALL') {
       rows = await sql`
-        SELECT *
+        SELECT *, xmin::text AS version
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
         ORDER BY
           CASE UPPER(status)
             WHEN 'OPEN' THEN 1
@@ -43,11 +44,11 @@ export async function GET(req: NextRequest) {
       `;
     } else if (scope === 'UNASSIGNED') {
       rows = await sql`
-        SELECT *
+        SELECT *, xmin::text AS version
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND (teknisi IS NULL OR TRIM(teknisi) = '')
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         ORDER BY no_spk DESC
@@ -55,11 +56,11 @@ export async function GET(req: NextRequest) {
       `;
     } else {
       rows = await sql`
-        SELECT *
+        SELECT *, xmin::text AS version
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND EXISTS (
             SELECT 1
             FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
@@ -77,7 +78,7 @@ export async function GET(req: NextRequest) {
       `;
     }
 
-    return NextResponse.json({ data: rows });
+    return NextResponse.json({ data: rows.map(r => ({ ...r, total_downtime_menit: downtimeMinutes(r) })) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal mengambil data SPK';
     return NextResponse.json({ error: message }, { status: 500 });
@@ -89,7 +90,6 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       departemen,
-      shift,
       tanggal,
       jam_kejadian,
       requester,
@@ -101,12 +101,11 @@ export async function POST(req: NextRequest) {
       masalah,
     } = body;
 
-    if (kondisi_mesin_saat_lapor === 'BREAKDOWN / STOP TOTAL') {
-      const stopTime = Date.parse(String(tanggal) + 'T' + String(jam_kejadian) + '+07:00');
-      if (!Number.isFinite(stopTime) || stopTime > Date.now()) {
-        return NextResponse.json({error: 'Waktu breakdown harus valid dan sudah terjadi (WIB).'}, {status: 400});
-      }
+    const event = wibInstant(String(tanggal) + 'T' + String(jam_kejadian));
+    if (!event || Date.parse(event) > Date.now()) {
+      return NextResponse.json({ error: 'Masukkan waktu kejadian yang sudah terjadi dalam WIB.' }, { status: 400 });
     }
+    const shift = shiftWib(jam_kejadian);
 
     if (!departemen || !tanggal || !jam_kejadian || !requester || !equipment || !masalah) {
       return NextResponse.json({ error: 'Semua kolom wajib harus diisi.' }, { status: 400 });

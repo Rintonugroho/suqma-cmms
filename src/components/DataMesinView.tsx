@@ -260,7 +260,7 @@ export default function DataMesinView({
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900">SPK #{s.no_spk} · {String(s.tanggal).slice(0, 10)} · {s.status}</p>
                       <p className="truncate text-xs text-slate-600">{s.sub_equipment} — {s.masalah}</p>
-                      <p className="text-[11px] text-slate-500">PIC: {s.teknisi || 'Belum ada PIC'} · Downtime: {s.total_downtime_menit || 0} mnt</p>
+                      <p className="text-[11px] text-slate-500">PIC: {s.teknisi || 'Belum ada PIC'} · Downtime: {s.total_downtime_menit ?? '—'} mnt</p>
                     </div>
                     <button type="button" onClick={() => onOpenSpk(String(s.no_spk), profile.machine.equipment)} className="w-fit rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800">
                       Buka SPK

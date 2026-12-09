@@ -1,3 +1,4 @@
+import { spanMinutes, downtimeMinutes } from '@/lib/spk-time';
 import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { getSessionUser } from '@/lib/auth';
@@ -68,7 +69,7 @@ export async function GET(req: NextRequest) {
         sql`
           SELECT no_spk, equipment, sub_equipment, stop_at, masalah, teknisi, action, status
           FROM spk_corrective
-          WHERE stop_at IS NOT NULL AND ready_at IS NULL
+          WHERE stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
           ORDER BY stop_at ASC
         `,
@@ -147,12 +148,12 @@ export async function GET(req: NextRequest) {
         SELECT
           no_spk, tanggal, jam_kejadian, shift, grup_equipment, equipment, sub_equipment,
           kondisi_mesin_saat_lapor, masalah, teknisi, action, sparepart_dipakai,
-          status, total_downtime_menit
+          status, timestamp_input, stop_at, ready_at, start_perbaikan, selesai_perbaikan
         FROM spk_corrective
         WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
           AND (${status} = 'ALL' OR UPPER(TRIM(status)) = ${status})
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND (
             ${scope} = 'ALL'
             OR (${scope} = 'UTILITY' AND UPPER(COALESCE(grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
@@ -174,7 +175,7 @@ export async function GET(req: NextRequest) {
       ws.columns = [
         { header: 'No SPK', key: 'no_spk', width: 10 },
         { header: 'Tanggal', key: 'tanggal', width: 14 },
-        { header: 'Jam', key: 'jam_kejadian', width: 10 },
+        { header: 'Jam kejadian (WIB)', key: 'jam_kejadian', width: 10 },
         { header: 'Shift', key: 'shift', width: 10 },
         { header: 'Grup', key: 'grup_equipment', width: 20 },
         { header: 'Mesin', key: 'equipment', width: 24 },
@@ -185,9 +186,15 @@ export async function GET(req: NextRequest) {
         { header: 'Tindakan', key: 'action', width: 32 },
         { header: 'Sparepart', key: 'sparepart_dipakai', width: 22 },
         { header: 'Status', key: 'status', width: 15 },
-        { header: 'Downtime (Menit)', key: 'total_downtime_menit', width: 18 },
+        { header: 'Laporan diterima (WIB)', key: 'timestamp_input', width: 23 },
+        { header: 'Mesin stop (WIB)', key: 'stop_at', width: 23 },
+        { header: 'Siap produksi (WIB)', key: 'ready_at', width: 23 },
+        { header: 'Mulai perbaikan (WIB)', key: 'start_perbaikan', width: 23 },
+        { header: 'Selesai perbaikan (WIB)', key: 'selesai_perbaikan', width: 23 },
+        { header: 'Durasi perbaikan (menit)', key: 'repair', width: 22 },
+        { header: 'Downtime tiket (Menit)', key: 'total_downtime_menit', width: 18 },
       ];
-      rows.forEach((r) => ws.addRow({ ...r, tanggal: fmtDate(r.tanggal) }));
+      rows.forEach((r) => ws.addRow({ ...r, tanggal: fmtDate(r.tanggal), timestamp_input: fmtDateTimeWib(r.timestamp_input), stop_at: fmtDateTimeWib(r.stop_at), ready_at: fmtDateTimeWib(r.ready_at), start_perbaikan: fmtDateTimeWib(r.start_perbaikan), selesai_perbaikan: fmtDateTimeWib(r.selesai_perbaikan), repair: spanMinutes(r.start_perbaikan, r.selesai_perbaikan), total_downtime_menit: downtimeMinutes(r) }));
     } else if (type === 'pm') {
       const fromDate = parseDateParam(q.get('from')) || today;
       const toDate = parseDateParam(q.get('to')) || fromDate;

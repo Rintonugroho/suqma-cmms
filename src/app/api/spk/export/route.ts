@@ -1,3 +1,4 @@
+import { spanMinutes, downtimeMinutes } from '@/lib/spk-time';
 import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
@@ -62,8 +63,8 @@ export async function GET(req: NextRequest) {
         SELECT *
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
         ORDER BY no_spk DESC
       `;
     } else if (effectiveScope === 'UNASSIGNED') {
@@ -71,8 +72,8 @@ export async function GET(req: NextRequest) {
         SELECT *
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND (teknisi IS NULL OR TRIM(teknisi) = '')
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         ORDER BY no_spk DESC
@@ -82,8 +83,8 @@ export async function GET(req: NextRequest) {
         SELECT *
         FROM spk_corrective
         WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
-          AND (${fromDate}::date IS NULL OR tanggal >= ${fromDate}::date)
-          AND (${toDate}::date IS NULL OR tanggal <= ${toDate}::date)
+          AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+          AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND EXISTS (
             SELECT 1
             FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
@@ -106,7 +107,10 @@ export async function GET(req: NextRequest) {
       { header: 'Jenis SPK', key: 'jenis_spk', width: 14 },
       { header: 'Status', key: 'status', width: 14 },
       { header: 'Tanggal', key: 'tanggal', width: 13 },
-      { header: 'Jam Lapor', key: 'jam_kejadian', width: 12 },
+        { header: 'Laporan diterima (WIB)', key: 'timestamp_input', width: 23 },
+        { header: 'Mesin stop (WIB)', key: 'stop_at', width: 23 },
+        { header: 'Siap produksi (WIB)', key: 'ready_at', width: 23 },
+      { header: 'Jam kejadian (WIB)', key: 'jam_kejadian', width: 12 },
       { header: 'Shift', key: 'shift', width: 8 },
       { header: 'Departemen', key: 'departemen', width: 18 },
       { header: 'Pelapor', key: 'requester', width: 20 },
@@ -146,6 +150,7 @@ export async function GET(req: NextRequest) {
         jenis_spk: r.jenis_spk || 'CORRECTIVE',
         status: r.status || '',
         tanggal: formatDateOnly(r.tanggal),
+        timestamp_input: formatDateTime(r.timestamp_input), stop_at: formatDateTime(r.stop_at), ready_at: formatDateTime(r.ready_at),
         jam_kejadian: r.jam_kejadian ? String(r.jam_kejadian).slice(0, 8) : '',
         shift: r.shift ?? '',
         departemen: r.departemen ?? '',
@@ -161,8 +166,8 @@ export async function GET(req: NextRequest) {
         sparepart_dipakai: r.sparepart_dipakai ?? '',
         start_perbaikan: formatDateTime(r.start_perbaikan),
         selesai_perbaikan: formatDateTime(r.selesai_perbaikan),
-        waktu_perbaikan_menit: Number(r.waktu_perbaikan_menit || 0),
-        total_downtime_menit: Number(r.total_downtime_menit || 0),
+        waktu_perbaikan_menit: spanMinutes(r.start_perbaikan, r.selesai_perbaikan),
+        total_downtime_menit: downtimeMinutes(r),
         tgl_rencana_pm: formatDateOnly(r.tgl_rencana_pm),
       });
 
