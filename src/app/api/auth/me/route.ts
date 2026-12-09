@@ -9,7 +9,7 @@ export async function GET() {
       sql`
         SELECT COUNT(*)::int AS total
         FROM master_teknisi
-        WHERE role_akses = 'ADMIN' AND status_akun = 'ACTIVE'
+        WHERE role_akses IN ('ADMIN', 'PLANT_MANAGER', 'MGR_MAINTENANCE', 'STAFF_SUPERVISOR') AND status_akun = 'ACTIVE'
       `,
       sql`
         SELECT id_teknisi, nama_karyawan, nama_panggilan, jabatan_role, seksi_line

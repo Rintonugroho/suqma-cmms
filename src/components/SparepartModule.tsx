@@ -1,0 +1,2567 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  canApprovePp,
+  canCheckPp,
+  canCreatePp,
+  canExecuteMaintenance,
+  canManageInventory,
+  canManagePo,
+  canPostOpname,
+  getRoleLabel,
+  normalizeRole,
+  type UserRole,
+} from '@/lib/roles';
+
+export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'OPNAME';
+
+interface SparepartModuleProps {
+  activeTab: SparepartSubTab;
+  onChangeTab: (tab: SparepartSubTab) => void;
+  userRole: UserRole;
+  userName: string;
+}
+
+interface PartRow {
+  item_id: string;
+  category: string;
+  type_name: string | null;
+  sub_category: string | null;
+  descriptions: string;
+  unit: string;
+  kode_equipment: string | null;
+  equipment: string | null;
+  location: string | null;
+  min_stock: number;
+  max_stock: number | null;
+  lead_time_days: number;
+  local_import: string;
+  risk_level: string;
+  default_supplier: string | null;
+  current_stock: number;
+  is_critical: boolean;
+  aktif: boolean;
+}
+
+interface SummaryData {
+  total_items?: number;
+  low_stock?: number;
+  out_of_stock?: number;
+  critical_items?: number;
+  critical_reorder?: number;
+  menunggu_check_mgr?: number;
+  menunggu_approve_pm?: number;
+  approved_plant_mgr?: number;
+  siap_po?: number;
+  dalam_proses_po?: number;
+}
+
+interface EquipOption {
+  kode_equipment: string;
+  equipment: string;
+}
+
+interface TxRow {
+  id_tx: number;
+  tx_code: string;
+  tx_type: string;
+  tx_date: string;
+  item_id: string;
+  descriptions: string;
+  qty: number;
+  stock_before: number | null;
+  stock_after: number | null;
+  unit: string;
+  no_spk: number | null;
+  equipment: string | null;
+  technician_name: string | null;
+  purpose: string | null;
+  po_no: string | null;
+  pp_no: string | null;
+  supplier: string | null;
+  condition_status: string | null;
+  checked_by: string | null;
+  remark: string | null;
+  created_by: string | null;
+}
+
+interface PrRow {
+  id_pp: number;
+  pp_no: string;
+  line_no: number;
+  pp_date: string;
+  no_spk: number | null;
+  kode_equipment: string | null;
+  equipment: string | null;
+  item_id: string;
+  description: string;
+  qty: number;
+  stock_at_request: number;
+  current_stock_now: number;
+  unit: string;
+  purpose: string;
+  urgency: string;
+  local_import: string;
+  required_date: string | null;
+  kategori_pembelian: string;
+  remark: string | null;
+  approval_status: string;
+  created_by: string;
+  created_at: string;
+  checked_by: string | null;
+  checked_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  rejected_by: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  id_monitoring: number | null;
+  po_no: string | null;
+  po_status: string | null;
+}
+
+interface PoRow {
+  id_monitoring: number;
+  pp_id: number | null;
+  pp_no: string;
+  kode_equipment: string | null;
+  equipment: string | null;
+  item_id: string;
+  description: string;
+  unit: string;
+  current_stock: number;
+  qty_ordered: number;
+  qty_received: number;
+  qty_remaining: number;
+  local_import: string;
+  urgency: string;
+  supplier: string | null;
+  po_no: string | null;
+  po_date: string | null;
+  eta_date: string | null;
+  current_status: string;
+  pic_purchasing: string | null;
+  remark: string | null;
+  no_spk: number | null;
+  pp_date: string | null;
+  pp_created_by: string | null;
+  pp_checked_by: string | null;
+  pp_checked_at: string | null;
+  pp_approved_by: string | null;
+  pp_approved_at: string | null;
+}
+
+interface OpnameRow {
+  audit_id: string;
+  opname_date: string;
+  item_id: string;
+  description: string;
+  unit: string;
+  location: string | null;
+  system_stock: number;
+  actual_stock: number;
+  difference: number;
+  status_selisih: string | null;
+  physical_condition: string | null;
+  process_status: string;
+  checked_by: string | null;
+  posted_by: string | null;
+  posted_at: string | null;
+  remark: string | null;
+}
+
+interface PrDraftLine {
+  item_id: string;
+  label: string;
+  qty: string;
+  equipment: string;
+  kode_equipment: string;
+  remark: string;
+}
+
+const PO_STATUS_OPTIONS = [
+  'Siap Dibuat PO',
+  'PO Diajukan Direksi',
+  'In Order',
+  'Partial Received',
+  'Delivered',
+  'Cancelled',
+];
+
+function fmtDate(val?: string | null): string {
+  if (!val) return '-';
+  return String(val).slice(0, 10);
+}
+
+function fmtDateTime(val?: string | null): string {
+  if (!val) return '-';
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Jakarta',
+    }).format(new Date(val));
+  } catch {
+    return String(val).slice(0, 16);
+  }
+}
+
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function ppStatusMeta(status: string): { label: string; cls: string } {
+  switch (status) {
+    case 'MENUNGGU_CHECK_MGR':
+      return { label: 'Menunggu Check Mgr', cls: 'bg-amber-100 text-amber-800 border-amber-200' };
+    case 'MENUNGGU_APPROVE_PM':
+      return { label: 'Menunggu Approve Plant Mgr', cls: 'bg-sky-100 text-sky-800 border-sky-200' };
+    case 'APPROVED_PLANT_MGR':
+      return { label: 'Approved Plant Mgr', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
+    case 'REJECTED':
+      return { label: 'Ditolak / Revisi', cls: 'bg-rose-100 text-rose-800 border-rose-200' };
+    default:
+      return { label: status, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+  }
+}
+
+function poStatusCls(status: string): string {
+  switch (status) {
+    case 'Siap Dibuat PO':
+      return 'bg-amber-100 text-amber-800 border-amber-200';
+    case 'PO Diajukan Direksi':
+      return 'bg-indigo-100 text-indigo-800 border-indigo-200';
+    case 'In Order':
+      return 'bg-sky-100 text-sky-800 border-sky-200';
+    case 'Partial Received':
+      return 'bg-orange-100 text-orange-800 border-orange-200';
+    case 'Delivered':
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    case 'Cancelled':
+      return 'bg-rose-100 text-rose-800 border-rose-200';
+    default:
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+  }
+}
+
+export default function SparepartModule({
+  activeTab,
+  onChangeTab,
+  userRole,
+  userName,
+}: SparepartModuleProps) {
+  const role = normalizeRole(userRole);
+  const allowInv = canManageInventory(role);
+  const allowOut = canExecuteMaintenance(role);
+  const allowCreatePr = canCreatePp(role);
+  const allowCheckPr = canCheckPp(role);
+  const allowApprovePr = canApprovePp(role);
+  const allowManagePo = canManagePo(role);
+  const allowPostOp = canPostOpname(role);
+
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Summary & meta
+  const [summary, setSummary] = useState<SummaryData>({});
+  const [equipOptions, setEquipOptions] = useState<EquipOption[]>([]);
+
+  // 1. Katalog state
+  const [parts, setParts] = useState<PartRow[]>([]);
+  const [partsLoading, setPartsLoading] = useState(false);
+  const [partQuery, setPartQuery] = useState('');
+  const [partCat, setPartCat] = useState('ALL');
+  const [partStatus, setPartStatus] = useState('ALL');
+  const [partPage, setPartPage] = useState(1);
+  const [partTotalPages, setPartTotalPages] = useState(1);
+  const [partTotal, setPartTotal] = useState(0);
+  const [showNewPart, setShowNewPart] = useState(false);
+  const [newPartForm, setNewPartForm] = useState({
+    category: 'MECHANICAL',
+    descriptions: '',
+    unit: 'pcs',
+    type_name: '',
+    equipment: 'GENERAL',
+    kode_equipment: 'SMP-GEN',
+    location: '',
+    min_stock: '1',
+    current_stock: '0',
+    lead_time_days: '7',
+    local_import: 'Local',
+    is_critical: false,
+  });
+
+  // 2. Transaksi state
+  const [txList, setTxList] = useState<TxRow[]>([]);
+  const [txLoading, setTxLoading] = useState(false);
+  const [txFilterType, setTxFilterType] = useState('ALL');
+  const [txQuery, setTxQuery] = useState('');
+  const [txPage, setTxPage] = useState(1);
+  const [txTotalPages, setTxTotalPages] = useState(1);
+  const [txForm, setTxForm] = useState({
+    tx_type: allowInv ? 'IN' : 'OUT',
+    item_id: '',
+    item_label: '',
+    qty: '1',
+    no_spk: '',
+    equipment: '',
+    kode_equipment: '',
+    technician_name: userName,
+    purpose: 'Repair',
+    po_no: '',
+    pp_no: '',
+    supplier: '',
+    location: '',
+    remark: '',
+    id_monitoring: '',
+  });
+  const [txSearchPart, setTxSearchPart] = useState('');
+  const [txPartSuggestions, setTxPartSuggestions] = useState<PartRow[]>([]);
+
+  // 3. PR state
+  const [prList, setPrList] = useState<PrRow[]>([]);
+  const [prCounts, setPrCounts] = useState<Record<string, number>>({});
+  const [prLoading, setPrLoading] = useState(false);
+  const [prFilterStatus, setPrFilterStatus] = useState<string>(
+    role === 'PLANT_MANAGER'
+      ? 'MENUNGGU_APPROVE_PM'
+      : role === 'MGR_MAINTENANCE'
+        ? 'MENUNGGU_CHECK_MGR'
+        : role === 'PURCHASING'
+          ? 'APPROVED_PLANT_MGR'
+          : 'ALL'
+  );
+  const [prQuery, setPrQuery] = useState('');
+  const [prPage, setPrPage] = useState(1);
+  const [prTotalPages, setPrTotalPages] = useState(1);
+  const [showNewPr, setShowNewPr] = useState(false);
+  const [prHeader, setPrHeader] = useState({
+    no_spk: '',
+    purpose: 'Stock Replenishment',
+    urgency: 'Normal',
+    local_import: 'Local',
+    required_date: '',
+    kategori_pembelian: 'Spare Part',
+    remark: '',
+  });
+  const [prLines, setPrLines] = useState<PrDraftLine[]>([]);
+  const [prSearchPart, setPrSearchPart] = useState('');
+  const [prPartSuggestions, setPrPartSuggestions] = useState<PartRow[]>([]);
+
+  // 4. PO Monitoring state
+  const [poList, setPoList] = useState<PoRow[]>([]);
+  const [poCounts, setPoCounts] = useState<Record<string, number>>({});
+  const [poLoading, setPoLoading] = useState(false);
+  const [poFilterStatus, setPoFilterStatus] = useState<string>(
+    role === 'PURCHASING' ? 'Siap Dibuat PO' : 'ALL'
+  );
+  const [poQuery, setPoQuery] = useState('');
+  const [poPage, setPoPage] = useState(1);
+  const [poTotalPages, setPoTotalPages] = useState(1);
+  const [editingPo, setEditingPo] = useState<PoRow | null>(null);
+  const [poEditForm, setPoEditForm] = useState({
+    supplier: '',
+    po_no: '',
+    po_date: '',
+    eta_date: '',
+    current_status: 'Siap Dibuat PO',
+    pic_purchasing: userName,
+    remark: '',
+  });
+
+  // 5. Stock Opname state
+  const [opList, setOpList] = useState<OpnameRow[]>([]);
+  const [opLoading, setOpLoading] = useState(false);
+  const [opFilterStatus, setOpFilterStatus] = useState('ALL');
+  const [opQuery, setOpQuery] = useState('');
+  const [opSearchPart, setOpSearchPart] = useState('');
+  const [opPartSuggestions, setOpPartSuggestions] = useState<PartRow[]>([]);
+  const [opForm, setOpForm] = useState({
+    item_id: '',
+    item_label: '',
+    system_stock: 0,
+    actual_stock: '',
+    location: '',
+    physical_condition: 'Good',
+    remark: '',
+  });
+
+  const loadParts = useCallback(async (withMeta = false) => {
+    setPartsLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        page: String(partPage),
+        limit: '30',
+        category: partCat,
+        status: partStatus,
+        ...(partQuery.trim() ? { q: partQuery.trim() } : {}),
+        ...(withMeta ? { meta: '1' } : {}),
+      });
+      const res = await fetch(`/api/sparepart/parts?${qs.toString()}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (res.ok) {
+        setParts(d.data || []);
+        setSummary(d.summary || {});
+        setPartTotal(d.pagination?.total ?? 0);
+        setPartTotalPages(d.pagination?.totalPages ?? 1);
+        if (withMeta && Array.isArray(d.equipments)) {
+          setEquipOptions(d.equipments);
+        }
+      }
+    } finally {
+      setPartsLoading(false);
+    }
+  }, [partPage, partCat, partStatus, partQuery]);
+
+  const loadTransactions = useCallback(async () => {
+    setTxLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        page: String(txPage),
+        limit: '30',
+        type: txFilterType,
+        ...(txQuery.trim() ? { q: txQuery.trim() } : {}),
+      });
+      const res = await fetch(`/api/sparepart/transactions?${qs.toString()}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (res.ok) {
+        setTxList(d.data || []);
+        setTxTotalPages(d.pagination?.totalPages ?? 1);
+      }
+    } finally {
+      setTxLoading(false);
+    }
+  }, [txPage, txFilterType, txQuery]);
+
+  const loadPr = useCallback(async () => {
+    setPrLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        page: String(prPage),
+        limit: '40',
+        status: prFilterStatus,
+        ...(prQuery.trim() ? { q: prQuery.trim() } : {}),
+      });
+      const res = await fetch(`/api/sparepart/pr?${qs.toString()}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (res.ok) {
+        setPrList(d.data || []);
+        setPrCounts(d.counts || {});
+        setPrTotalPages(d.pagination?.totalPages ?? 1);
+      }
+    } finally {
+      setPrLoading(false);
+    }
+  }, [prPage, prFilterStatus, prQuery]);
+
+  const loadPo = useCallback(async () => {
+    setPoLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        page: String(poPage),
+        limit: '40',
+        status: poFilterStatus,
+        ...(poQuery.trim() ? { q: poQuery.trim() } : {}),
+      });
+      const res = await fetch(`/api/sparepart/po?${qs.toString()}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (res.ok) {
+        setPoList(d.data || []);
+        setPoCounts(d.counts || {});
+        setPoTotalPages(d.pagination?.totalPages ?? 1);
+      }
+    } finally {
+      setPoLoading(false);
+    }
+  }, [poPage, poFilterStatus, poQuery]);
+
+  const loadOpname = useCallback(async () => {
+    setOpLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        status: opFilterStatus,
+        limit: '60',
+        ...(opQuery.trim() ? { q: opQuery.trim() } : {}),
+      });
+      const res = await fetch(`/api/sparepart/opname?${qs.toString()}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (res.ok) {
+        setOpList(d.data || []);
+      }
+    } finally {
+      setOpLoading(false);
+    }
+  }, [opFilterStatus, opQuery]);
+
+  // Muat KPI & daftar mesin pertama kali
+  useEffect(() => {
+    void loadParts(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Muat data sesuai tab aktif
+  useEffect(() => {
+    if (activeTab === 'KATALOG') void loadParts(false);
+    if (activeTab === 'TRANSAKSI') void loadTransactions();
+    if (activeTab === 'PR') void loadPr();
+    if (activeTab === 'PO') void loadPo();
+    if (activeTab === 'OPNAME') void loadOpname();
+  }, [activeTab, loadParts, loadTransactions, loadPr, loadPo, loadOpname]);
+
+  // Pencarian cepat part untuk form Transaksi / PR / Opname
+  async function searchPartsQuick(query: string, setter: (rows: PartRow[]) => void) {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setter([]);
+      return;
+    }
+    const res = await fetch(`/api/sparepart/parts?limit=10&q=${encodeURIComponent(trimmed)}`, {
+      cache: 'no-store',
+    });
+    const d = await res.json();
+    if (res.ok) setter(d.data || []);
+  }
+
+  // Aksi cepat dari Katalog -> Transaksi IN/OUT atau Ajukan PP
+  function quickStartTx(part: PartRow, txType: 'IN' | 'OUT') {
+    setTxForm((prev) => ({
+      ...prev,
+      tx_type: txType,
+      item_id: part.item_id,
+      item_label: `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
+      qty: '1',
+      equipment: part.equipment || 'GENERAL',
+      kode_equipment: part.kode_equipment || '',
+      location: part.location || '',
+      po_no: '',
+      pp_no: '',
+      supplier: part.default_supplier || '',
+      id_monitoring: '',
+    }));
+    setTxSearchPart('');
+    setTxPartSuggestions([]);
+    onChangeTab('TRANSAKSI');
+  }
+
+  function quickStartPr(part: PartRow) {
+    setPrLines((prev) => {
+      if (prev.some((l) => l.item_id === part.item_id)) return prev;
+      const suggestedQty = Math.max(1, Math.ceil((part.min_stock || 1) - (part.current_stock || 0)));
+      return [
+        ...prev,
+        {
+          item_id: part.item_id,
+          label: `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
+          qty: String(suggestedQty),
+          equipment: part.equipment || 'GENERAL',
+          kode_equipment: part.kode_equipment || '',
+          remark: '',
+        },
+      ];
+    });
+    setShowNewPr(true);
+    onChangeTab('PR');
+  }
+
+  function quickReceiveFromPo(po: PoRow) {
+    setTxForm({
+      tx_type: 'IN',
+      item_id: po.item_id,
+      item_label: `${po.item_id} — ${po.description} (Sisa PO: ${po.qty_remaining} ${po.unit})`,
+      qty: String(po.qty_remaining > 0 ? po.qty_remaining : po.qty_ordered),
+      no_spk: po.no_spk ? String(po.no_spk) : '',
+      equipment: po.equipment || 'GENERAL',
+      kode_equipment: po.kode_equipment || '',
+      technician_name: userName,
+      purpose: 'Stock Replenishment',
+      po_no: po.po_no || '',
+      pp_no: po.pp_no || '',
+      supplier: po.supplier || '',
+      location: '',
+      remark: `Penerimaan PO ${po.po_no || po.pp_no}`,
+      id_monitoring: String(po.id_monitoring),
+    });
+    onChangeTab('TRANSAKSI');
+  }
+
+  async function handleSaveNewPart(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/parts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newPartForm),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal menyimpan item baru.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: `Item ${d.part?.item_id} berhasil ditambahkan ke katalog.` });
+      setShowNewPart(false);
+      setNewPartForm({
+        category: 'MECHANICAL',
+        descriptions: '',
+        unit: 'pcs',
+        type_name: '',
+        equipment: 'GENERAL',
+        kode_equipment: 'SMP-GEN',
+        location: '',
+        min_stock: '1',
+        current_stock: '0',
+        lead_time_days: '7',
+        local_import: 'Local',
+        is_critical: false,
+      });
+      await loadParts(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitTx(e: React.FormEvent) {
+    e.preventDefault();
+    if (!txForm.item_id) {
+      setNotice({ type: 'err', text: 'Pilih sparepart terlebih dahulu.' });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const reqId = `WEB-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const res = await fetch('/api/sparepart/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...txForm,
+          request_id: reqId,
+          id_monitoring: txForm.id_monitoring ? Number(txForm.id_monitoring) : undefined,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal menyimpan transaksi.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Transaksi berhasil dicatat.' });
+      setTxForm((prev) => ({
+        ...prev,
+        item_id: '',
+        item_label: '',
+        qty: '1',
+        no_spk: '',
+        po_no: '',
+        pp_no: '',
+        supplier: '',
+        remark: '',
+        id_monitoring: '',
+      }));
+      await Promise.all([loadTransactions(), loadParts(false)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitPr(e: React.FormEvent) {
+    e.preventDefault();
+    if (prLines.length === 0) {
+      setNotice({ type: 'err', text: 'Tambahkan minimal 1 item barang pada pengajuan PP.' });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/pr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...prHeader,
+          items: prLines.map((l) => ({
+            item_id: l.item_id,
+            qty: l.qty,
+            equipment: l.equipment || 'GENERAL',
+            kode_equipment: l.kode_equipment || null,
+            remark: l.remark || prHeader.remark || null,
+          })),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal mengajukan Purchase Request.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Purchase Request berhasil diajukan.' });
+      setPrLines([]);
+      setShowNewPr(false);
+      await Promise.all([loadPr(), loadParts(false)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePrAction(
+    action: 'CHECK_MGR' | 'APPROVE_PM' | 'REJECT' | 'RESUBMIT',
+    target: { id_pp?: number; pp_no?: string }
+  ) {
+    let rejection_reason: string | undefined;
+    if (action === 'REJECT') {
+      const input = window.prompt('Masukkan alasan penolakan / catatan revisi PP:');
+      if (!input || !input.trim()) return;
+      rejection_reason = input.trim();
+    } else if (action === 'APPROVE_PM') {
+      const label = target.pp_no ? `seluruh item pada PP ${target.pp_no}` : `item PP #${target.id_pp}`;
+      if (!window.confirm(`Setujui ${label}? Setelah disetujui Plant Manager, item otomatis masuk ke antrean Purchasing (Siap Dibuat PO).`)) {
+        return;
+      }
+    }
+
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/pr', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...target, rejection_reason }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal memproses persetujuan PP.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Status PP diperbarui.' });
+      await Promise.all([loadPr(), loadParts(false)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function printApprovedPp(ppNo: string) {
+    const items = prList.filter((r) => r.pp_no === ppNo);
+    if (items.length === 0) return;
+    const first = items[0];
+    const rowsHtml = items
+      .map(
+        (it, idx) => `
+          <tr>
+            <td style="text-align:center;">${idx + 1}</td>
+            <td>${escapeHtml(it.item_id)}</td>
+            <td>${escapeHtml(it.description)}</td>
+            <td>${escapeHtml(it.equipment || 'GENERAL')}</td>
+            <td style="text-align:right;font-weight:bold;">${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</td>
+            <td>${escapeHtml(it.urgency)} / ${escapeHtml(it.local_import)}</td>
+            <td>${escapeHtml(it.remark || '-')}</td>
+          </tr>
+        `
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>PP ${escapeHtml(ppNo)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; font-size: 12px; }
+    h1 { font-size: 18px; margin: 0; }
+    .meta { width: 100%; border-collapse: collapse; margin: 14px 0; }
+    .meta td { padding: 4px 6px; }
+    table.items { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    table.items th, table.items td { border: 1px solid #cbd5e1; padding: 6px 8px; }
+    table.items th { background: #f1f5f9; text-align: left; }
+    .stamps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 28px; }
+    .stamp { border: 1px solid #94a3b8; border-radius: 8px; padding: 10px; min-height: 92px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin: 6px 0; }
+    .ok { background: #dcfce7; color: #166534; }
+    .wait { background: #fef3c7; color: #92400e; }
+  </style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:10px;">
+    <div>
+      <h1>PERMINTAAN PEMBELIAN (PURCHASE REQUEST)</h1>
+      <div style="color:#475569;margin-top:2px;">PT Summa Makmur Persada — SUQMA CMMS</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-weight:bold;font-size:14px;">No. PP: ${escapeHtml(ppNo)}</div>
+      <div>Tanggal PP: ${escapeHtml(fmtDate(first.pp_date))}</div>
+      ${first.no_spk ? `<div>Ref. SPK: #${escapeHtml(first.no_spk)}</div>` : ''}
+    </div>
+  </div>
+  <table class="items">
+    <thead>
+      <tr>
+        <th style="width:32px;text-align:center;">No</th>
+        <th style="width:82px;">Item ID</th>
+        <th>Deskripsi Barang</th>
+        <th style="width:130px;">Mesin / Area</th>
+        <th style="width:80px;text-align:right;">Qty</th>
+        <th style="width:110px;">Urgensi / Asal</th>
+        <th>Catatan</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="stamps">
+    <div class="stamp">
+      <div style="font-weight:bold;">1. Dibuat Oleh (Staff / Supervisor)</div>
+      <div class="badge ok">SUBMITTED</div>
+      <div><strong>${escapeHtml(first.created_by)}</strong></div>
+      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(first.created_at))}</div>
+    </div>
+    <div class="stamp">
+      <div style="font-weight:bold;">2. Diperiksa (Manager Maintenance)</div>
+      <div class="badge ${first.checked_by ? 'ok' : 'wait'}">${first.checked_by ? 'CHECKED DIGITAL' : 'PENDING'}</div>
+      <div><strong>${escapeHtml(first.checked_by || '-')}</strong></div>
+      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(first.checked_at))}</div>
+    </div>
+    <div class="stamp">
+      <div style="font-weight:bold;">3. Disetujui (Plant Manager)</div>
+      <div class="badge ${first.approved_by ? 'ok' : 'wait'}">${first.approved_by ? 'APPROVED DIGITAL' : 'PENDING'}</div>
+      <div><strong>${escapeHtml(first.approved_by || '-')}</strong></div>
+      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(first.approved_at))}</div>
+    </div>
+  </div>
+  <p style="margin-top:18px;font-size:10px;color:#64748b;">Dokumen ini diterbitkan secara elektronik oleh SUQMA CMMS sebagai lampiran resmi pengajuan PO ke Direksi.</p>
+  <script>window.onload = function(){ window.print(); };</script>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=960,height=720');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    }
+  }
+
+  function openEditPo(po: PoRow) {
+    setEditingPo(po);
+    setPoEditForm({
+      supplier: po.supplier || '',
+      po_no: po.po_no || '',
+      po_date: fmtDate(po.po_date) === '-' ? '' : fmtDate(po.po_date),
+      eta_date: fmtDate(po.eta_date) === '-' ? '' : fmtDate(po.eta_date),
+      current_status: po.current_status || 'Siap Dibuat PO',
+      pic_purchasing: po.pic_purchasing || userName,
+      remark: po.remark || '',
+    });
+  }
+
+  async function handleSavePo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingPo) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/po', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id_monitoring: editingPo.id_monitoring,
+          ...poEditForm,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal memperbarui PO.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Data PO diperbarui.' });
+      setEditingPo(null);
+      await Promise.all([loadPo(), loadParts(false)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitOpname(e: React.FormEvent) {
+    e.preventDefault();
+    if (!opForm.item_id || opForm.actual_stock === '') {
+      setNotice({ type: 'err', text: 'Pilih item dan isi stok fisik aktual.' });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/opname', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          item_id: opForm.item_id,
+          actual_stock: opForm.actual_stock,
+          location: opForm.location || undefined,
+          physical_condition: opForm.physical_condition,
+          remark: opForm.remark || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal menyimpan draf Stock Opname.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Draf Stock Opname tersimpan.' });
+      setOpForm({
+        item_id: '',
+        item_label: '',
+        system_stock: 0,
+        actual_stock: '',
+        location: '',
+        physical_condition: 'Good',
+        remark: '',
+      });
+      await loadOpname();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpnameAction(auditId: string, action: 'POST' | 'CANCEL') {
+    if (
+      action === 'POST' &&
+      !window.confirm('Posting penyesuaian Stock Opname ini? Saldo stok pada katalog akan langsung diubah sesuai hitungan fisik.')
+    ) {
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/opname', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audit_id: auditId, action }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal memproses Stock Opname.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Stock Opname diperbarui.' });
+      await Promise.all([loadOpname(), loadParts(false)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Kelompokkan PR berdasarkan pp_no agar bisa Check/Approve 1 nomor PP sekaligus
+  const prGroups = useMemo(() => {
+    const map = new Map<string, PrRow[]>();
+    for (const row of prList) {
+      const arr = map.get(row.pp_no) || [];
+      arr.push(row);
+      map.set(row.pp_no, arr);
+    }
+    return Array.from(map.entries());
+  }, [prList]);
+
+  const tabs: Array<{ key: SparepartSubTab; label: string; badge?: number }> = [
+    { key: 'KATALOG', label: 'Katalog & Stok' },
+    { key: 'TRANSAKSI', label: 'Masuk / Keluar' },
+    {
+      key: 'PR',
+      label: 'Purchase Request (PP)',
+      badge:
+        role === 'PLANT_MANAGER'
+          ? summary.menunggu_approve_pm
+          : role === 'MGR_MAINTENANCE'
+            ? summary.menunggu_check_mgr
+            : (summary.menunggu_check_mgr || 0) + (summary.menunggu_approve_pm || 0),
+    },
+    { key: 'PO', label: 'Monitoring PO', badge: summary.siap_po },
+    { key: 'OPNAME', label: 'Stock Opname' },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Header Modul */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
+            Sparepart &amp; Procurement Control
+          </h1>
+          <p className="text-xs text-slate-600">
+            Alur PP Digital: Staff/Supervisor → Check Manager Maintenance → Approve Plant Manager → Otomatis ke Purchasing ({getRoleLabel(role)})
+          </p>
+        </div>
+      </div>
+
+      {/* 4 Kartu KPI */}
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => {
+            setPartStatus('ALL');
+            setPartPage(1);
+            onChangeTab('KATALOG');
+          }}
+          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-sky-300"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Item Aktif</p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">{summary.total_items ?? '-'}</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">Kritis: {summary.critical_items ?? 0} item</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setPartStatus('LOW');
+            setPartPage(1);
+            onChangeTab('KATALOG');
+          }}
+          className="rounded-xl border border-amber-200 bg-white p-3.5 text-left shadow-sm transition hover:border-amber-400"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">Stok Menipis / Habis</p>
+          <p className="mt-1 text-2xl font-bold text-amber-700">{summary.low_stock ?? '-'}</p>
+          <p className="mt-0.5 text-[11px] text-rose-600">Stok 0: {summary.out_of_stock ?? 0} item</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setPrFilterStatus(
+              role === 'PLANT_MANAGER'
+                ? 'MENUNGGU_APPROVE_PM'
+                : role === 'MGR_MAINTENANCE'
+                  ? 'MENUNGGU_CHECK_MGR'
+                  : 'ALL'
+            );
+            setPrPage(1);
+            onChangeTab('PR');
+          }}
+          className="rounded-xl border border-sky-200 bg-white p-3.5 text-left shadow-sm transition hover:border-sky-400"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Antrean Approval PP</p>
+          <p className="mt-1 text-2xl font-bold text-sky-700">
+            {(summary.menunggu_check_mgr ?? 0) + (summary.menunggu_approve_pm ?? 0)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-600">
+            Check Mgr: {summary.menunggu_check_mgr ?? 0} • Plant Mgr: {summary.menunggu_approve_pm ?? 0}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setPoFilterStatus('Siap Dibuat PO');
+            setPoPage(1);
+            onChangeTab('PO');
+          }}
+          className="rounded-xl border border-emerald-200 bg-white p-3.5 text-left shadow-sm transition hover:border-emerald-400"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Siap Dibuat PO</p>
+          <p className="mt-1 text-2xl font-bold text-emerald-700">{summary.siap_po ?? '-'}</p>
+          <p className="mt-0.5 text-[11px] text-slate-600">Dalam proses PO: {summary.dalam_proses_po ?? 0}</p>
+        </button>
+      </div>
+
+      {/* Tab Navigasi Sub-Modul */}
+      <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+        {tabs.map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => onChangeTab(t.key)}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                active
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span>{t.label}</span>
+              {typeof t.badge === 'number' && t.badge > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    active ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-700'
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Notifikasi Aksi */}
+      {notice && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            notice.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-rose-200 bg-rose-50 text-rose-900'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="rounded px-2 py-0.5 font-bold hover:bg-black/5"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 1: KATALOG & STOK                                                 */}
+      {/* ===================================================================== */}
+      {activeTab === 'KATALOG' && (
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-1 flex-wrap gap-2">
+              <input
+                type="text"
+                value={partQuery}
+                onChange={(e) => {
+                  setPartQuery(e.target.value);
+                  setPartPage(1);
+                }}
+                placeholder="Cari Item ID, deskripsi, mesin, atau lokasi rak..."
+                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-sky-500 focus:outline-none"
+              />
+              <select
+                value={partCat}
+                onChange={(e) => {
+                  setPartCat(e.target.value);
+                  setPartPage(1);
+                }}
+                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+              >
+                <option value="ALL">Semua Kategori</option>
+                <option value="MECHANICAL">MECHANICAL</option>
+                <option value="ELECTRICAL">ELECTRICAL</option>
+                <option value="CONSUMABLE">CONSUMABLE</option>
+              </select>
+              <select
+                value={partStatus}
+                onChange={(e) => {
+                  setPartStatus(e.target.value);
+                  setPartPage(1);
+                }}
+                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+              >
+                <option value="ALL">Semua Status Stok</option>
+                <option value="CRITICAL">Sparepart Kritis</option>
+                <option value="LOW">Stok &le; Minimum</option>
+                <option value="OUT">Stok Habis (0)</option>
+              </select>
+            </div>
+            {allowInv && (
+              <button
+                type="button"
+                onClick={() => setShowNewPart((v) => !v)}
+                className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
+              >
+                {showNewPart ? 'Tutup Form' : '+ Tambah Part Baru'}
+              </button>
+            )}
+          </div>
+
+          {showNewPart && allowInv && (
+            <form
+              onSubmit={handleSaveNewPart}
+              className="grid grid-cols-1 gap-2.5 rounded-xl border border-sky-200 bg-sky-50/50 p-3 sm:grid-cols-3"
+            >
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700">Deskripsi Barang *</label>
+                <input
+                  required
+                  value={newPartForm.descriptions}
+                  onChange={(e) => setNewPartForm({ ...newPartForm, descriptions: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  placeholder="Contoh: Bearing SKF 6207-2Z/C3"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Kategori</label>
+                <select
+                  value={newPartForm.category}
+                  onChange={(e) => setNewPartForm({ ...newPartForm, category: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="MECHANICAL">MECHANICAL (M-...)</option>
+                  <option value="ELECTRICAL">ELECTRICAL (E-...)</option>
+                  <option value="CONSUMABLE">CONSUMABLE (C-...)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Satuan</label>
+                <input
+                  value={newPartForm.unit}
+                  onChange={(e) => setNewPartForm({ ...newPartForm, unit: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Mesin / Area</label>
+                <select
+                  value={newPartForm.kode_equipment}
+                  onChange={(e) => {
+                    const found = equipOptions.find((eq) => eq.kode_equipment === e.target.value);
+                    setNewPartForm({
+                      ...newPartForm,
+                      kode_equipment: e.target.value,
+                      equipment: found ? found.equipment : 'GENERAL',
+                    });
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="SMP-GEN">GENERAL</option>
+                  {equipOptions.map((eq) => (
+                    <option key={eq.kode_equipment} value={eq.kode_equipment}>
+                      {eq.equipment} ({eq.kode_equipment})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Lokasi Rak</label>
+                <input
+                  value={newPartForm.location}
+                  onChange={(e) => setNewPartForm({ ...newPartForm, location: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  placeholder="Contoh: R1 / L2"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Stok Minimum</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={newPartForm.min_stock}
+                  onChange={(e) => setNewPartForm({ ...newPartForm, min_stock: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Stok Awal</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={newPartForm.current_stock}
+                  onChange={(e) => setNewPartForm({ ...newPartForm, current_stock: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div className="flex items-end justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={newPartForm.is_critical}
+                    onChange={(e) => setNewPartForm({ ...newPartForm, is_critical: e.target.checked })}
+                  />
+                  Part Kritis
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  Simpan Part
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="text-[11px] text-slate-500">
+            Menampilkan {parts.length} dari {partTotal} item (Halaman {partPage} / {partTotalPages})
+          </div>
+
+          {partsLoading ? (
+            <p className="py-8 text-center text-xs text-slate-500">Memuat katalog sparepart...</p>
+          ) : parts.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-500">Tidak ada item yang cocok dengan filter.</p>
+          ) : (
+            <div className="space-y-2">
+              {parts.map((p) => {
+                const isLow = p.min_stock > 0 && p.current_stock <= p.min_stock;
+                return (
+                  <div
+                    key={p.item_id}
+                    className={`rounded-xl border p-3 ${
+                      isLow ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/40'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
+                            {p.item_id}
+                          </span>
+                          <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {p.category}
+                          </span>
+                          {p.is_critical && (
+                            <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                              KRITIS ({p.lead_time_days}h • {p.local_import})
+                            </span>
+                          )}
+                          {isLow && (
+                            <span className="rounded bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              REORDER NEEDED
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-sm font-semibold text-slate-900">{p.descriptions}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          Mesin: <strong>{p.equipment || 'GENERAL'}</strong>
+                          {p.location ? ` • Rak: ${p.location}` : ''}
+                          {p.sub_category ? ` • ${p.sub_category}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1.5">
+                        <div className="text-right">
+                          <span
+                            className={`text-lg font-extrabold ${
+                              p.current_stock <= 0
+                                ? 'text-rose-600'
+                                : isLow
+                                  ? 'text-amber-700'
+                                  : 'text-emerald-700'
+                            }`}
+                          >
+                            {p.current_stock}
+                          </span>{' '}
+                          <span className="text-xs font-medium text-slate-600">{p.unit}</span>
+                          <div className="text-[10px] text-slate-500">Min: {p.min_stock}</div>
+                        </div>
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {allowOut && (
+                            <button
+                              type="button"
+                              onClick={() => quickStartTx(p, 'OUT')}
+                              className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                            >
+                              Keluar
+                            </button>
+                          )}
+                          {allowInv && (
+                            <button
+                              type="button"
+                              onClick={() => quickStartTx(p, 'IN')}
+                              className="rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                            >
+                              Masuk
+                            </button>
+                          )}
+                          {allowCreatePr && (
+                            <button
+                              type="button"
+                              onClick={() => quickStartPr(p)}
+                              className="rounded-md bg-sky-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
+                            >
+                              + PP
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-2 text-xs">
+            <button
+              type="button"
+              disabled={partPage <= 1}
+              onClick={() => setPartPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+            >
+              ← Sebelumnya
+            </button>
+            <span className="text-slate-600">Hal {partPage} / {partTotalPages}</span>
+            <button
+              type="button"
+              disabled={partPage >= partTotalPages}
+              onClick={() => setPartPage((p) => Math.min(partTotalPages, p + 1))}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+            >
+              Berikutnya →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 2: BARANG MASUK & KELUAR                                          */}
+      {/* ===================================================================== */}
+      {activeTab === 'TRANSAKSI' && (
+        <div className="space-y-4">
+          {(allowInv || allowOut) && (
+            <form
+              onSubmit={handleSubmitTx}
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">Catat Transaksi Barang</h2>
+                <div className="flex gap-1.5">
+                  {allowOut && (
+                    <button
+                      type="button"
+                      onClick={() => setTxForm((f) => ({ ...f, tx_type: 'OUT', id_monitoring: '' }))}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                        txForm.tx_type === 'OUT'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      Barang Keluar (OUT)
+                    </button>
+                  )}
+                  {allowInv && (
+                    <button
+                      type="button"
+                      onClick={() => setTxForm((f) => ({ ...f, tx_type: 'IN' }))}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                        txForm.tx_type === 'IN'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      Barang Masuk (IN)
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Cari &amp; Pilih Sparepart *</label>
+                <input
+                  type="text"
+                  value={txSearchPart}
+                  onChange={(e) => {
+                    setTxSearchPart(e.target.value);
+                    void searchPartsQuick(e.target.value, setTxPartSuggestions);
+                  }}
+                  placeholder="Ketik minimal 2 huruf (Item ID atau nama barang)..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                {txPartSuggestions.length > 0 && (
+                  <div className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow">
+                    {txPartSuggestions.map((s) => (
+                      <button
+                        key={s.item_id}
+                        type="button"
+                        onClick={() => {
+                          setTxForm((f) => ({
+                            ...f,
+                            item_id: s.item_id,
+                            item_label: `${s.item_id} — ${s.descriptions} (Stok: ${s.current_stock} ${s.unit})`,
+                            equipment: f.equipment || s.equipment || 'GENERAL',
+                            kode_equipment: f.kode_equipment || s.kode_equipment || '',
+                            location: f.location || s.location || '',
+                          }));
+                          setTxSearchPart('');
+                          setTxPartSuggestions([]);
+                        }}
+                        className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
+                      >
+                        <span className="truncate">
+                          <strong>{s.item_id}</strong> — {s.descriptions}
+                        </span>
+                        <span className="ml-2 shrink-0 font-bold text-slate-700">
+                          {s.current_stock} {s.unit}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {txForm.item_id && (
+                  <p className="mt-1 rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
+                    Dipilih: {txForm.item_label || txForm.item_id}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Jumlah (Qty) *</label>
+                  <input
+                    required
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    value={txForm.qty}
+                    onChange={(e) => setTxForm({ ...txForm, qty: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+
+                {txForm.tx_type === 'OUT' ? (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">No. SPK (Opsional)</label>
+                      <input
+                        type="number"
+                        value={txForm.no_spk}
+                        onChange={(e) => setTxForm({ ...txForm, no_spk: e.target.value })}
+                        placeholder="Contoh: 257"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Keperluan</label>
+                      <select
+                        value={txForm.purpose}
+                        onChange={(e) => setTxForm({ ...txForm, purpose: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="Breakdown">Breakdown</option>
+                        <option value="Repair">Repair</option>
+                        <option value="Preventive maintenance">Preventive maintenance</option>
+                        <option value="Project">Project</option>
+                        <option value="Others">Others</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Mesin / Area</label>
+                      <input
+                        value={txForm.equipment}
+                        onChange={(e) => setTxForm({ ...txForm, equipment: e.target.value })}
+                        placeholder="Nama mesin / GENERAL"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Teknisi Pengambil</label>
+                      <input
+                        value={txForm.technician_name}
+                        onChange={(e) => setTxForm({ ...txForm, technician_name: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">No. PO</label>
+                      <input
+                        value={txForm.po_no}
+                        onChange={(e) => setTxForm({ ...txForm, po_no: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">No. PP</label>
+                      <input
+                        value={txForm.pp_no}
+                        onChange={(e) => setTxForm({ ...txForm, pp_no: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Supplier</label>
+                      <input
+                        value={txForm.supplier}
+                        onChange={(e) => setTxForm({ ...txForm, supplier: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Lokasi Rak</label>
+                      <input
+                        value={txForm.location}
+                        onChange={(e) => setTxForm({ ...txForm, location: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-semibold text-slate-700">Catatan</label>
+                  <input
+                    value={txForm.remark}
+                    onChange={(e) => setTxForm({ ...txForm, remark: e.target.value })}
+                    placeholder="Keterangan tambahan (opsional)"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`rounded-lg px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+                    txForm.tx_type === 'IN'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  {txForm.tx_type === 'IN' ? 'Simpan Barang Masuk (+)' : 'Simpan Barang Keluar (-)'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Riwayat Mutasi */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={txQuery}
+                onChange={(e) => {
+                  setTxQuery(e.target.value);
+                  setTxPage(1);
+                }}
+                placeholder="Cari riwayat Item ID, PO, PP, teknisi, atau mesin..."
+                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <select
+                value={txFilterType}
+                onChange={(e) => {
+                  setTxFilterType(e.target.value);
+                  setTxPage(1);
+                }}
+                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+              >
+                <option value="ALL">Semua Mutasi</option>
+                <option value="IN">Barang Masuk (IN)</option>
+                <option value="OUT">Barang Keluar (OUT)</option>
+                <option value="OPNAME_ADJ">Penyesuaian Opname</option>
+              </select>
+            </div>
+
+            {txLoading ? (
+              <p className="py-6 text-center text-xs text-slate-500">Memuat riwayat transaksi...</p>
+            ) : (
+              <div className="space-y-2">
+                {txList.map((tx) => (
+                  <div key={tx.id_tx} className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                              tx.tx_type === 'IN'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : tx.tx_type === 'OUT'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-indigo-100 text-indigo-800'
+                            }`}
+                          >
+                            {tx.tx_type}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-700">{fmtDate(tx.tx_date)}</span>
+                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                            {tx.item_id}
+                          </span>
+                          {tx.no_spk && (
+                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                              SPK #{tx.no_spk}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs font-semibold text-slate-900">{tx.descriptions}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          {tx.tx_type === 'IN'
+                            ? `PO: ${tx.po_no || '-'} • PP: ${tx.pp_no || '-'} • Supplier: ${tx.supplier || '-'}`
+                            : `Mesin: ${tx.equipment || 'GENERAL'} • Teknisi: ${tx.technician_name || '-'} • ${tx.purpose || '-'}`}
+                          {tx.remark ? ` • ${tx.remark}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p
+                          className={`text-sm font-extrabold ${
+                            tx.tx_type === 'IN' ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {tx.tx_type === 'IN' ? '+' : '-'}
+                          {tx.qty} {tx.unit}
+                        </p>
+                        {tx.stock_after !== null && (
+                          <p className="text-[10px] text-slate-500">Saldo: {tx.stock_after}</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-1 text-xs">
+              <button
+                type="button"
+                disabled={txPage <= 1}
+                onClick={() => setTxPage((p) => Math.max(1, p - 1))}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+              >
+                ← Sebelumnya
+              </button>
+              <span className="text-slate-600">Hal {txPage} / {txTotalPages}</span>
+              <button
+                type="button"
+                disabled={txPage >= txTotalPages}
+                onClick={() => setTxPage((p) => Math.min(txTotalPages, p + 1))}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+              >
+                Berikutnya →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 3: PURCHASE REQUEST (PP) & DIGITAL APPROVAL BERJENJANG            */}
+      {/* ===================================================================== */}
+      {activeTab === 'PR' && (
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-1 flex-wrap gap-2">
+              <input
+                type="text"
+                value={prQuery}
+                onChange={(e) => {
+                  setPrQuery(e.target.value);
+                  setPrPage(1);
+                }}
+                placeholder="Cari No. PP, Item ID, nama barang, atau mesin..."
+                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              {role !== 'PURCHASING' && (
+                <select
+                  value={prFilterStatus}
+                  onChange={(e) => {
+                    setPrFilterStatus(e.target.value);
+                    setPrPage(1);
+                  }}
+                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                >
+                  <option value="ALL">Semua Status PP</option>
+                  <option value="MENUNGGU_CHECK_MGR">
+                    Menunggu Check Manager ({prCounts.menunggu_check_mgr ?? 0})
+                  </option>
+                  <option value="MENUNGGU_APPROVE_PM">
+                    Menunggu Approve Plant Mgr ({prCounts.menunggu_approve_pm ?? 0})
+                  </option>
+                  <option value="APPROVED_PLANT_MGR">
+                    Approved Plant Mgr ({prCounts.approved_plant_mgr ?? 0})
+                  </option>
+                  <option value="REJECTED">Ditolak / Revisi ({prCounts.rejected ?? 0})</option>
+                </select>
+              )}
+            </div>
+            {allowCreatePr && (
+              <button
+                type="button"
+                onClick={() => setShowNewPr((v) => !v)}
+                className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
+              >
+                {showNewPr ? 'Tutup Form PP' : '+ Ajukan PP Baru'}
+              </button>
+            )}
+          </div>
+
+          {showNewPr && allowCreatePr && (
+            <form
+              onSubmit={handleSubmitPr}
+              className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3.5"
+            >
+              <p className="text-xs font-bold text-sky-950">
+                Pengajuan Purchase Request (PP) Baru — Nomor PP Otomatis
+              </p>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Ref. No. SPK (Opsional)</label>
+                  <input
+                    type="number"
+                    value={prHeader.no_spk}
+                    onChange={(e) => setPrHeader({ ...prHeader, no_spk: e.target.value })}
+                    placeholder="Kosongkan jika stok rutin"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Urgensi</label>
+                  <select
+                    value={prHeader.urgency}
+                    onChange={(e) => setPrHeader({ ...prHeader, urgency: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="Normal">Normal</option>
+                    <option value="Urgent">Urgent</option>
+                    <option value="Breakdown">Breakdown</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Tanggal Dibutuhkan</label>
+                  <input
+                    type="date"
+                    value={prHeader.required_date}
+                    onChange={(e) => setPrHeader({ ...prHeader, required_date: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Tujuan</label>
+                  <select
+                    value={prHeader.purpose}
+                    onChange={(e) => setPrHeader({ ...prHeader, purpose: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="Stock Replenishment">Stock Replenishment</option>
+                    <option value="Breakdown">Breakdown</option>
+                    <option value="Repair">Repair</option>
+                    <option value="Preventive maintenance">Preventive maintenance</option>
+                    <option value="Project">Project</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Sumber</label>
+                  <select
+                    value={prHeader.local_import}
+                    onChange={(e) => setPrHeader({ ...prHeader, local_import: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="Local">Local</option>
+                    <option value="Import">Import</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Catatan Umum</label>
+                  <input
+                    value={prHeader.remark}
+                    onChange={(e) => setPrHeader({ ...prHeader, remark: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Tambah Item ke PP</label>
+                <input
+                  type="text"
+                  value={prSearchPart}
+                  onChange={(e) => {
+                    setPrSearchPart(e.target.value);
+                    void searchPartsQuick(e.target.value, setPrPartSuggestions);
+                  }}
+                  placeholder="Ketik Item ID atau nama sparepart untuk menambahkan ke daftar..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+                {prPartSuggestions.length > 0 && (
+                  <div className="mt-1 max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow">
+                    {prPartSuggestions.map((s) => (
+                      <button
+                        key={s.item_id}
+                        type="button"
+                        onClick={() => {
+                          setPrLines((prev) => [
+                            ...prev,
+                            {
+                              item_id: s.item_id,
+                              label: `${s.item_id} — ${s.descriptions} (Stok: ${s.current_stock} ${s.unit})`,
+                              qty: '1',
+                              equipment: s.equipment || 'GENERAL',
+                              kode_equipment: s.kode_equipment || '',
+                              remark: '',
+                            },
+                          ]);
+                          setPrSearchPart('');
+                          setPrPartSuggestions([]);
+                        }}
+                        className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
+                      >
+                        <span className="truncate">
+                          <strong>{s.item_id}</strong> — {s.descriptions}
+                        </span>
+                        <span className="ml-2 shrink-0 text-slate-600">
+                          Stok: {s.current_stock} {s.unit}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {prLines.length > 0 && (
+                <div className="space-y-2">
+                  {prLines.map((line, idx) => (
+                    <div
+                      key={`${line.item_id}-${idx}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5"
+                    >
+                      <div className="min-w-44 flex-1 text-xs font-semibold text-slate-900">
+                        {line.label}
+                      </div>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        value={line.qty}
+                        onChange={(e) =>
+                          setPrLines((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, qty: e.target.value } : x))
+                          )
+                        }
+                        className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
+                        placeholder="Qty"
+                      />
+                      <input
+                        value={line.equipment}
+                        onChange={(e) =>
+                          setPrLines((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, equipment: e.target.value } : x))
+                          )
+                        }
+                        className="w-36 rounded border border-slate-300 px-2 py-1 text-xs"
+                        placeholder="Mesin"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPrLines((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded bg-rose-100 px-2 py-1 text-xs font-bold text-rose-700"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={busy || prLines.length === 0}
+                  className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                >
+                  Kirim PP ke Manager Maintenance ({prLines.length} item)
+                </button>
+              </div>
+            </form>
+          )}
+
+          {prLoading ? (
+            <p className="py-8 text-center text-xs text-slate-500">Memuat daftar Purchase Request...</p>
+          ) : prGroups.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-500">Tidak ada Purchase Request pada filter ini.</p>
+          ) : (
+            <div className="space-y-3">
+              {prGroups.map(([ppNo, items]) => {
+                const head = items[0];
+                const hasWaitingMgr = items.some((i) => i.approval_status === 'MENUNGGU_CHECK_MGR');
+                const hasWaitingPm = items.some((i) => i.approval_status === 'MENUNGGU_APPROVE_PM');
+                const hasApproved = items.some((i) => i.approval_status === 'APPROVED_PLANT_MGR');
+
+                return (
+                  <div key={ppNo} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">{ppNo}</span>
+                          <span className="text-[11px] text-slate-500">
+                            {fmtDate(head.pp_date)} • {items.length} item
+                          </span>
+                          {head.no_spk && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                              SPK #{head.no_spk}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          Dibuat: <strong>{head.created_by}</strong>
+                          {head.checked_by ? ` • Checked: ${head.checked_by}` : ''}
+                          {head.approved_by ? ` • Approved: ${head.approved_by}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {allowCheckPr && hasWaitingMgr && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handlePrAction('CHECK_MGR', { pp_no: ppNo })}
+                            className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+                          >
+                            ✓ Check Semua (Mgr)
+                          </button>
+                        )}
+                        {allowApprovePr && hasWaitingPm && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handlePrAction('APPROVE_PM', { pp_no: ppNo })}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          >
+                            ✓ Approve Semua (Plant Mgr)
+                          </button>
+                        )}
+                        {hasApproved && (
+                          <button
+                            type="button"
+                            onClick={() => printApprovedPp(ppNo)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            Cetak Lembar PP
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-100">
+                      {items.map((it) => {
+                        const meta = ppStatusMeta(it.approval_status);
+                        return (
+                          <div key={it.id_pp} className="flex flex-wrap items-start justify-between gap-2 p-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  {it.item_id}
+                                </span>
+                                <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.cls}`}>
+                                  {meta.label}
+                                </span>
+                                <span className="text-[10px] font-semibold text-slate-500">
+                                  {it.urgency} • {it.local_import}
+                                </span>
+                                {it.po_status && (
+                                  <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${poStatusCls(it.po_status)}`}>
+                                    PO: {it.po_no || it.po_status}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-xs font-semibold text-slate-900">{it.description}</p>
+                              <p className="mt-0.5 text-[11px] text-slate-600">
+                                Qty: <strong>{it.qty} {it.unit}</strong> • Stok Kini: {it.current_stock_now} • Mesin: {it.equipment || 'GENERAL'}
+                                {it.remark ? ` • ${it.remark}` : ''}
+                              </p>
+                              {it.rejection_reason && (
+                                <p className="mt-1 text-[11px] font-semibold text-rose-700">
+                                  Alasan ditolak ({it.rejected_by}): {it.rejection_reason}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap gap-1">
+                              {allowCheckPr && it.approval_status === 'MENUNGGU_CHECK_MGR' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePrAction('CHECK_MGR', { id_pp: it.id_pp })}
+                                    className="rounded bg-amber-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                                  >
+                                    Check
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePrAction('REJECT', { id_pp: it.id_pp })}
+                                    className="rounded bg-rose-100 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-200"
+                                  >
+                                    Tolak
+                                  </button>
+                                </>
+                              )}
+                              {allowApprovePr && it.approval_status === 'MENUNGGU_APPROVE_PM' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePrAction('APPROVE_PM', { id_pp: it.id_pp })}
+                                    className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePrAction('REJECT', { id_pp: it.id_pp })}
+                                    className="rounded bg-rose-100 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-200"
+                                  >
+                                    Tolak
+                                  </button>
+                                </>
+                              )}
+                              {allowCreatePr && it.approval_status === 'REJECTED' && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handlePrAction('RESUBMIT', { id_pp: it.id_pp })}
+                                  className="rounded bg-sky-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
+                                >
+                                  Ajukan Ulang
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-2 text-xs">
+            <button
+              type="button"
+              disabled={prPage <= 1}
+              onClick={() => setPrPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+            >
+              ← Sebelumnya
+            </button>
+            <span className="text-slate-600">Hal {prPage} / {prTotalPages}</span>
+            <button
+              type="button"
+              disabled={prPage >= prTotalPages}
+              onClick={() => setPrPage((p) => Math.min(prTotalPages, p + 1))}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+            >
+              Berikutnya →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 4: MONITORING PO (PURCHASING)                                     */}
+      {/* ===================================================================== */}
+      {activeTab === 'PO' && (
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={poQuery}
+              onChange={(e) => {
+                setPoQuery(e.target.value);
+                setPoPage(1);
+              }}
+              placeholder="Cari No. PP, No. PO, Supplier, Item ID, atau PIC Purchasing..."
+              className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <select
+              value={poFilterStatus}
+              onChange={(e) => {
+                setPoFilterStatus(e.target.value);
+                setPoPage(1);
+              }}
+              className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+            >
+              <option value="ALL">Semua Status PO</option>
+              <option value="Siap Dibuat PO">Siap Dibuat PO ({poCounts.siap_po ?? 0})</option>
+              <option value="PO Diajukan Direksi">PO Diajukan Direksi ({poCounts.diajukan_direksi ?? 0})</option>
+              <option value="In Order">In Order ({poCounts.in_order ?? 0})</option>
+              <option value="Partial Received">Partial Received ({poCounts.partial_received ?? 0})</option>
+              <option value="Delivered">Delivered ({poCounts.delivered ?? 0})</option>
+              <option value="Cancelled">Cancelled ({poCounts.cancelled ?? 0})</option>
+            </select>
+          </div>
+
+          {poLoading ? (
+            <p className="py-8 text-center text-xs text-slate-500">Memuat antrean Monitoring PO...</p>
+          ) : poList.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-500">Tidak ada data PO pada filter ini.</p>
+          ) : (
+            <div className="space-y-2">
+              {poList.map((po) => (
+                <div key={po.id_monitoring} className="rounded-xl border border-slate-200 bg-slate-50/40 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
+                          {po.pp_no}
+                        </span>
+                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                          {po.item_id}
+                        </span>
+                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${poStatusCls(po.current_status)}`}>
+                          {po.current_status}
+                        </span>
+                        {po.no_spk && (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                            SPK #{po.no_spk}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs font-semibold text-slate-900">{po.description}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        Order: <strong>{po.qty_ordered} {po.unit}</strong> • Diterima: <strong>{po.qty_received}</strong> • Sisa: <strong>{po.qty_remaining}</strong> • Mesin: {po.equipment || 'GENERAL'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        PO: <strong>{po.po_no || '-'}</strong> • Supplier: <strong>{po.supplier || '-'}</strong> • Tgl PO: {fmtDate(po.po_date)} • ETA: {fmtDate(po.eta_date)}
+                        {po.pic_purchasing ? ` • PIC: ${po.pic_purchasing}` : ''}
+                      </p>
+                      {po.pp_approved_by && (
+                        <p className="mt-0.5 text-[10px] text-emerald-700">
+                          ✓ Checked: {po.pp_checked_by || '-'} • Approved Plant Mgr: {po.pp_approved_by}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {allowManagePo && (
+                        <button
+                          type="button"
+                          onClick={() => openEditPo(po)}
+                          className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
+                        >
+                          Update PO
+                        </button>
+                      )}
+                      {allowInv && po.qty_remaining > 0 && po.current_status !== 'Cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => quickReceiveFromPo(po)}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          Terima Barang (IN)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-2 text-xs">
+            <button
+              type="button"
+              disabled={poPage <= 1}
+              onClick={() => setPoPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+            >
+              ← Sebelumnya
+            </button>
+            <span className="text-slate-600">Hal {poPage} / {poTotalPages}</span>
+            <button
+              type="button"
+              disabled={poPage >= poTotalPages}
+              onClick={() => setPoPage((p) => Math.min(poTotalPages, p + 1))}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
+            >
+              Berikutnya →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Edit PO (Purchasing) */}
+      {editingPo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3">
+          <form
+            onSubmit={handleSavePo}
+            className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Update PO — {editingPo.pp_no}
+                </h3>
+                <p className="text-xs text-slate-600">
+                  {editingPo.item_id} • {editingPo.description} ({editingPo.qty_ordered} {editingPo.unit})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPo(null)}
+                className="rounded-md px-2 py-1 text-xs font-bold text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Status Proses PO</label>
+                <select
+                  value={poEditForm.current_status}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, current_status: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                >
+                  {PO_STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">No. PO</label>
+                <input
+                  value={poEditForm.po_no}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, po_no: e.target.value })}
+                  placeholder="Contoh: PO/PPN/0421"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700">Supplier</label>
+                <input
+                  value={poEditForm.supplier}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, supplier: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Tanggal PO</label>
+                <input
+                  type="date"
+                  value={poEditForm.po_date}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, po_date: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">ETA Kedatangan</label>
+                <input
+                  type="date"
+                  value={poEditForm.eta_date}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, eta_date: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">PIC Purchasing</label>
+                <input
+                  value={poEditForm.pic_purchasing}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, pic_purchasing: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Catatan</label>
+                <input
+                  value={poEditForm.remark}
+                  onChange={(e) => setPoEditForm({ ...poEditForm, remark: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingPo(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+              >
+                Simpan Update PO
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 5: STOCK OPNAME & AUDIT TRAIL                                     */}
+      {/* ===================================================================== */}
+      {activeTab === 'OPNAME' && (
+        <div className="space-y-4">
+          {allowInv && (
+            <form
+              onSubmit={handleSubmitOpname}
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <h2 className="text-sm font-bold text-slate-900">Buat Draf Stock Opname Fisik</h2>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Cari Sparepart *</label>
+                <input
+                  type="text"
+                  value={opSearchPart}
+                  onChange={(e) => {
+                    setOpSearchPart(e.target.value);
+                    void searchPartsQuick(e.target.value, setOpPartSuggestions);
+                  }}
+                  placeholder="Ketik Item ID atau nama barang..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                {opPartSuggestions.length > 0 && (
+                  <div className="mt-1 max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow">
+                    {opPartSuggestions.map((s) => (
+                      <button
+                        key={s.item_id}
+                        type="button"
+                        onClick={() => {
+                          setOpForm((f) => ({
+                            ...f,
+                            item_id: s.item_id,
+                            item_label: `${s.item_id} — ${s.descriptions}`,
+                            system_stock: s.current_stock,
+                            actual_stock: String(s.current_stock),
+                            location: s.location || '',
+                          }));
+                          setOpSearchPart('');
+                          setOpPartSuggestions([]);
+                        }}
+                        className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
+                      >
+                        <span className="truncate">
+                          <strong>{s.item_id}</strong> — {s.descriptions}
+                        </span>
+                        <span className="ml-2 shrink-0 font-bold">Sistem: {s.current_stock}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {opForm.item_id && (
+                  <p className="mt-1 rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
+                    {opForm.item_label} • Stok Sistem Saat Ini: <strong>{opForm.system_stock}</strong>
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Stok Fisik Aktual *</label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={opForm.actual_stock}
+                    onChange={(e) => setOpForm({ ...opForm, actual_stock: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Kondisi Fisik</label>
+                  <select
+                    value={opForm.physical_condition}
+                    onChange={(e) => setOpForm({ ...opForm, physical_condition: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="Good">Good</option>
+                    <option value="Damaged">Damaged / Rusak</option>
+                    <option value="Obsolete">Obsolete</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Catatan</label>
+                  <input
+                    value={opForm.remark}
+                    onChange={(e) => setOpForm({ ...opForm, remark: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                >
+                  Simpan Draf Opname
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={opQuery}
+                onChange={(e) => setOpQuery(e.target.value)}
+                placeholder="Cari Item ID, deskripsi, atau petugas opname..."
+                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <select
+                value={opFilterStatus}
+                onChange={(e) => setOpFilterStatus(e.target.value)}
+                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+              >
+                <option value="ALL">Semua Status</option>
+                <option value="DRAFT">DRAFT (Menunggu Posting)</option>
+                <option value="POSTED">POSTED</option>
+                <option value="LEGACY">LEGACY</option>
+              </select>
+            </div>
+
+            {opLoading ? (
+              <p className="py-6 text-center text-xs text-slate-500">Memuat riwayat Stock Opname...</p>
+            ) : (
+              <div className="space-y-2">
+                {opList.map((op) => (
+                  <div key={op.audit_id} className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {op.item_id}
+                          </span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                              op.process_status === 'DRAFT'
+                                ? 'bg-amber-100 text-amber-800'
+                                : op.process_status === 'POSTED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {op.process_status}
+                          </span>
+                          <span className="text-[11px] text-slate-500">{fmtDate(op.opname_date)}</span>
+                        </div>
+                        <p className="mt-1 text-xs font-semibold text-slate-900">{op.description}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          Sistem: <strong>{op.system_stock}</strong> • Fisik: <strong>{op.actual_stock}</strong> • Selisih:{' '}
+                          <strong className={op.difference === 0 ? 'text-slate-700' : op.difference > 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                            {op.difference > 0 ? `+${op.difference}` : op.difference} ({op.status_selisih || '-'})
+                          </strong>
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          Dicek: {op.checked_by || '-'}
+                          {op.posted_by ? ` • Diposting: ${op.posted_by} (${fmtDateTime(op.posted_at)})` : ''}
+                        </p>
+                      </div>
+
+                      {op.process_status === 'DRAFT' && (
+                        <div className="flex gap-1.5">
+                          {allowPostOp && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleOpnameAction(op.audit_id, 'POST')}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                            >
+                              Posting Stok
+                            </button>
+                          )}
+                          {allowInv && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleOpnameAction(op.audit_id, 'CANCEL')}
+                              className="rounded-lg bg-rose-100 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-200"
+                            >
+                              Batal
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

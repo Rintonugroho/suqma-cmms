@@ -1,3 +1,4 @@
+import { canManageUsers, normalizeRole, isFieldRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser, hashPassword } from '@/lib/auth';
@@ -5,7 +6,7 @@ import { getSessionUser, hashPassword } from '@/lib/auth';
 export async function GET() {
   try {
     const user = await getSessionUser();
-    if (!user || user.role_akses !== 'ADMIN') {
+    if (!user || !canManageUsers(user.role_akses)) {
       return NextResponse.json({ error: 'Akses khusus Admin.' }, { status: 403 });
     }
 
@@ -35,7 +36,7 @@ export async function GET() {
 export async function PATCH(req: NextRequest) {
   try {
     const admin = await getSessionUser();
-    if (!admin || admin.role_akses !== 'ADMIN') {
+    if (!admin || !canManageUsers(admin.role_akses)) {
       return NextResponse.json({ error: 'Akses khusus Admin.' }, { status: 403 });
     }
 
@@ -52,7 +53,7 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Data pengajuan tidak ditemukan atau sudah diproses.' }, { status: 404 });
       }
 
-      const role = role_akses === 'ADMIN' ? 'ADMIN' : 'TEKNISI';
+      const role = normalizeRole(role_akses);
 
       if (link_teknisi_id && link_teknisi_id !== 'NEW') {
         const targetId = Number(link_teknisi_id);
@@ -78,6 +79,7 @@ export async function PATCH(req: NextRequest) {
             username = ${reg.username},
             password_hash = ${reg.password_hash},
             role_akses = ${role},
+        is_field_technician = ${isFieldRole(role)},
             status_akun = 'ACTIVE',
             aktif = TRUE
           WHERE id_teknisi = ${targetId}
@@ -158,8 +160,8 @@ export async function PATCH(req: NextRequest) {
       if (targetId === admin.id_teknisi) {
         return NextResponse.json({ error: 'Tidak bisa mengubah role akun Anda sendiri.' }, { status: 400 });
       }
-      const nextRole = role_akses === 'ADMIN' ? 'ADMIN' : 'TEKNISI';
-      await sql`UPDATE master_teknisi SET role_akses = ${nextRole} WHERE id_teknisi = ${targetId}`;
+      const nextRole = normalizeRole(role_akses);
+      await sql`UPDATE master_teknisi SET role_akses = ${nextRole}, is_field_technician = ${isFieldRole(nextRole)} WHERE id_teknisi = ${targetId}`;
       return NextResponse.json({ success: true, message: `Role diubah menjadi ${nextRole}.` });
     }
 

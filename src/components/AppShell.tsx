@@ -2,12 +2,15 @@
 
 import type { ReactNode } from 'react';
 import { useState } from 'react';
+import { getRoleLabel } from '@/lib/roles';
+import type { SparepartSubTab } from '@/components/SparepartModule';
 
 export type NavSectionKey =
   | 'beranda'
   | 'analisis'
   | 'spk'
   | 'pm'
+  | 'sparepart'
   | 'mesin'
   | 'master'
   | 'laporan'
@@ -18,7 +21,8 @@ export type AnalisisSubTab = 'AVAILABILITY' | 'SPK' | 'PM';
 interface NavItem {
   key: NavSectionKey;
   label: string;
-  subItems?: Array<{ key: AnalisisSubTab; label: string }>;
+  analisisSubItems?: Array<{ key: AnalisisSubTab; label: string }>;
+  sparepartSubItems?: Array<{ key: SparepartSubTab; label: string }>;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -26,7 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     key: 'analisis',
     label: 'Analisis Maintenance',
-    subItems: [
+    analisisSubItems: [
       { key: 'AVAILABILITY', label: 'Availability' },
       { key: 'SPK', label: 'SPK' },
       { key: 'PM', label: 'PM' },
@@ -34,6 +38,17 @@ const NAV_ITEMS: NavItem[] = [
   },
   { key: 'spk', label: 'Manajemen SPK' },
   { key: 'pm', label: 'Preventive Maintenance' },
+  {
+    key: 'sparepart',
+    label: 'Sparepart & Procurement',
+    sparepartSubItems: [
+      { key: 'KATALOG', label: 'Katalog & Stok' },
+      { key: 'TRANSAKSI', label: 'Masuk / Keluar' },
+      { key: 'PR', label: 'Purchase Request (PP)' },
+      { key: 'PO', label: 'Monitoring PO' },
+      { key: 'OPNAME', label: 'Stock Opname' },
+    ],
+  },
   { key: 'mesin', label: 'Data Mesin' },
   { key: 'master', label: 'Master Data' },
   { key: 'laporan', label: 'Laporan' },
@@ -76,6 +91,13 @@ function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
           <path strokeLinecap="round" strokeLinejoin="round" d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4" />
         </svg>
       );
+    case 'sparepart':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.5 12 3 3 8.5v7L12 21l9-5.5v-7Z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 8.5 12 14l9-5.5M12 14v7" />
+        </svg>
+      );
     case 'mesin':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
@@ -114,7 +136,9 @@ function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
 interface AppShellProps {
   activeSection: NavSectionKey;
   analisisSubTab: AnalisisSubTab;
+  sparepartSubTab?: SparepartSubTab;
   onSelectSection: (section: NavSectionKey, subTab?: AnalisisSubTab) => void;
+  onSelectSparepartSubTab?: (sub: SparepartSubTab) => void;
   userName: string;
   userRole: string;
   badgeCount: number;
@@ -129,7 +153,9 @@ interface AppShellProps {
 export default function AppShell({
   activeSection,
   analisisSubTab,
+  sparepartSubTab = 'KATALOG',
   onSelectSection,
+  onSelectSparepartSubTab,
   userName,
   userRole,
   badgeCount,
@@ -141,10 +167,20 @@ export default function AppShell({
   children,
 }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [analisisExpanded, setAnalisisExpanded] = useState(false);
+  const [analisisExpanded, setAnalisisExpanded] = useState(true);
+  const [sparepartExpanded, setSparepartExpanded] = useState(true);
 
   function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
+    if (key === 'analisis') setAnalisisExpanded(true);
+    if (key === 'sparepart') setSparepartExpanded(true);
     onSelectSection(key, subTab);
+    setDrawerOpen(false);
+  }
+
+  function chooseSparepartSub(sub: SparepartSubTab) {
+    setSparepartExpanded(true);
+    onSelectSection('sparepart');
+    onSelectSparepartSubTab?.(sub);
     setDrawerOpen(false);
   }
 
@@ -152,87 +188,83 @@ export default function AppShell({
     <nav aria-label="Menu Utama" className="flex flex-col gap-1 px-2.5 py-3 text-sm">
       {NAV_ITEMS.map((item) => {
         const isActive = activeSection === item.key;
-        const hasSub = Boolean(item.subItems?.length);
-        const expanded = item.key === 'analisis' ? analisisExpanded : false;
+        const hasAnalisisSub = Boolean(item.analisisSubItems?.length);
+        const hasSparepartSub = Boolean(item.sparepartSubItems?.length);
+        const hasSub = hasAnalisisSub || hasSparepartSub;
+        const expanded = hasAnalisisSub
+          ? analisisExpanded || isActive
+          : hasSparepartSub
+            ? sparepartExpanded || isActive
+            : false;
 
         return (
           <div key={item.key}>
-            {hasSub ? (
-              <div
-                className={`flex w-full items-center rounded-lg transition ${
-                  isActive
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    chooseMenu(item.key, item.key === 'analisis' ? analisisSubTab : undefined)
-                  }
-                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-l-lg px-3 py-2.5 text-left font-medium"
-                >
-                  <NavIcon name={item.key} active={isActive} />
-                  <span className="truncate">{item.label}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-label={
-                    expanded ? `Ringkas submenu ${item.label}` : `Buka submenu ${item.label}`
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setAnalisisExpanded((prev) => !prev);
-                  }}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-r-lg border-l transition ${
-                    isActive
-                      ? 'border-sky-400/40 text-white hover:bg-sky-700'
-                      : 'border-slate-700/80 text-sky-200 hover:bg-slate-700 hover:text-white'
-                  }`}
-                >
-                  <svg
-                    viewBox="0 0 12 12"
-                    fill="currentColor"
-                    aria-hidden="true"
-                    className={`h-3 w-3 transition-transform duration-150 ${
-                      expanded ? 'rotate-0' : '-rotate-90'
-                    }`}
-                  >
-                    <path d="M2.5 4.25L6 8.25L9.5 4.25H2.5Z" />
-                  </svg>
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => chooseMenu(item.key)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium transition ${
-                  isActive
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <NavIcon name={item.key} active={isActive} />
-                  <span className="truncate">{item.label}</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (hasAnalisisSub) {
+                  setAnalisisExpanded((prev) => !prev);
+                  onSelectSection('analisis', analisisSubTab);
+                  setDrawerOpen(false);
+                } else if (hasSparepartSub) {
+                  setSparepartExpanded((prev) => !prev);
+                  onSelectSection('sparepart');
+                  setDrawerOpen(false);
+                } else {
+                  chooseMenu(item.key);
+                }
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium transition ${
+                isActive
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name={item.key} active={isActive} />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.key === 'spk' && badgeCount > 0 && (
+                <span className="ml-2 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                  {badgeCount}
                 </span>
-                {item.key === 'spk' && badgeCount > 0 && (
-                  <span className="ml-2 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
-                    {badgeCount}
-                  </span>
-                )}
-              </button>
-            )}
-            {hasSub && expanded && (
+              )}
+              {hasSub && (
+                <span className="ml-2 text-xs text-sky-200">{expanded ? '▾' : '▸'}</span>
+              )}
+            </button>
+
+            {hasAnalisisSub && expanded && (
               <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
-                {item.subItems!.map((sub) => {
+                {item.analisisSubItems!.map((sub) => {
                   const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
                   return (
                     <button
                       key={sub.key}
                       type="button"
                       onClick={() => chooseMenu('analisis', sub.key)}
+                      className={`rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                        subActive
+                          ? 'bg-sky-600/90 text-white'
+                          : 'text-sky-200/80 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {hasSparepartSub && expanded && (
+              <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
+                {item.sparepartSubItems!.map((sub) => {
+                  const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+                  return (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => chooseSparepartSub(sub.key)}
                       className={`rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition ${
                         subActive
                           ? 'bg-sky-600/90 text-white'
@@ -305,7 +337,7 @@ export default function AppShell({
               </div>
               <div className="leading-tight">
                 <p className="max-w-32 truncate text-xs font-semibold text-white">{userName}</p>
-                <p className="text-[10px] text-sky-300">{userRole}</p>
+                <p className="text-[10px] text-sky-300">{getRoleLabel(userRole)}</p>
               </div>
             </div>
 
@@ -347,7 +379,7 @@ export default function AppShell({
             <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
               <div>
                 <p className="text-xs font-bold text-white">{userName}</p>
-                <p className="text-[11px] text-sky-300">{userRole}</p>
+                <p className="text-[11px] text-sky-300">{getRoleLabel(userRole)}</p>
               </div>
               <button
                 type="button"

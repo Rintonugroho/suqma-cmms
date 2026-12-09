@@ -1,3 +1,4 @@
+import { isCmmsAdmin } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -68,7 +69,7 @@ function parseIntSafe(val: unknown, fallback = 0): number {
 export async function POST(req: NextRequest) {
   try {
     const user = await getSessionUser();
-    if (!user || user.role_akses !== 'ADMIN') {
+    if (!user || !isCmmsAdmin(user.role_akses)) {
       return NextResponse.json({ error: 'Akses khusus Admin.' }, { status: 403 });
     }
 

@@ -1,4 +1,5 @@
 import { downtimeMinutes } from '@/lib/spk-time';
+import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
@@ -38,7 +39,7 @@ export async function GET(
     }
 
     const machineName = String(subEquipments[0].equipment).trim();
-    const isAdmin = user.role_akses === 'ADMIN';
+    const isAdmin = canViewAllCmms(user.role_akses);
 
     const [activeStops, spkHistory, pmHistory, nextPm] = await Promise.all([
       sql`

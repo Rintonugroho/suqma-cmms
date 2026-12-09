@@ -1,4 +1,5 @@
 import { spanMinutes, downtimeMinutes } from '@/lib/spk-time';
+import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { getSessionUser } from '@/lib/auth';
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
 
     const q = req.nextUrl.searchParams;
     const type = (q.get('type') || 'handover').trim().toLowerCase();
-    const isAdmin = user.role_akses === 'ADMIN';
+    const isAdmin = canViewAllCmms(user.role_akses);
     const today = getTodayWib();
 
     const wb = new ExcelJS.Workbook();

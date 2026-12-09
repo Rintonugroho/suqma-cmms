@@ -1,4 +1,5 @@
 import { wibInstant, shiftWib, downtimeMinutes } from '@/lib/spk-time';
+import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -19,13 +20,13 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const status = searchParams.get('status') || 'ALL';
-    const scope = searchParams.get('scope') || (user.role_akses === 'ADMIN' ? 'ALL' : 'MINE');
+    const scope = searchParams.get('scope') || (canViewAllCmms(user.role_akses) ? 'ALL' : 'MINE');
     const fromDate = parseDateParam(searchParams.get('from'));
     const toDate = parseDateParam(searchParams.get('to'));
 
     let rows;
 
-    if (user.role_akses === 'ADMIN' && scope === 'ALL') {
+    if (canViewAllCmms(user.role_akses) && scope === 'ALL') {
       rows = await sql`
         SELECT *, xmin::text AS version
         FROM spk_corrective
