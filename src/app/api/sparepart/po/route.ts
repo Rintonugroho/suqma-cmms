@@ -1,0 +1,175 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { sql } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth';
+import { canManagePo } from '@/lib/roles';
+
+const ALLOWED_PO_STATUSES = [
+  'Siap Dibuat PO',
+  'PO Diajukan Direksi',
+  'In Order',
+  'Partial Received',
+  'Delivered',
+  'Cancelled',
+] as const;
+
+export async function GET(req: NextRequest) {
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const status = (searchParams.get('status') || 'ALL').trim();
+    const q = (searchParams.get('q') || '').trim();
+    const page = Math.max(1, Number(searchParams.get('page') || 1));
+    const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 60)));
+    const offset = (page - 1) * limit;
+    const qPattern = q ? `%${q}%` : null;
+
+    const [rows, countRows, statusCounts] = await Promise.all([
+      sql`
+        SELECT
+          m.id_monitoring, m.record_uuid, m.pp_id, m.pp_no,
+          m.kode_equipment, m.equipment, m.item_id, m.description,
+          COALESCE(p.unit, 'pcs') AS unit,
+          COALESCE(p.current_stock, 0)::float8 AS current_stock,
+          m.qty_ordered::float8 AS qty_ordered,
+          m.qty_received::float8 AS qty_received,
+          m.qty_remaining::float8 AS qty_remaining,
+          m.local_import, m.urgency, m.supplier,
+          m.po_no, m.po_date, m.eta_date,
+          m.current_status, m.last_procurement_status,
+          m.pic_purchasing, m.remark, m.version, m.updated_at,
+          pr.pp_date, pr.no_spk, pr.required_date,
+          pr.created_by AS pp_created_by,
+          pr.checked_by AS pp_checked_by,
+          pr.checked_at AS pp_checked_at,
+          pr.approved_by AS pp_approved_by,
+          pr.approved_at AS pp_approved_at
+        FROM purchase_orders_monitoring m
+        LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
+        LEFT JOIN master_parts p ON p.item_id = m.item_id
+        WHERE (${status} = 'ALL' OR m.current_status = ${status})
+          AND (
+            ${qPattern}::text IS NULL
+            OR m.pp_no ILIKE ${qPattern}
+            OR COALESCE(m.po_no, '') ILIKE ${qPattern}
+            OR m.item_id ILIKE ${qPattern}
+            OR m.description ILIKE ${qPattern}
+            OR COALESCE(m.supplier, '') ILIKE ${qPattern}
+            OR COALESCE(m.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(m.pic_purchasing, '') ILIKE ${qPattern}
+          )
+        ORDER BY
+          CASE m.current_status
+            WHEN 'Siap Dibuat PO' THEN 1
+            WHEN 'PO Diajukan Direksi' THEN 2
+            WHEN 'In Order' THEN 3
+            WHEN 'Partial Received' THEN 4
+            WHEN 'Delivered' THEN 5
+            ELSE 6
+          END,
+          m.updated_at DESC,
+          m.id_monitoring DESC
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `,
+      sql`
+        SELECT COUNT(*)::int AS total
+        FROM purchase_orders_monitoring m
+        WHERE (${status} = 'ALL' OR m.current_status = ${status})
+          AND (
+            ${qPattern}::text IS NULL
+            OR m.pp_no ILIKE ${qPattern}
+            OR COALESCE(m.po_no, '') ILIKE ${qPattern}
+            OR m.item_id ILIKE ${qPattern}
+            OR m.description ILIKE ${qPattern}
+            OR COALESCE(m.supplier, '') ILIKE ${qPattern}
+            OR COALESCE(m.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(m.pic_purchasing, '') ILIKE ${qPattern}
+          )
+      `,
+      sql`
+        SELECT
+          COUNT(*) FILTER (WHERE current_status = 'Siap Dibuat PO')::int AS siap_po,
+          COUNT(*) FILTER (WHERE current_status = 'PO Diajukan Direksi')::int AS diajukan_direksi,
+          COUNT(*) FILTER (WHERE current_status = 'In Order')::int AS in_order,
+          COUNT(*) FILTER (WHERE current_status = 'Partial Received')::int AS partial_received,
+          COUNT(*) FILTER (WHERE current_status = 'Delivered')::int AS delivered,
+          COUNT(*) FILTER (WHERE current_status = 'Cancelled')::int AS cancelled
+        FROM purchase_orders_monitoring
+      `,
+    ]);
+
+    const total = Number(countRows[0]?.total ?? 0);
+    return NextResponse.json({
+      data: rows,
+      counts: statusCounts[0] || {},
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Gagal memuat Purchase Monitoring';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const user = await getSessionUser();
+    if (!user || !canManagePo(user.role_akses)) {
+      return NextResponse.json({ error: 'Akses khusus Tim Purchasing, Manager Maintenance, atau Plant Manager.' }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const idMonitoring = Number(body.id_monitoring);
+    if (!idMonitoring) {
+      return NextResponse.json({ error: 'id_monitoring wajib diisi.' }, { status: 400 });
+    }
+
+    const nextStatus = body.current_status ? String(body.current_status).trim() : null;
+    if (nextStatus && !ALLOWED_PO_STATUSES.includes(nextStatus as (typeof ALLOWED_PO_STATUSES)[number])) {
+      return NextResponse.json({ error: `Status PO tidak valid: ${nextStatus}` }, { status: 400 });
+    }
+
+    const poDate = body.po_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.po_date)) ? String(body.po_date) : null;
+    const etaDate = body.eta_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.eta_date)) ? String(body.eta_date) : null;
+
+    const updated = await sql`
+      UPDATE purchase_orders_monitoring
+      SET
+        supplier                = COALESCE(${body.supplier !== undefined ? (body.supplier ? String(body.supplier).trim() : null) : null}::text, supplier),
+        po_no                   = COALESCE(${body.po_no !== undefined ? (body.po_no ? String(body.po_no).trim() : null) : null}::text, po_no),
+        po_date                 = COALESCE(${poDate}::date, po_date),
+        eta_date                = COALESCE(${etaDate}::date, eta_date),
+        local_import            = COALESCE(${body.local_import ? String(body.local_import).trim() : null}::text, local_import),
+        urgency                 = COALESCE(${body.urgency ? String(body.urgency).trim() : null}::text, urgency),
+        current_status          = COALESCE(${nextStatus}::text, current_status),
+        last_procurement_status = COALESCE(${nextStatus}::text, last_procurement_status),
+        pic_purchasing          = COALESCE(${body.pic_purchasing ? String(body.pic_purchasing).trim() : user.nama_karyawan}::text, pic_purchasing),
+        remark                  = COALESCE(${body.remark !== undefined ? (body.remark ? String(body.remark).trim() : null) : null}::text, remark),
+        version                 = version + 1,
+        updated_at              = NOW()
+      WHERE id_monitoring = ${idMonitoring}
+      RETURNING *
+    `;
+
+    if (!updated[0]) {
+      return NextResponse.json({ error: 'Data Purchase Monitoring tidak ditemukan.' }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      monitoring: updated[0],
+      message: `Data PO untuk PP ${updated[0].pp_no} berhasil diperbarui.`,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Monitoring';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
