@@ -5,6 +5,8 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import AppShell, { type AnalisisSubTab, type NavSectionKey } from '@/components/AppShell';
 import SparepartModule, { type SparepartSubTab } from '@/components/SparepartModule';
+import AdminUsersPanel from '@/components/AdminUsersPanel';
+import SpkSparepartPicker from '@/components/SpkSparepartPicker';
 import AnalisisMaintenance from '@/components/AnalisisMaintenance';
 import { AnalisisPmTab, AnalisisSpkTab } from '@/components/AnalisisSpkPm';
 import BerandaView from '@/components/BerandaView';
@@ -1624,162 +1626,14 @@ export default function DashboardPage() {
             userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
             userRole={currentUser.role_akses}
             adminUsersSlot={
-              <>
-                {isCmmsAdmin(currentUser.role_akses) && (
-          <div className="space-y-4">
-            <div className="rounded-xl bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-bold text-slate-900">
-                Pengajuan Akun Baru (Menunggu Persetujuan: {pendingRegs.length})
-              </h2>
-              {pendingRegs.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">Tidak ada pengajuan registrasi baru saat ini.</p>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  {pendingRegs.map((reg) => (
-                    <div
-                      key={reg.id_reg}
-                      className="space-y-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3.5"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">
-                            {reg.nama_panggilan}{' '}
-                            <span className="font-normal text-slate-600">({reg.nama_karyawan})</span>
-                          </p>
-                          <p className="text-xs text-slate-600">
-                            ID Login: <b>{reg.username}</b> • {reg.jabatan_role} ({reg.seksi_line})
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => handleRejectReg(reg)}
-                          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
-                        >
-                          Tolak
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-end gap-2 border-t border-amber-200/80 pt-2.5">
-                        <div className="min-w-[240px] flex-1">
-                          <label className="block text-[11px] font-semibold text-slate-700">
-                            Hubungkan Akun Ini Ke Master Teknisi:
-                          </label>
-                          <select
-                            value={linkChoices[reg.id_reg] || 'NEW'}
-                            onChange={(e) =>
-                              setLinkChoices((prev) => ({ ...prev, [reg.id_reg]: e.target.value }))
-                            }
-                            className="mt-1 w-full rounded-lg border border-amber-300 bg-white p-2 text-xs"
-                          >
-                            <option value="NEW">
-                              + Daftarkan sebagai Teknisi Baru ({reg.nama_panggilan}) ke master_teknisi
-                            </option>
-                            {unlinkedMasterList.map((m) => (
-                              <option key={m.id_teknisi} value={String(m.id_teknisi)}>
-                                Hubungkan ke: {m.nama_panggilan} — {m.nama_karyawan} ({m.jabatan_role})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <button
-                          onClick={() => handleApproveReg(reg, 'TEKNISI')}
-                          className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                        >
-                          Setujui (Teknisi)
-                        </button>
-                        <button
-                          onClick={() => handleApproveReg(reg, 'ADMIN')}
-                          className="rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-800"
-                        >
-                          Setujui (Admin)
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-xl bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-bold text-slate-900">Daftar Seluruh Personel di master_teknisi</h2>
-              <div className="mt-3 space-y-2">
-                {adminUsers.map((u) => (
-                  <div
-                    key={u.id_teknisi}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-slate-900">{u.nama_panggilan}</span>
-                        <span className="text-xs text-slate-500">({u.nama_karyawan})</span>
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                            u.status_akun === 'ACTIVE'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : u.status_akun === 'NONAKTIF'
-                              ? 'bg-red-100 text-red-700'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {u.status_akun || 'BELUM_DAFTAR'}
-                        </span>
-                        {u.status_akun === 'ACTIVE' && (
-                          <span className="rounded bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
-                            {u.role_akses}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        ID Login: <b>{u.username || 'Belum terhubung'}</b> • {u.jabatan_role} ({u.seksi_line})
-                      </p>
-                    </div>
-
-                    {u.username && (
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          onClick={() => handleUserAction(u, 'RESET_PASSWORD')}
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          Reset Password
-                        </button>
-                        {u.id_teknisi !== currentUser.id_teknisi && u.status_akun === 'ACTIVE' && (
-                          <>
-                            <button
-                              onClick={() =>
-                                handleUserAction(
-                                  u,
-                                  'TOGGLE_ROLE',
-                                  isCmmsAdmin(u.role_akses) ? 'TEKNISI' : 'ADMIN'
-                                )
-                              }
-                              className="rounded-lg border border-sky-300 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-50"
-                            >
-                              Jadikan {isCmmsAdmin(u.role_akses) ? 'Teknisi' : 'Admin'}
-                            </button>
-                            <button
-                              onClick={() => handleUserAction(u, 'DEACTIVATE')}
-                              className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
-                            >
-                              Nonaktifkan
-                            </button>
-                          </>
-                        )}
-                        {u.status_akun === 'NONAKTIF' && (
-                          <button
-                            onClick={() => handleUserAction(u, 'ACTIVATE')}
-                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white"
-                          >
-                            Aktifkan Lagi
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-                    </>
+              isCmmsAdmin(currentUser.role_akses) ? (
+                <AdminUsersPanel
+                  currentUserId={currentUser.id_teknisi}
+                  onChanged={() => {
+                    void loadMaster();
+                  }}
+                />
+              ) : null
             }
           />
         )}
@@ -1884,6 +1738,15 @@ export default function DashboardPage() {
                 className="mt-1 w-full rounded-lg border p-2 text-xs"
               />
             </div>
+
+              <SpkSparepartPicker
+                noSpk={editingSpk.no_spk}
+                equipment={editingSpk.equipment}
+                userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
+                userRole={currentUser.role_akses}
+                onPartIssued={(txt) => { setFormPart((prev) => (prev?.trim() ? `${prev}; ${txt}` : txt)); void loadSpk(); }}
+                onPrCreated={(ppNo) => setBanner(`PP ${ppNo} berhasil diajukan dari SPK #${editingSpk.no_spk} dan menunggu Check Manager Maintenance.`)}
+              />
 
             <div className="flex justify-end gap-2 pt-2">
               <button

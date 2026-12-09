@@ -79,6 +79,7 @@ export async function PATCH(req: NextRequest) {
             username = ${reg.username},
             password_hash = ${reg.password_hash},
             role_akses = ${role},
+        is_field_technician = ${isFieldRole(role)},
             status_akun = 'ACTIVE',
             aktif = TRUE
           WHERE id_teknisi = ${targetId}
