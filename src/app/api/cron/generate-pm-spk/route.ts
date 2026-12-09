@@ -1,3 +1,4 @@
+import { isCmmsAdmin } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { syncSpkBadges } from '@/lib/notify';
@@ -11,7 +12,7 @@ export async function GET(req: NextRequest) {
   const isCronValid = Boolean(secret && secret === process.env.CRON_SECRET);
   if (!isCronValid) {
     const user = await getSessionUser();
-    if (!user || user.role_akses !== 'ADMIN') {
+    if (!user || !isCmmsAdmin(user.role_akses)) {
       return NextResponse.json({ error: 'Unauthorized (Khusus Admin / Cron)' }, { status: 401 });
     }
   }

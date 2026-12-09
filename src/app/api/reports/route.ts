@@ -1,3 +1,4 @@
+import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
 
     const q = req.nextUrl.searchParams;
     const type = (q.get('type') || 'overview').trim().toLowerCase();
-    const isAdmin = user.role_akses === 'ADMIN';
+    const isAdmin = canViewAllCmms(user.role_akses);
     const today = getTodayWib();
 
     if (type === 'overview') {

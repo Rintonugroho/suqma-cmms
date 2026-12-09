@@ -1,4 +1,5 @@
 'use client';
+import { getRoleLabel } from '@/lib/roles';
 
 import type { ReactNode } from 'react';
 import { useState } from 'react';
@@ -305,7 +306,7 @@ export default function AppShell({
               </div>
               <div className="leading-tight">
                 <p className="max-w-32 truncate text-xs font-semibold text-white">{userName}</p>
-                <p className="text-[10px] text-sky-300">{userRole}</p>
+                <p className="text-[10px] text-sky-300">{getRoleLabel(userRole)}</p>
               </div>
             </div>
 
@@ -347,7 +348,7 @@ export default function AppShell({
             <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
               <div>
                 <p className="text-xs font-bold text-white">{userName}</p>
-                <p className="text-[11px] text-sky-300">{userRole}</p>
+                <p className="text-[11px] text-sky-300">{getRoleLabel(userRole)}</p>
               </div>
               <button
                 type="button"

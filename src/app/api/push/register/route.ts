@@ -1,3 +1,4 @@
+import { isCmmsAdmin } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -9,7 +10,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const isAdmin = user.role_akses === 'ADMIN';
+    const isAdmin = isCmmsAdmin(user.role_akses);
     const rows = isAdmin
       ? await sql`
           SELECT

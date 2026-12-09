@@ -1,3 +1,4 @@
+import { normalizeRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { verifyPassword, signSession, SESSION_COOKIE } from '@/lib/auth';
@@ -15,7 +16,7 @@ export async function POST(req: NextRequest) {
     const rows = await sql`
       SELECT id_teknisi, username, nama_karyawan, nama_panggilan, password_hash, role_akses, status_akun
       FROM master_teknisi
-      WHERE LOWER(username) = ${cleanUsername}
+      WHERE LOWER(username) = ${cleanUsername} OR LOWER(COALESCE(email, '')) = ${cleanUsername}
       LIMIT 1
     `;
     const row = rows[0];
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
     if (!row) {
       const pendingRows = await sql`
         SELECT password_hash, status FROM user_registrations
-        WHERE LOWER(username) = ${cleanUsername} AND status = 'PENDING'
+        WHERE LOWER(username) = ${cleanUsername} OR LOWER(COALESCE(email, '')) = ${cleanUsername} AND status = 'PENDING'
         LIMIT 1
       `;
       if (pendingRows[0] && verifyPassword(rawPassword, String(pendingRows[0].password_hash))) {
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
       username: String(row.username),
       nama_karyawan: String(row.nama_karyawan),
       nama_panggilan: String(row.nama_panggilan),
-      role_akses: (row.role_akses === 'ADMIN' ? 'ADMIN' : 'TEKNISI') as 'ADMIN' | 'TEKNISI',
+      role_akses: normalizeRole(row.role_akses),
     };
 
     const res = NextResponse.json({ success: true, user: sessionUser });

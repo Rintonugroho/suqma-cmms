@@ -1,3 +1,4 @@
+import { canViewAllCmms, isCmmsAdmin } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
     const requestedPic = searchParams.get('pic') || 'ALL';
     const freq = searchParams.get('freq') || 'NON_HARIAN';
 
-    const effectivePic = user.role_akses === 'ADMIN' ? requestedPic : user.nama_panggilan;
+    const effectivePic = canViewAllCmms(user.role_akses) ? requestedPic : user.nama_panggilan;
 
     const rows = await sql`
       SELECT
@@ -112,7 +113,7 @@ export async function PATCH(req: NextRequest) {
     } = body;
 
     if (mode === 'REASSIGN_SINGLE') {
-      if (user.role_akses !== 'ADMIN') {
+      if (!isCmmsAdmin(user.role_akses)) {
         return NextResponse.json({ error: 'Hanya Admin yang dapat mengubah PIC PM.' }, { status: 403 });
       }
       await sql`
@@ -124,7 +125,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (mode === 'REASSIGN_EQUIPMENT') {
-      if (user.role_akses !== 'ADMIN') {
+      if (!isCmmsAdmin(user.role_akses)) {
         return NextResponse.json({ error: 'Hanya Admin yang dapat mengalokasikan PIC mesin.' }, { status: 403 });
       }
       if (!kode_equipment || !new_pic) {
@@ -159,7 +160,7 @@ export async function PATCH(req: NextRequest) {
       FROM jadwal_pm j
       LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
       WHERE j.id_jadwal = ${Number(id_jadwal)}
-        AND (${user.role_akses === 'ADMIN'} OR j.responsible_party = ${user.nama_panggilan})
+        AND (${isCmmsAdmin(user.role_akses)} OR j.responsible_party = ${user.nama_panggilan})
       LIMIT 1
     `;
 

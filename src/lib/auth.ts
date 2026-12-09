@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { sql } from '@/lib/db';
+import { normalizeRole, type UserRole } from '@/lib/roles';
 
 export const SESSION_COOKIE = 'suqma_session';
 
@@ -9,7 +10,10 @@ export interface SessionUser {
   username: string;
   nama_karyawan: string;
   nama_panggilan: string;
-  role_akses: 'ADMIN' | 'TEKNISI';
+  role_akses: UserRole;
+  email?: string | null;
+  departemen?: string;
+  is_field_technician?: boolean;
 }
 
 function getSecret(): string {
@@ -55,7 +59,10 @@ export function verifySessionToken(token: string): (SessionUser & { exp: number 
   try {
     const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
     if (!parsed.exp || parsed.exp < Date.now()) return null;
-    return parsed;
+    return {
+      ...parsed,
+      role_akses: normalizeRole(parsed.role_akses),
+    };
   } catch {
     return null;
   }
@@ -69,7 +76,16 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!payload) return null;
 
   const rows = await sql`
-    SELECT id_teknisi, username, nama_karyawan, nama_panggilan, role_akses, status_akun
+    SELECT
+      id_teknisi,
+      username,
+      nama_karyawan,
+      nama_panggilan,
+      role_akses,
+      status_akun,
+      email,
+      COALESCE(departemen, 'Maintenance') AS departemen,
+      COALESCE(is_field_technician, TRUE) AS is_field_technician
     FROM master_teknisi
     WHERE id_teknisi = ${payload.id_teknisi}
     LIMIT 1
@@ -82,6 +98,9 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     username: String(row.username),
     nama_karyawan: String(row.nama_karyawan),
     nama_panggilan: String(row.nama_panggilan),
-    role_akses: row.role_akses === 'ADMIN' ? 'ADMIN' : 'TEKNISI',
+    role_akses: normalizeRole(row.role_akses),
+    email: row.email ? String(row.email) : null,
+    departemen: String(row.departemen || 'Maintenance'),
+    is_field_technician: Boolean(row.is_field_technician),
   };
 }

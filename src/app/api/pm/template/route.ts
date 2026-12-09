@@ -1,3 +1,4 @@
+import { isCmmsAdmin } from '@/lib/roles';
 import { NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
@@ -7,7 +8,7 @@ import { getSessionUser } from '@/lib/auth';
 export async function GET() {
   try {
     const user = await getSessionUser();
-    if (!user || user.role_akses !== 'ADMIN') {
+    if (!user || !isCmmsAdmin(user.role_akses)) {
       return NextResponse.json({ error: 'Akses khusus Admin.' }, { status: 403 });
     }
 

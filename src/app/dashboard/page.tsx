@@ -1,4 +1,5 @@
 'use client';
+import { type UserRole, isCmmsAdmin } from '@/lib/roles';
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
@@ -23,7 +24,7 @@ interface SessionUser {
   username: string;
   nama_karyawan: string;
   nama_panggilan: string;
-  role_akses: 'ADMIN' | 'TEKNISI';
+  role_akses: UserRole;
 }
 
 interface UnregisteredPerson {
@@ -51,7 +52,7 @@ interface AdminUserRow {
   seksi_line: string;
   aktif: boolean;
   username: string | null;
-  role_akses: 'ADMIN' | 'TEKNISI';
+  role_akses: UserRole;
   status_akun: string;
 }
 
@@ -210,7 +211,7 @@ export default function DashboardPage() {
 
   function openSpkMenu() {
     setActiveSection('spk');
-    if (currentUser && currentUser.role_akses !== 'ADMIN') resetSpkFilters(currentUser.role_akses);
+    if (currentUser && !isCmmsAdmin(currentUser.role_akses)) resetSpkFilters(currentUser.role_akses);
     setTab('SPK');
   }
 
@@ -224,7 +225,7 @@ export default function DashboardPage() {
       setUnregisteredList(d.unregisteredList || []);
       if (d.user) {
         resetSpkFilters(d.user.role_akses);
-        setPmPic(d.user.role_akses === 'ADMIN' ? 'ALL' : d.user.nama_panggilan);
+        setPmPic(isCmmsAdmin(d.user.role_akses) ? 'ALL' : d.user.nama_panggilan);
       } else if (!d.hasAdmin) {
         setAuthMode('REGISTER');
       }
@@ -330,7 +331,7 @@ export default function DashboardPage() {
     if (currentUser) {
       loadMaster();
       loadSpk();
-      if (currentUser.role_akses === 'ADMIN') {
+      if (isCmmsAdmin(currentUser.role_akses)) {
         loadAdminUsers();
       }
     }
@@ -393,7 +394,7 @@ export default function DashboardPage() {
     if (res.ok && d.success) {
       setCurrentUser(d.user);
       resetSpkFilters(d.user.role_akses);
-      setPmPic(d.user.role_akses === 'ADMIN' ? 'ALL' : d.user.nama_panggilan);
+      setPmPic(isCmmsAdmin(d.user.role_akses) ? 'ALL' : d.user.nama_panggilan);
       setLoginPass('');
     } else {
       setAuthMsg({ type: 'err', text: d.error || 'Gagal login.' });
@@ -758,7 +759,7 @@ export default function DashboardPage() {
   async function handleUserAction(
     u: AdminUserRow,
     action: 'DEACTIVATE' | 'ACTIVATE' | 'TOGGLE_ROLE' | 'RESET_PASSWORD',
-    role?: 'ADMIN' | 'TEKNISI'
+    role?: UserRole
   ) {
     let newPassword = '';
     if (action === 'RESET_PASSWORD') {
@@ -1113,7 +1114,7 @@ export default function DashboardPage() {
             spkSlot={<AnalisisSpkTab onOpenSpk={handleOpenSpkByNo} />}
             pmSlot={
               <AnalisisPmTab
-                isAdmin={currentUser.role_akses === 'ADMIN'}
+                isAdmin={isCmmsAdmin(currentUser.role_akses)}
                 teknisiList={teknisiList}
                 onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
               />
@@ -1127,14 +1128,14 @@ export default function DashboardPage() {
 
         {activeSection === 'master' && (
           <MasterDataView
-            isAdmin={currentUser.role_akses === 'ADMIN'}
+            isAdmin={isCmmsAdmin(currentUser.role_akses)}
             onOpenSettings={() => handleSelectSection('pengaturan')}
           />
         )}
 
         {activeSection === 'laporan' && (
           <LaporanView
-            isAdmin={currentUser.role_akses === 'ADMIN'}
+            isAdmin={isCmmsAdmin(currentUser.role_akses)}
             teknisiList={teknisiList}
             onOpenSpk={handleOpenSpkByNo}
             onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
@@ -1144,7 +1145,7 @@ export default function DashboardPage() {
           <>
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
               <div className="flex flex-wrap gap-2">
-                {currentUser.role_akses === 'ADMIN' ? (
+                {isCmmsAdmin(currentUser.role_akses) ? (
                   <>
                     <button
                       onClick={() => setSpkScope('ALL')}
@@ -1349,7 +1350,7 @@ export default function DashboardPage() {
                 )}
               </div>
             )}
-            {currentUser.role_akses === 'ADMIN' && (
+            {isCmmsAdmin(currentUser.role_akses) && (
               <form
                 onSubmit={handleReassignEquipmentPm}
                 className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm"
@@ -1401,7 +1402,7 @@ export default function DashboardPage() {
               </form>
             )}
 
-            {currentUser.role_akses === 'ADMIN' && (
+            {isCmmsAdmin(currentUser.role_akses) && (
               <PmExcelImporter
                 onImported={(firstDate) => {
                   if (firstDate) setPmDate(firstDate);
@@ -1424,7 +1425,7 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600">Teknisi PIC</label>
-                  {currentUser.role_akses === 'ADMIN' ? (
+                  {isCmmsAdmin(currentUser.role_akses) ? (
                     <select
                       value={pmPic}
                       onChange={(e) => setPmPic(e.target.value)}
@@ -1457,7 +1458,7 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {currentUser.role_akses === 'ADMIN' && (
+              {isCmmsAdmin(currentUser.role_akses) && (
                 <button
                   onClick={triggerGeneratePmH3}
                   className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
@@ -1555,7 +1556,7 @@ export default function DashboardPage() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {currentUser.role_akses === 'ADMIN' && pm.status === 'Open' && (
+                        {isCmmsAdmin(currentUser.role_akses) && pm.status === 'Open' && (
                           <button
                             onClick={() => handleReassignSinglePm(pm)}
                             className="rounded-lg border border-indigo-300 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-50"
@@ -1598,12 +1599,12 @@ export default function DashboardPage() {
 
         {activeSection === 'pengaturan' && (
           <PengaturanView
-            isAdmin={currentUser.role_akses === 'ADMIN'}
+            isAdmin={isCmmsAdmin(currentUser.role_akses)}
             userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
             userRole={currentUser.role_akses}
             adminUsersSlot={
               <>
-                {currentUser.role_akses === 'ADMIN' && (
+                {isCmmsAdmin(currentUser.role_akses) && (
           <div className="space-y-4">
             <div className="rounded-xl bg-white p-4 shadow-sm">
               <h2 className="text-sm font-bold text-slate-900">
@@ -1726,12 +1727,12 @@ export default function DashboardPage() {
                                 handleUserAction(
                                   u,
                                   'TOGGLE_ROLE',
-                                  u.role_akses === 'ADMIN' ? 'TEKNISI' : 'ADMIN'
+                                  isCmmsAdmin(u.role_akses) ? 'TEKNISI' : 'ADMIN'
                                 )
                               }
                               className="rounded-lg border border-sky-300 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-50"
                             >
-                              Jadikan {u.role_akses === 'ADMIN' ? 'Teknisi' : 'Admin'}
+                              Jadikan {isCmmsAdmin(u.role_akses) ? 'Teknisi' : 'Admin'}
                             </button>
                             <button
                               onClick={() => handleUserAction(u, 'DEACTIVATE')}

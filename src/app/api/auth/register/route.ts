@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     const adminRows = await sql`
       SELECT COUNT(*)::int AS total
       FROM master_teknisi
-      WHERE role_akses = 'ADMIN' AND status_akun = 'ACTIVE'
+      WHERE role_akses IN ('ADMIN', 'PLANT_MANAGER', 'MGR_MAINTENANCE', 'STAFF_SUPERVISOR') AND status_akun = 'ACTIVE'
     `;
     const isFirstAdmin = (adminRows[0]?.total ?? 0) === 0;
     const passwordHash = hashPassword(rawPassword);
