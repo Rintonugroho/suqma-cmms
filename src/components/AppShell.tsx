@@ -167,8 +167,8 @@ export default function AppShell({
   children,
 }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [analisisExpanded, setAnalisisExpanded] = useState(true);
-  const [sparepartExpanded, setSparepartExpanded] = useState(true);
+  const [analisisExpanded, setAnalisisExpanded] = useState(false);
+  const [sparepartExpanded, setSparepartExpanded] = useState(false);
 
   function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
     if (key === 'analisis') setAnalisisExpanded(true);
@@ -192,47 +192,87 @@ export default function AppShell({
         const hasSparepartSub = Boolean(item.sparepartSubItems?.length);
         const hasSub = hasAnalisisSub || hasSparepartSub;
         const expanded = hasAnalisisSub
-          ? analisisExpanded || isActive
+          ? analisisExpanded
           : hasSparepartSub
-            ? sparepartExpanded || isActive
+            ? sparepartExpanded
             : false;
+
+        function toggleSub() {
+          if (hasAnalisisSub) setAnalisisExpanded((prev) => !prev);
+          if (hasSparepartSub) setSparepartExpanded((prev) => !prev);
+        }
 
         return (
           <div key={item.key}>
-            <button
-              type="button"
-              onClick={() => {
-                if (hasAnalisisSub) {
-                  setAnalisisExpanded((prev) => !prev);
-                  onSelectSection('analisis', analisisSubTab);
-                  setDrawerOpen(false);
-                } else if (hasSparepartSub) {
-                  setSparepartExpanded((prev) => !prev);
-                  onSelectSection('sparepart');
-                  setDrawerOpen(false);
-                } else {
-                  chooseMenu(item.key);
-                }
-              }}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left font-medium transition ${
+            <div
+              className={`flex w-full items-center rounded-lg transition ${
                 isActive
                   ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              <span className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasSub) {
+                    if (isActive) {
+                      toggleSub();
+                    } else {
+                      if (hasAnalisisSub) {
+                        setAnalisisExpanded(true);
+                        onSelectSection('analisis', analisisSubTab);
+                      } else if (hasSparepartSub) {
+                        setSparepartExpanded(true);
+                        onSelectSection('sparepart');
+                      }
+                      setDrawerOpen(false);
+                    }
+                  } else {
+                    chooseMenu(item.key);
+                  }
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left font-medium"
+              >
                 <NavIcon name={item.key} active={isActive} />
                 <span className="truncate">{item.label}</span>
-              </span>
+              </button>
+
               {item.key === 'spk' && badgeCount > 0 && (
-                <span className="ml-2 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                <span className="mr-2.5 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
                   {badgeCount}
                 </span>
               )}
+
               {hasSub && (
-                <span className="ml-2 text-xs text-sky-200">{expanded ? '▾' : '▸'}</span>
+                <button
+                  type="button"
+                  aria-label={`${expanded ? 'Tutup' : 'Buka'} submenu ${item.label}`}
+                  aria-expanded={expanded}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleSub();
+                  }}
+                  className={`mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+                    isActive
+                      ? 'text-white hover:bg-sky-500/70'
+                      : 'text-sky-200 hover:bg-slate-700 hover:text-white'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    className={`h-4 w-4 transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
+                    aria-hidden="true"
+                  >
+                    <path
+                      fillRule="evenodd"
+                      d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
+                      clipRule="evenodd"
+                    />
+                  </svg>
+                </button>
               )}
-            </button>
+            </div>
 
             {hasAnalisisSub && expanded && (
               <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
