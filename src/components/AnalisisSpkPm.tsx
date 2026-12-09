@@ -1,5 +1,6 @@
 'use client';
 
+import { wibInput } from '@/lib/spk-time';
 import { useEffect, useState } from 'react';
 
 const cardCls = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
@@ -27,8 +28,8 @@ interface SpkReportPayload {
     pendingPart: number;
     closed: number;
     waitingPart: number;
-    totalDowntimeMin: number;
-    avgDowntimeMin: number;
+    totalDowntimeMin: number | null;
+    avgDowntimeMin: number | null;
   };
   topMachines: Array<{ equipment: string; ticket_count: number; downtime_min: number }>;
   rows: Array<{
@@ -51,7 +52,7 @@ export function AnalisisSpkTab({
 }: {
   onOpenSpk: (noSpk: string, equipment: string) => void;
 }) {
-  const today = todayWib();
+  const today = wibInput(Date.now() - 8 * 3600000).slice(0, 10);
   const [from, setFrom] = useState(() => shiftDate(today, -29));
   const [to, setTo] = useState(today);
   const [scope, setScope] = useState('ALL');
@@ -77,7 +78,7 @@ export function AnalisisSpkTab({
     return () => controller.abort();
   }, [from, to, scope, status, page]);
 
-  const maxCount = data?.topMachines?.[0]?.ticket_count || 1;
+  const maxCount = data?.topMachines?.[0]?.downtime_min || 1;
   const totalPages = data ? Math.max(1, Math.ceil(data.pagination.totalRows / data.pagination.pageSize)) : 1;
 
   return (
@@ -85,11 +86,11 @@ export function AnalisisSpkTab({
       <div className={cardCls}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
-            Dari Tanggal
+            Dari hari produksi (08.00 WIB)
             <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
           </label>
           <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
-            Sampai Tanggal
+            Sampai hari produksi
             <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" />
           </label>
           <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
@@ -133,14 +134,14 @@ export function AnalisisSpkTab({
               <p className="mt-1 text-2xl font-bold text-teal-700">{data.summary.closed}</p>
             </div>
             <div className={`${cardCls} border-l-4 border-l-amber-500`}>
-              <p className="text-xs font-semibold text-slate-500">Total Downtime</p>
-              <p className="mt-1 text-2xl font-bold text-amber-700">{data.summary.totalDowntimeMin} mnt</p>
-              <p className="text-[11px] text-slate-500">Rata-rata: {data.summary.avgDowntimeMin} mnt/SPK</p>
+              <p className="text-xs font-semibold text-slate-500">Downtime mesin · hari produksi 08.00 WIB</p>
+              <p className="mt-1 text-2xl font-bold text-amber-700">{data.summary.totalDowntimeMin === null ? 'Belum ada data pelacakan' : data.summary.totalDowntimeMin + ' mnt'}</p>
+              <p className="text-[11px] text-slate-500">Rata-rata stop per tiket yang mulai dan siap dalam periode: {data.summary.avgDowntimeMin ?? '—'} mnt</p>
             </div>
           </div>
 
           <div className={cardCls}>
-            <h2 className="text-base font-bold text-slate-900">5 Mesin dengan Frekuensi Gangguan Tertinggi</h2>
+            <h2 className="text-base font-bold text-slate-900">5 Mesin dengan Downtime Tertinggi</h2>
             {!data.topMachines.length ? (
               <p className="mt-2 text-sm text-slate-500">Belum ada gangguan SPK corrective pada periode ini.</p>
             ) : (
@@ -152,7 +153,7 @@ export function AnalisisSpkTab({
                       <span className="shrink-0 font-bold text-sky-700">{m.ticket_count} SPK ({m.downtime_min} mnt)</span>
                     </div>
                     <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div className="h-full rounded-full bg-sky-600" style={{ width: `${Math.max(5, (100 * m.ticket_count) / maxCount)}%` }} />
+                      <div className="h-full rounded-full bg-sky-600" style={{ width: `${Math.max(5, (100 * m.downtime_min) / maxCount)}%` }} />
                     </div>
                   </div>
                 ))}
@@ -179,7 +180,7 @@ export function AnalisisSpkTab({
                     </p>
                     <p className="truncate text-xs text-slate-600">{r.sub_equipment} — {r.masalah}</p>
                     <p className="text-[11px] text-slate-500">
-                      {String(r.tanggal).slice(0, 10)} · Shift {r.shift} · PIC: {r.teknisi || 'Belum ada PIC'}
+                      Downtime tiket {r.total_downtime_menit ?? '—'} mnt · Kejadian {String(r.tanggal).slice(0, 10)} · Shift {r.shift} · PIC: {r.teknisi || 'Belum ada PIC'}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">

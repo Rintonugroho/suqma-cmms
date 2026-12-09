@@ -1,3 +1,4 @@
+import { downtimeMinutes } from '@/lib/spk-time';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
@@ -44,8 +45,7 @@ export async function GET(
         SELECT id_spk, no_spk, stop_at, masalah, teknisi, status
         FROM spk_corrective
         WHERE UPPER(TRIM(equipment)) = UPPER(${machineName})
-          AND stop_at IS NOT NULL
-          AND ready_at IS NULL
+          AND stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         ORDER BY stop_at ASC
       `,
@@ -117,7 +117,7 @@ export async function GET(
           active_stops: activeStops,
         },
         subEquipments,
-        spkHistory,
+        spkHistory: spkHistory.map(r => ({ ...r, total_downtime_menit: downtimeMinutes(r) })),
         pmHistory,
         nextPm,
       },

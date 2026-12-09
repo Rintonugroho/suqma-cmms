@@ -34,6 +34,7 @@ export function report(
   shift: number,
 ) {
   const today = productionDay(now);
+  machines = [...new Set(machines)];
   const groups = new Map(machines.map((m) => [m, [] as Stop[]]));
   for (const e of [...events].sort((a, b) => a.start - b.start))
     groups.get(e.machine)?.push(e);
@@ -68,7 +69,7 @@ export function report(
     });
   }
   const runningStops = [...groups].flatMap(([machine, stops]) => {
-    const current = stops.filter((e) => e.end === null && e.start <= now);
+    const current = stops.filter((e) => (e.end === null || e.end > now) && e.start <= now);
     return current.length
       ? [
           {
@@ -88,7 +89,7 @@ export function report(
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5),
     runningStops,
-    active: events.filter((e) => groups.has(e.machine) && e.active).length,
+    active: events.filter((e) => groups.has(e.machine) && e.start <= now && e.active).length,
     now,
     since,
   };

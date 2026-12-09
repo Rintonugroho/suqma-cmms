@@ -1,5 +1,6 @@
 'use client';
 
+import { shiftWib, wibInput, labelWib } from '@/lib/spk-time';
 import { useEffect, useMemo, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -24,9 +25,10 @@ function SpkFormContent() {
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [departemen, setDepartemen] = useState('');
-  const [shift, setShift] = useState('1');
-  const [tanggal, setTanggal] = useState(() => new Date().toISOString().slice(0, 10));
-  const [jam, setJam] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [defaultWib] = useState(() => wibInput());
+  const [tanggal, setTanggal] = useState(defaultWib.slice(0, 10));
+  const [jam, setJam] = useState(defaultWib.slice(11));
+  const shift = shiftWib(jam);
   const [requester, setRequester] = useState('');
   const [grupFilter, setGrupFilter] = useState('ALL');
   const [kodeEquip, setKodeEquip] = useState(qrEquipCode);
@@ -103,7 +105,7 @@ function SpkFormContent() {
     if (res.ok && data.success) {
       setResultMsg({
         type: 'ok',
-        text: `SPK #${data.spk.no_spk} berhasil dikirim ke tim Maintenance!`,
+        text: `SPK #${data.spk.no_spk} diterima Maintenance pada ${labelWib(data.spk.timestamp_input)}.`,
       });
       setMasalah('');
     } else {
@@ -164,7 +166,7 @@ function SpkFormContent() {
               <select
                 required
                 value={shift}
-                onChange={(e) => setShift(e.target.value)}
+                disabled
                 className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"
               >
                 <option value="1">Shift 1</option>
@@ -176,7 +178,7 @@ function SpkFormContent() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Tanggal *</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Tanggal Kejadian (WIB) *</label>
               <input
                 type="date"
                 required
@@ -186,7 +188,7 @@ function SpkFormContent() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Jam Lapor *</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Jam Kejadian (WIB) *</label>
               <input
                 type="time"
                 required

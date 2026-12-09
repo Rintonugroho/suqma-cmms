@@ -1,5 +1,7 @@
+import { downtimeMinutes } from '@/lib/spk-time';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
+import { mergedDuration, type Stop } from '@/lib/availability';
 import { sql } from '@/lib/db';
 
 function parseDateParam(raw: string | null): string | null {
@@ -51,7 +53,7 @@ export async function GET(req: NextRequest) {
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'IN PROGRESS')::int AS progress_count,
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending_part_count,
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN' AND NULLIF(TRIM(teknisi), '') IS NULL)::int AS unassigned_open,
-            COUNT(DISTINCT UPPER(TRIM(equipment))) FILTER (WHERE stop_at IS NOT NULL AND ready_at IS NULL)::int AS stopped_now
+            COUNT(DISTINCT UPPER(TRIM(equipment))) FILTER (WHERE stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP))::int AS stopped_now
           FROM spk_corrective
           WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         `,
@@ -119,7 +121,7 @@ export async function GET(req: NextRequest) {
       const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
       const offset = (page - 1) * pageSize;
 
-      const [summaryRows, topMachines, rows] = await Promise.all([
+      const [summaryRows, tracking, intervals, rows] = await Promise.all([
         sql`
           SELECT
             COUNT(*)::int AS total,
@@ -127,13 +129,12 @@ export async function GET(req: NextRequest) {
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'IN PROGRESS')::int AS progress_count,
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending_part_count,
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'CLOSED')::int AS closed_count,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(COALESCE(apakah_menunggu_part, 'T'))) = 'Y')::int AS waiting_part_count,
-            COALESCE(SUM(COALESCE(total_downtime_menit, 0)), 0)::int AS total_downtime_min
+            COUNT(*) FILTER (WHERE UPPER(TRIM(COALESCE(apakah_menunggu_part, 'T'))) = 'Y')::int AS waiting_part_count
           FROM spk_corrective s
           WHERE COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
             AND (${status} = 'ALL' OR UPPER(TRIM(s.status)) = ${status})
-            AND (${fromDate}::date IS NULL OR s.tanggal >= ${fromDate}::date)
-            AND (${toDate}::date IS NULL OR s.tanggal <= ${toDate}::date)
+            AND (${fromDate}::date IS NULL OR (s.tanggal + coalesce(s.jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+            AND (${toDate}::date IS NULL OR (s.tanggal + coalesce(s.jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
             AND (
               ${scope} = 'ALL'
               OR (${scope} = 'UTILITY' AND UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
@@ -148,21 +149,18 @@ export async function GET(req: NextRequest) {
               )
             )
         `,
+        sql`SELECT started_at, CURRENT_TIMESTAMP AS as_of FROM availability_tracking WHERE singleton LIMIT 1`,
         sql`
-          SELECT
-            UPPER(TRIM(s.equipment)) AS equipment,
-            COUNT(*)::int AS ticket_count,
-            COALESCE(SUM(COALESCE(s.total_downtime_menit, 0)), 0)::int AS downtime_min
+          SELECT upper(trim(s.equipment)) AS machine, s.stop_at, s.ready_at, s.no_spk
           FROM spk_corrective s
-          WHERE COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
-            AND (${status} = 'ALL' OR UPPER(TRIM(s.status)) = ${status})
-            AND (${fromDate}::date IS NULL OR s.tanggal >= ${fromDate}::date)
-            AND (${toDate}::date IS NULL OR s.tanggal <= ${toDate}::date)
-            AND (
-              ${scope} = 'ALL'
-              OR (${scope} = 'UTILITY' AND UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
-              OR (${scope} = 'PRODUCTION' AND NOT (UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)'))
-            )
+          WHERE coalesce(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND s.stop_at <= CURRENT_TIMESTAMP
+            AND (${status} = 'ALL' OR upper(trim(s.status)) = ${status})
+            AND (${toDate}::date IS NULL OR s.stop_at < ((${toDate}::date + 1 + time '08:00') AT TIME ZONE 'Asia/Jakarta'))
+            AND (${fromDate}::date IS NULL OR s.ready_at IS NULL OR s.ready_at > ((${fromDate}::date + time '08:00') AT TIME ZONE 'Asia/Jakarta'))
+            AND EXISTS (SELECT 1 FROM master_equipment_sub m
+              WHERE upper(trim(m.equipment)) = upper(trim(s.equipment))
+                AND (${scope} = 'ALL' OR (${scope} = 'UTILITY') = (upper(coalesce(m.grup_equipment,'')) ~ '(UTILITY|KELISTRIKAN)')))
             AND (
               ${isAdmin}
               OR NULLIF(TRIM(s.teknisi), '') IS NULL
@@ -171,9 +169,6 @@ export async function GET(req: NextRequest) {
                 WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
               )
             )
-          GROUP BY UPPER(TRIM(s.equipment))
-          ORDER BY ticket_count DESC, downtime_min DESC
-          LIMIT 5
         `,
         sql`
           SELECT
@@ -181,12 +176,12 @@ export async function GET(req: NextRequest) {
             s.grup_equipment, s.equipment, s.sub_equipment,
             s.kondisi_mesin_saat_lapor, s.masalah, s.teknisi, s.action,
             s.sparepart_dipakai, s.status, s.apakah_menunggu_part,
-            s.stop_at, s.ready_at, s.total_downtime_menit
+            s.stop_at, s.ready_at, s.timestamp_input, s.start_perbaikan, s.selesai_perbaikan
           FROM spk_corrective s
           WHERE COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
             AND (${status} = 'ALL' OR UPPER(TRIM(s.status)) = ${status})
-            AND (${fromDate}::date IS NULL OR s.tanggal >= ${fromDate}::date)
-            AND (${toDate}::date IS NULL OR s.tanggal <= ${toDate}::date)
+            AND (${fromDate}::date IS NULL OR (s.tanggal + coalesce(s.jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
+            AND (${toDate}::date IS NULL OR (s.tanggal + coalesce(s.jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
             AND (
               ${scope} = 'ALL'
               OR (${scope} = 'UTILITY' AND UPPER(COALESCE(s.grup_equipment, '')) ~ '(UTILITY|KELISTRIKAN)')
@@ -206,7 +201,25 @@ export async function GET(req: NextRequest) {
       ]);
 
       const total = Number(summaryRows[0]?.total || 0);
-      const totalDowntimeMin = Number(summaryRows[0]?.total_downtime_min || 0);
+      const asOf = tracking[0] ? new Date(tracking[0].as_of).getTime() : Date.now();
+      const since = tracking[0] ? new Date(tracking[0].started_at).getTime() : asOf;
+      const lo = Math.max(since, fromDate ? Date.parse(fromDate + 'T08:00:00+07:00') : since);
+      const hi = Math.min(asOf, toDate ? Date.parse(toDate + 'T08:00:00+07:00') + 86400000 : asOf);
+      const byMachine = new Map<string, Stop[]>();
+      let completed = 0, completedMs = 0;
+      for (const r of intervals) {
+        const start = new Date(r.stop_at).getTime();
+        const end = r.ready_at ? new Date(r.ready_at).getTime() : null;
+        if (Math.min(end ?? hi, hi) <= Math.max(lo, start)) continue;
+        const group = byMachine.get(r.machine) ?? [];
+        group.push({ machine: r.machine, ticket: String(r.no_spk), start, end, active: false });
+        byMachine.set(r.machine, group);
+        if (end !== null && start >= lo && end <= hi) { completed++; completedMs += end - start; }
+      }
+      const ranked = [...byMachine].map(([equipment, stops]) => ({ equipment, ticket_count: stops.length,
+        ms: mergedDuration(stops.sort((a,b) => a.start-b.start), lo, hi) })).sort((a,b) => b.ms-a.ms);
+      const totalDowntimeMin = hi > lo ? Math.round(ranked.reduce((sum, m) => sum + m.ms, 0) / 60000) : null;
+      const topMachines = ranked.slice(0,5).map(m => ({ equipment: m.equipment, ticket_count: m.ticket_count, downtime_min: Math.round(m.ms / 60000) }));
 
       return NextResponse.json(
         {
@@ -218,10 +231,10 @@ export async function GET(req: NextRequest) {
             closed: Number(summaryRows[0]?.closed_count || 0),
             waitingPart: Number(summaryRows[0]?.waiting_part_count || 0),
             totalDowntimeMin,
-            avgDowntimeMin: total > 0 ? Math.round(totalDowntimeMin / total) : 0,
+            avgDowntimeMin: completed ? Math.round(completedMs / completed / 60000) : null,
           },
           topMachines,
-          rows,
+          rows: rows.map(r => ({ ...r, total_downtime_menit: downtimeMinutes(r, asOf) })),
           pagination: { page, pageSize, totalRows: total },
         },
         { headers: { 'Cache-Control': 'private, no-store' } }
@@ -365,8 +378,7 @@ export async function GET(req: NextRequest) {
             id_spk, no_spk, equipment, sub_equipment, stop_at,
             masalah, teknisi, action, status
           FROM spk_corrective
-          WHERE stop_at IS NOT NULL
-            AND ready_at IS NULL
+          WHERE stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
           ORDER BY stop_at ASC
           LIMIT 50
