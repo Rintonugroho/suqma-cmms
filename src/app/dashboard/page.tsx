@@ -1,9 +1,10 @@
 'use client';
-import { type UserRole, isCmmsAdmin } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, normalizeRole } from '@/lib/roles';
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import AppShell, { type AnalisisSubTab, type NavSectionKey } from '@/components/AppShell';
+import SparepartModule, { type SparepartSubTab } from '@/components/SparepartModule';
 import AnalisisMaintenance from '@/components/AnalisisMaintenance';
 import { AnalisisPmTab, AnalisisSpkTab } from '@/components/AnalisisSpkPm';
 import BerandaView from '@/components/BerandaView';
@@ -141,6 +142,15 @@ export default function DashboardPage() {
   // Dashboard state
   const [activeSection, setActiveSection] = useState<NavSectionKey>('analisis');
   const [analisisSubTab, setAnalisisSubTab] = useState<AnalisisSubTab>('AVAILABILITY');
+  const [sparepartSubTab, setSparepartSubTab] = useState<SparepartSubTab>('KATALOG');
+
+  useEffect(() => {
+    if (!currentUser) return;
+    if (normalizeRole(currentUser.role_akses) === 'PURCHASING') {
+      setActiveSection('sparepart');
+      setSparepartSubTab('PO');
+    }
+  }, [currentUser?.id_teknisi]);
   const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS' | 'AVAILABILITY'>('AVAILABILITY');
   const [pmNearestDate, setPmNearestDate] = useState<string | null>(null);
   const [showPmFilter, setShowPmFilter] = useState(false);
@@ -1068,6 +1078,8 @@ export default function DashboardPage() {
       <AppShell
         activeSection={activeSection}
         analisisSubTab={analisisSubTab}
+        sparepartSubTab={sparepartSubTab}
+        onSelectSparepartSubTab={(sub) => setSparepartSubTab(sub)}
         onSelectSection={handleSelectSection}
         userName={currentUser.nama_panggilan}
         userRole={currentUser.role_akses}
@@ -1119,6 +1131,15 @@ export default function DashboardPage() {
                 onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
               />
             }
+          />
+        )}
+
+        {activeSection === 'sparepart' && (
+          <SparepartModule
+            activeTab={sparepartSubTab}
+            onChangeTab={(sub) => setSparepartSubTab(sub)}
+            userRole={currentUser.role_akses}
+            userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
           />
         )}
 
