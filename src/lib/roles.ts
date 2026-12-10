@@ -47,12 +47,26 @@ export function getRoleLabel(role?: string | null): string {
   }
 }
 
-export function isFieldRole(role?: string | null): boolean {
-  const r = normalizeRole(role);
-  return r === 'MGR_MAINTENANCE' || r === 'STAFF_SUPERVISOR' || r === 'TEKNISI' || r === 'ADMIN';
+export function getDefaultDepartmentForRole(role?: string | null): string {
+  switch (normalizeRole(role)) {
+    case 'PLANT_MANAGER':
+      return 'Management';
+    case 'PURCHASING':
+      return 'Purchasing';
+    case 'VIEWER':
+      return 'Audit / SMP';
+    default:
+      return 'Maintenance';
+  }
 }
 
-/** Akses pengelolaan penuh CMMS (reassign PM, impor PM, kelola akun, master data) */
+/** Bawaan status teknisi lapangan (tampil di dropdown SPK/PM): hanya Staff/Supervisor & Teknisi */
+export function isFieldRole(role?: string | null): boolean {
+  const r = normalizeRole(role);
+  return r === 'STAFF_SUPERVISOR' || r === 'TEKNISI';
+}
+
+/** Akses pengelolaan operasional CMMS (reassign PM, impor PM, master data mesin) */
 export function isCmmsAdmin(role?: string | null): boolean {
   const r = normalizeRole(role);
   return r === 'PLANT_MANAGER' || r === 'MGR_MAINTENANCE' || r === 'STAFF_SUPERVISOR' || r === 'ADMIN';
@@ -64,10 +78,13 @@ export function canViewAllCmms(role?: string | null): boolean {
   return isCmmsAdmin(r) || r === 'VIEWER' || r === 'PURCHASING';
 }
 
-/** Akses kelola akun & persetujuan registrasi di menu Pengaturan */
-export function canManageUsers(role?: string | null): boolean {
-  const r = normalizeRole(role);
-  return r === 'PLANT_MANAGER' || r === 'MGR_MAINTENANCE' || r === 'STAFF_SUPERVISOR' || r === 'ADMIN';
+/**
+ * Hak Admin Sistem (terpisah dari peran alur perusahaan):
+ * Menyetujui registrasi, mengubah peran, reset password, & aktif/nonaktifkan akun.
+ */
+export function canManageUsers(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (typeof isSystemAdmin === 'boolean') return isSystemAdmin;
+  return normalizeRole(role) === 'ADMIN';
 }
 
 /** Akses eksekusi SPK & checklist PM di lapangan */
@@ -100,13 +117,13 @@ export function canCreatePp(role?: string | null): boolean {
   );
 }
 
-/** Tahap 1 Digital Approval PP: Checked by Manager Maintenance (Harinto) */
+/** Tahap 1 Digital Approval PP: Checked by Manager Maintenance */
 export function canCheckPp(role?: string | null): boolean {
   const r = normalizeRole(role);
   return r === 'MGR_MAINTENANCE' || r === 'PLANT_MANAGER' || r === 'ADMIN';
 }
 
-/** Tahap 2 (Final) Digital Approval PP: Approved by Plant Manager (Mulyadi) -> otomatis ke Purchasing */
+/** Tahap 2 (Final) Digital Approval PP: Approved by Plant Manager -> otomatis ke Purchasing */
 export function canApprovePp(role?: string | null): boolean {
   return normalizeRole(role) === 'PLANT_MANAGER';
 }

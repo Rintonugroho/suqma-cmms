@@ -27,6 +27,7 @@ interface AdminUserRow {
   departemen?: string | null;
   email?: string | null;
   is_field_technician?: boolean;
+  is_system_admin?: boolean;
   aktif: boolean;
   username: string | null;
   role_akses: UserRole;
@@ -63,7 +64,6 @@ export default function AdminUsersPanel({
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
 
-  // Pilihan link master & role per pendaftaran pending
   const [regLinkMap, setRegLinkMap] = useState<Record<number, string>>({});
   const [regRoleMap, setRegRoleMap] = useState<Record<number, UserRole>>({});
 
@@ -80,11 +80,12 @@ export default function AdminUsersPanel({
       const nextUsers: AdminUserRow[] = (d.users || []).map((u: AdminUserRow) => ({
         ...u,
         role_akses: normalizeRole(u.role_akses),
+        is_field_technician: u.is_field_technician !== false,
+        is_system_admin: Boolean(u.is_system_admin),
       }));
       setPendingRegs(nextRegs);
       setUsers(nextUsers);
 
-      // Auto-sarankan pencocokan nama & peran dari master_teknisi yang belum daftar
       const linkInit: Record<number, string> = {};
       const roleInit: Record<number, UserRole> = {};
       const availableMaster = nextUsers.filter(
@@ -115,10 +116,19 @@ export default function AdminUsersPanel({
     [users]
   );
 
+  const sysAdminCount = useMemo(
+    () => users.filter((u) => u.is_system_admin && u.status_akun === 'ACTIVE').length,
+    [users]
+  );
+
   const filteredUsers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return users.filter((u) => {
-      if (roleFilter !== 'ALL' && normalizeRole(u.role_akses) !== roleFilter) return false;
+      if (roleFilter === 'SYS_ADMIN') {
+        if (!u.is_system_admin) return false;
+      } else if (roleFilter !== 'ALL' && normalizeRole(u.role_akses) !== roleFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         u.nama_karyawan.toLowerCase().includes(q) ||
@@ -182,6 +192,19 @@ export default function AdminUsersPanel({
     });
   }
 
+  async function handleToggleSysAdmin(u: AdminUserRow) {
+    const nextVal = !u.is_system_admin;
+    const msg = nextVal
+      ? `Berikan hak ADMIN SISTEM kepada ${u.nama_karyawan}? Akun ini akan bisa menyetujui user, mengubah peran, dan mereset password.`
+      : `Cabut hak ADMIN SISTEM dari ${u.nama_karyawan}?`;
+    if (!window.confirm(msg)) return;
+    await callAdminPatch({
+      action: 'TOGGLE_SYS_ADMIN',
+      id_teknisi: u.id_teknisi,
+      is_system_admin: nextVal,
+    });
+  }
+
   return (
     <div className="space-y-4">
       {notice && (
@@ -203,6 +226,19 @@ export default function AdminUsersPanel({
         </div>
       )}
 
+      {/* Penjelasan 2 Lapis Hak Akses */}
+      <div className="rounded-xl border border-purple-200 bg-purple-50/60 p-3.5 text-xs text-purple-950">
+        <p className="font-bold">Struktur Hak Akses 2 Lapis (Alur Perusahaan vs Sistem)</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-purple-900">
+          <li>
+            <strong>Peran Alur Perusahaan (6 Peran):</strong> Menentukan tugas operasional (SPK, PM, Gudang, Check PP, Approve PP, Monitoring PO).
+          </li>
+          <li>
+            <strong>Hak Admin Sistem (<span className="font-bold">ADMIN SISTEM</span> • aktif saat ini: {sysAdminCount}):</strong> Terpisah dari jabatan, khusus untuk kelola akun, persetujuan registrasi, reset password, dan penetapan peran.
+          </li>
+        </ul>
+      </div>
+
       {/* Bagian 1: Persetujuan Pendaftaran Akun Baru */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -211,7 +247,7 @@ export default function AdminUsersPanel({
               Persetujuan Pendaftaran Akun Baru ({pendingRegs.length})
             </h2>
             <p className="text-[11px] text-slate-500">
-              Hubungkan pendaftar ke profil master (misal Mulyadi / Tim Purchasing) lalu tetapkan peran dari 6 level akses.
+              Hubungkan pendaftar ke profil master (misal Mulyadi / Tim Purchasing) lalu tetapkan peran alur perusahaan.
             </p>
           </div>
           <button
@@ -276,7 +312,7 @@ export default function AdminUsersPanel({
 
                   <div>
                     <label className="block text-[10px] font-semibold uppercase text-slate-600">
-                      Peran Akses (RBAC 6 Level)
+                      Peran Alur Perusahaan (6 Level)
                     </label>
                     <select
                       value={regRoleMap[reg.id_reg] || 'TEKNISI'}
@@ -321,15 +357,15 @@ export default function AdminUsersPanel({
         )}
       </div>
 
-      {/* Bagian 2: Manajemen Akun & Penetapan 6 Peran */}
+      {/* Bagian 2: Manajemen Akun & Penetapan Peran */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Daftar Pengguna &amp; Matriks 6 Peran ({filteredUsers.length})
+              Daftar Pengguna, Peran Perusahaan &amp; Admin Sistem ({filteredUsers.length})
             </h2>
             <p className="text-[11px] text-slate-500">
-              Peran Plant Manager, Purchasing, dan Viewer otomatis disaring keluar dari dropdown teknisi lapangan SPK/PM.
+              Klik lencana Lapangan / Non-Lapangan untuk menyaring siapa saja yang tampil di dropdown teknisi SPK/PM.
             </p>
           </div>
         </div>
@@ -348,6 +384,7 @@ export default function AdminUsersPanel({
             className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
           >
             <option value="ALL">Semua Peran</option>
+            <option value="SYS_ADMIN">Khusus Admin Sistem</option>
             {ALL_USER_ROLES.map((r) => (
               <option key={r} value={r}>
                 {getRoleLabel(r)}
@@ -363,10 +400,16 @@ export default function AdminUsersPanel({
             {filteredUsers.map((u) => {
               const isSelf = u.id_teknisi === currentUserId;
               const currentRole = normalizeRole(u.role_akses);
+              const isField = u.is_field_technician !== false;
+              const isSysAdmin = Boolean(u.is_system_admin);
               return (
                 <div
                   key={u.id_teknisi}
-                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-3"
+                  className={`rounded-xl border p-3 ${
+                    isSysAdmin
+                      ? 'border-purple-200 bg-purple-50/30'
+                      : 'border-slate-200 bg-slate-50/50'
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
@@ -382,19 +425,34 @@ export default function AdminUsersPanel({
                         >
                           {u.status_akun}
                         </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            u.is_field_technician === false
-                              ? 'bg-indigo-100 text-indigo-800'
-                              : 'bg-sky-100 text-sky-800'
+                        {isSysAdmin && (
+                          <span className="rounded border border-purple-300 bg-purple-100 px-1.5 py-0.5 text-[10px] font-extrabold text-purple-900">
+                            ADMIN SISTEM
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void callAdminPatch({
+                              action: 'TOGGLE_FIELD',
+                              id_teknisi: u.id_teknisi,
+                              is_field_technician: !isField,
+                            })
+                          }
+                          title="Klik untuk mengubah status tampil di dropdown teknisi SPK/PM"
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition hover:opacity-80 ${
+                            isField
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-slate-200 text-slate-700'
                           }`}
                         >
-                          {u.is_field_technician === false ? 'Non-Lapangan' : 'Lapangan SPK/PM'}
-                        </span>
+                          {isField ? 'Lapangan SPK/PM' : 'Non-Lapangan'}
+                        </button>
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-600">
                         Login: <strong>{u.username || 'Belum terdaftar'}</strong>
-                        {u.email ? ` • ${u.email}` : ''} • Dept: {u.departemen || 'Maintenance'}
+                        {u.email ? ` • ${u.email}` : ''} • Dept: <strong>{u.departemen || 'Maintenance'}</strong>
                       </p>
                     </div>
 
@@ -418,6 +476,21 @@ export default function AdminUsersPanel({
                           </option>
                         ))}
                       </select>
+
+                      {u.status_akun === 'ACTIVE' && (
+                        <button
+                          type="button"
+                          disabled={busy || isSelf}
+                          onClick={() => void handleToggleSysAdmin(u)}
+                          className={`rounded-lg border px-2 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+                            isSysAdmin
+                              ? 'border-purple-300 bg-purple-600 text-white hover:bg-purple-700'
+                              : 'border-purple-200 bg-white text-purple-800 hover:bg-purple-50'
+                          }`}
+                        >
+                          {isSysAdmin ? 'Admin: ON' : 'Admin: OFF'}
+                        </button>
+                      )}
 
                       {u.status_akun === 'PENDING' && (
                         <button

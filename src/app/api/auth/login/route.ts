@@ -1,48 +1,47 @@
-import { normalizeRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
-import { verifyPassword, signSession, SESSION_COOKIE } from '@/lib/auth';
+import { ensureUserSchema, verifyPassword, signSession, SESSION_COOKIE } from '@/lib/auth';
+import { normalizeRole } from '@/lib/roles';
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureUserSchema();
     const { username, password } = await req.json();
-    const cleanUsername = String(username || '').trim().toLowerCase();
+    const cleanIdentity = String(username || '').trim().toLowerCase();
     const rawPassword = String(password || '');
 
-    if (!cleanUsername || !rawPassword) {
+    if (!cleanIdentity || !rawPassword) {
       return NextResponse.json({ error: 'ID Login dan Password wajib diisi.' }, { status: 400 });
     }
 
     const rows = await sql`
-      SELECT id_teknisi, username, nama_karyawan, nama_panggilan, password_hash, role_akses, status_akun
+      SELECT
+        id_teknisi, username, nama_karyawan, nama_panggilan, password_hash,
+        role_akses, status_akun, email,
+        COALESCE(departemen, 'Maintenance') AS departemen,
+        COALESCE(is_field_technician, TRUE) AS is_field_technician,
+        COALESCE(is_system_admin, FALSE) AS is_system_admin
       FROM master_teknisi
-      WHERE LOWER(username) = ${cleanUsername} OR LOWER(COALESCE(email, '')) = ${cleanUsername}
+      WHERE LOWER(COALESCE(username, '')) = ${cleanIdentity}
+         OR LOWER(COALESCE(email, '')) = ${cleanIdentity}
       LIMIT 1
     `;
     const row = rows[0];
 
-    if (!row) {
-      const pendingRows = await sql`
-        SELECT password_hash, status FROM user_registrations
-        WHERE LOWER(username) = ${cleanUsername} OR LOWER(COALESCE(email, '')) = ${cleanUsername} AND status = 'PENDING'
-        LIMIT 1
-      `;
-      if (pendingRows[0] && verifyPassword(rawPassword, String(pendingRows[0].password_hash))) {
-        return NextResponse.json(
-          { error: 'Akun Anda masih menunggu persetujuan & penyambungan oleh Admin.' },
-          { status: 403 }
-        );
-      }
+    if (!row || !row.password_hash || !verifyPassword(rawPassword, String(row.password_hash))) {
       return NextResponse.json({ error: 'ID Login atau Password salah.' }, { status: 401 });
     }
 
-    if (!row.password_hash || !verifyPassword(rawPassword, String(row.password_hash))) {
-      return NextResponse.json({ error: 'ID Login atau Password salah.' }, { status: 401 });
+    if (row.status_akun === 'PENDING') {
+      return NextResponse.json(
+        { error: 'Akun Anda masih menunggu persetujuan Admin Sistem.' },
+        { status: 403 }
+      );
     }
 
     if (row.status_akun !== 'ACTIVE') {
       return NextResponse.json(
-        { error: 'Akun Anda tidak aktif. Silakan hubungi Admin Maintenance.' },
+        { error: 'Akun Anda tidak aktif. Silakan hubungi Admin Sistem.' },
         { status: 403 }
       );
     }
@@ -53,6 +52,10 @@ export async function POST(req: NextRequest) {
       nama_karyawan: String(row.nama_karyawan),
       nama_panggilan: String(row.nama_panggilan),
       role_akses: normalizeRole(row.role_akses),
+      email: row.email ? String(row.email) : null,
+      departemen: String(row.departemen || 'Maintenance'),
+      is_field_technician: Boolean(row.is_field_technician),
+      is_system_admin: Boolean(row.is_system_admin),
     };
 
     const res = NextResponse.json({ success: true, user: sessionUser });

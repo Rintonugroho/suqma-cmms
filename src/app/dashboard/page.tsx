@@ -1,5 +1,5 @@
 'use client';
-import { type UserRole, isCmmsAdmin, normalizeRole } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
@@ -29,6 +29,7 @@ interface SessionUser {
   nama_karyawan: string;
   nama_panggilan: string;
   role_akses: UserRole;
+  is_system_admin?: boolean;
 }
 
 interface UnregisteredPerson {
@@ -1643,7 +1644,7 @@ export default function DashboardPage() {
             userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
             userRole={currentUser.role_akses}
             adminUsersSlot={
-              isCmmsAdmin(currentUser.role_akses) ? (
+              canManageUsers(currentUser.role_akses, currentUser.is_system_admin) ? (
                 <AdminUsersPanel
                   currentUserId={currentUser.id_teknisi}
                   onChanged={() => {

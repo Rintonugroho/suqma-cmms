@@ -1,13 +1,20 @@
-import { canManageUsers, normalizeRole, isFieldRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
-import { getSessionUser, hashPassword } from '@/lib/auth';
+import { ensureUserSchema, getSessionUser, hashPassword } from '@/lib/auth';
+import {
+  canManageUsers,
+  getDefaultDepartmentForRole,
+  getRoleLabel,
+  isFieldRole,
+  normalizeRole,
+} from '@/lib/roles';
 
 export async function GET() {
   try {
+    await ensureUserSchema();
     const user = await getSessionUser();
-    if (!user || !canManageUsers(user.role_akses)) {
-      return NextResponse.json({ error: 'Akses khusus Admin.' }, { status: 403 });
+    if (!user || !canManageUsers(user.role_akses, user.is_system_admin)) {
+      return NextResponse.json({ error: 'Akses khusus Admin Sistem.' }, { status: 403 });
     }
 
     const [pendingRegistrations, users] = await Promise.all([
@@ -20,9 +27,22 @@ export async function GET() {
       sql`
         SELECT
           id_teknisi, nama_karyawan, nama_panggilan, jabatan_role, seksi_line,
+          COALESCE(departemen, 'Maintenance') AS departemen,
+          email,
+          COALESCE(is_field_technician, TRUE) AS is_field_technician,
+          COALESCE(is_system_admin, FALSE) AS is_system_admin,
           aktif, username, role_akses, status_akun
         FROM master_teknisi
-        ORDER BY id_teknisi ASC
+        ORDER BY
+          CASE status_akun
+            WHEN 'PENDING' THEN 1
+            WHEN 'ACTIVE' THEN 2
+            WHEN 'BELUM_DAFTAR' THEN 3
+            WHEN 'NONAKTIF' THEN 4
+            ELSE 5
+          END,
+          is_system_admin DESC,
+          id_teknisi ASC
       `,
     ]);
 
@@ -35,15 +55,25 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   try {
+    await ensureUserSchema();
     const admin = await getSessionUser();
-    if (!admin || !canManageUsers(admin.role_akses)) {
-      return NextResponse.json({ error: 'Akses khusus Admin.' }, { status: 403 });
+    if (!admin || !canManageUsers(admin.role_akses, admin.is_system_admin)) {
+      return NextResponse.json({ error: 'Akses khusus Admin Sistem.' }, { status: 403 });
     }
 
     const body = await req.json();
-    const { action, id_reg, link_teknisi_id, id_teknisi, role_akses, new_password } = body;
+    const {
+      action,
+      id_reg,
+      link_teknisi_id,
+      id_teknisi,
+      role_akses,
+      new_password,
+      is_system_admin,
+      is_field_technician,
+    } = body;
 
-    // 1. Setujui pengajuan registrasi: hubungkan ke nama existing ATAU daftarkan sebagai teknisi baru
+    // 1. Setujui pengajuan registrasi baru dari tabel user_registrations
     if (action === 'APPROVE_REG') {
       const regRows = await sql`
         SELECT * FROM user_registrations WHERE id_reg = ${Number(id_reg)} AND status = 'PENDING' LIMIT 1
@@ -54,6 +84,8 @@ export async function PATCH(req: NextRequest) {
       }
 
       const role = normalizeRole(role_akses);
+      const isField = isFieldRole(role);
+      const dept = getDefaultDepartmentForRole(role);
 
       if (link_teknisi_id && link_teknisi_id !== 'NEW') {
         const targetId = Number(link_teknisi_id);
@@ -64,7 +96,7 @@ export async function PATCH(req: NextRequest) {
           LIMIT 1
         `;
         if (!existing[0]) {
-          return NextResponse.json({ error: 'Data teknisi tujuan tidak ditemukan.' }, { status: 404 });
+          return NextResponse.json({ error: 'Data personel tujuan tidak ditemukan.' }, { status: 404 });
         }
         if (existing[0].username && existing[0].status_akun === 'ACTIVE') {
           return NextResponse.json(
@@ -79,56 +111,38 @@ export async function PATCH(req: NextRequest) {
             username = ${reg.username},
             password_hash = ${reg.password_hash},
             role_akses = ${role},
-        is_field_technician = ${isFieldRole(role)},
+            departemen = ${dept},
+            is_field_technician = ${isField},
             status_akun = 'ACTIVE',
             aktif = TRUE
           WHERE id_teknisi = ${targetId}
         `;
-        await sql`DELETE FROM user_registrations WHERE id_reg = ${reg.id_reg}`;
-
-        return NextResponse.json({
-          success: true,
-          message: `Akun "${reg.username}" berhasil dihubungkan ke ${existing[0].nama_panggilan} (${role}).`,
-        });
+      } else {
+        await sql`
+          INSERT INTO master_teknisi (
+            nama_karyawan, nama_panggilan, jabatan_role, seksi_line, departemen,
+            is_field_technician, is_system_admin, aktif, username, password_hash, role_akses, status_akun
+          ) VALUES (
+            ${reg.nama_karyawan},
+            ${reg.nama_panggilan},
+            ${reg.jabatan_role || getRoleLabel(role)},
+            ${reg.seksi_line || dept},
+            ${dept},
+            ${isField},
+            FALSE,
+            TRUE,
+            ${reg.username},
+            ${reg.password_hash},
+            ${role},
+            'ACTIVE'
+          )
+        `;
       }
 
-      // Daftarkan sebagai Teknisi Baru langsung ke master_teknisi
-      const dupName = await sql`
-        SELECT id_teknisi, nama_panggilan FROM master_teknisi
-        WHERE LOWER(TRIM(nama_panggilan)) = LOWER(TRIM(${reg.nama_panggilan}))
-        LIMIT 1
-      `;
-      if (dupName.length > 0) {
-        return NextResponse.json(
-          {
-            error: `Nama panggilan "${reg.nama_panggilan}" sudah ada di master_teknisi. Pilih hubungkan ke "${dupName[0].nama_panggilan}" pada dropdown.`,
-          },
-          { status: 400 }
-        );
-      }
-
-      await sql`
-        INSERT INTO master_teknisi (
-          nama_karyawan, nama_panggilan, jabatan_role, seksi_line,
-          aktif, username, password_hash, role_akses, status_akun
-        )
-        VALUES (
-          ${reg.nama_karyawan},
-          ${reg.nama_panggilan},
-          ${reg.jabatan_role || 'Teknisi Maintenance'},
-          ${reg.seksi_line || 'Maintenance'},
-          TRUE,
-          ${reg.username},
-          ${reg.password_hash},
-          ${role},
-          'ACTIVE'
-        )
-      `;
-      await sql`DELETE FROM user_registrations WHERE id_reg = ${reg.id_reg}`;
-
+      await sql`UPDATE user_registrations SET status = 'APPROVED' WHERE id_reg = ${Number(id_reg)}`;
       return NextResponse.json({
         success: true,
-        message: `Teknisi baru "${reg.nama_panggilan}" berhasil ditambahkan ke master_teknisi dan langsung aktif di menu SPK & PM.`,
+        message: `Akun ${reg.username} disetujui sebagai ${getRoleLabel(role)}.`,
       });
     }
 
@@ -137,15 +151,61 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: true, message: 'Pengajuan registrasi ditolak dan dihapus.' });
     }
 
-    // 2. Pengelolaan akun yang sudah ada di master_teknisi
     const targetId = Number(id_teknisi);
-    if (!targetId) {
-      return NextResponse.json({ error: 'ID teknisi tidak valid.' }, { status: 400 });
+    if (!targetId || !action) {
+      return NextResponse.json({ error: 'Parameter tidak lengkap.' }, { status: 400 });
+    }
+
+    if (action === 'APPROVE') {
+      const role = normalizeRole(role_akses);
+      await sql`
+        UPDATE master_teknisi
+        SET
+          status_akun = 'ACTIVE',
+          aktif = TRUE,
+          role_akses = ${role},
+          departemen = ${getDefaultDepartmentForRole(role)},
+          is_field_technician = ${isFieldRole(role)}
+        WHERE id_teknisi = ${targetId}
+      `;
+      return NextResponse.json({ success: true, message: `Akun disetujui sebagai ${getRoleLabel(role)}.` });
+    }
+
+    if (action === 'REJECT') {
+      const existing = await sql`
+        SELECT aktif FROM master_teknisi WHERE id_teknisi = ${targetId} LIMIT 1
+      `;
+      if (existing[0] && existing[0].aktif === false) {
+        await sql`DELETE FROM master_teknisi WHERE id_teknisi = ${targetId} AND aktif = FALSE`;
+      } else {
+        await sql`
+          UPDATE master_teknisi
+          SET username = NULL, password_hash = NULL, status_akun = 'BELUM_DAFTAR', role_akses = 'TEKNISI', is_system_admin = FALSE
+          WHERE id_teknisi = ${targetId}
+        `;
+      }
+      return NextResponse.json({ success: true, message: 'Pengajuan akun ditolak.' });
     }
 
     if (action === 'DEACTIVATE') {
       if (targetId === admin.id_teknisi) {
         return NextResponse.json({ error: 'Tidak bisa menonaktifkan akun Anda sendiri.' }, { status: 400 });
+      }
+      const targetRows = await sql`
+        SELECT is_system_admin FROM master_teknisi WHERE id_teknisi = ${targetId} LIMIT 1
+      `;
+      if (targetRows[0]?.is_system_admin) {
+        const cnt = await sql`
+          SELECT COUNT(*)::int AS total
+          FROM master_teknisi
+          WHERE is_system_admin = TRUE AND status_akun = 'ACTIVE' AND id_teknisi <> ${targetId}
+        `;
+        if (Number(cnt[0]?.total ?? 0) === 0) {
+          return NextResponse.json(
+            { error: 'Admin Sistem aktif terakhir tidak boleh dinonaktifkan.' },
+            { status: 400 }
+          );
+        }
       }
       await sql`UPDATE master_teknisi SET status_akun = 'NONAKTIF' WHERE id_teknisi = ${targetId}`;
       return NextResponse.json({ success: true, message: 'Akun dinonaktifkan.' });
@@ -158,11 +218,65 @@ export async function PATCH(req: NextRequest) {
 
     if (action === 'TOGGLE_ROLE') {
       if (targetId === admin.id_teknisi) {
-        return NextResponse.json({ error: 'Tidak bisa mengubah role akun Anda sendiri.' }, { status: 400 });
+        return NextResponse.json({ error: 'Tidak bisa mengubah peran akun Anda sendiri.' }, { status: 400 });
       }
       const nextRole = normalizeRole(role_akses);
-      await sql`UPDATE master_teknisi SET role_akses = ${nextRole}, is_field_technician = ${isFieldRole(nextRole)} WHERE id_teknisi = ${targetId}`;
-      return NextResponse.json({ success: true, message: `Role diubah menjadi ${nextRole}.` });
+      await sql`
+        UPDATE master_teknisi
+        SET
+          role_akses = ${nextRole},
+          departemen = ${getDefaultDepartmentForRole(nextRole)},
+          is_field_technician = ${isFieldRole(nextRole)}
+        WHERE id_teknisi = ${targetId}
+      `;
+      return NextResponse.json({
+        success: true,
+        message: `Peran alur perusahaan diubah menjadi ${getRoleLabel(nextRole)}.`,
+      });
+    }
+
+    if (action === 'TOGGLE_SYS_ADMIN') {
+      const nextFlag = Boolean(is_system_admin);
+      if (targetId === admin.id_teknisi && !nextFlag) {
+        return NextResponse.json({ error: 'Tidak bisa mencabut hak Admin Sistem dari akun Anda sendiri.' }, { status: 400 });
+      }
+      if (!nextFlag) {
+        const cnt = await sql`
+          SELECT COUNT(*)::int AS total
+          FROM master_teknisi
+          WHERE is_system_admin = TRUE AND status_akun = 'ACTIVE' AND id_teknisi <> ${targetId}
+        `;
+        if (Number(cnt[0]?.total ?? 0) === 0) {
+          return NextResponse.json(
+            { error: 'Minimal harus ada 1 Admin Sistem yang aktif.' },
+            { status: 400 }
+          );
+        }
+      }
+      await sql`
+        UPDATE master_teknisi
+        SET is_system_admin = ${nextFlag}
+        WHERE id_teknisi = ${targetId}
+      `;
+      return NextResponse.json({
+        success: true,
+        message: nextFlag ? 'Hak Admin Sistem diaktifkan.' : 'Hak Admin Sistem dicabut.',
+      });
+    }
+
+    if (action === 'TOGGLE_FIELD') {
+      const nextField = Boolean(is_field_technician);
+      await sql`
+        UPDATE master_teknisi
+        SET is_field_technician = ${nextField}
+        WHERE id_teknisi = ${targetId}
+      `;
+      return NextResponse.json({
+        success: true,
+        message: nextField
+          ? 'Personel ditampilkan di dropdown teknisi lapangan SPK/PM.'
+          : 'Personel disaring keluar (Non-Lapangan) dari dropdown SPK/PM.',
+      });
     }
 
     if (action === 'RESET_PASSWORD') {
@@ -170,7 +284,11 @@ export async function PATCH(req: NextRequest) {
       if (pwd.length < 6) {
         return NextResponse.json({ error: 'Password baru minimal 6 karakter.' }, { status: 400 });
       }
-      await sql`UPDATE master_teknisi SET password_hash = ${hashPassword(pwd)} WHERE id_teknisi = ${targetId}`;
+      await sql`
+        UPDATE master_teknisi
+        SET password_hash = ${hashPassword(pwd)}
+        WHERE id_teknisi = ${targetId}
+      `;
       return NextResponse.json({ success: true, message: 'Password berhasil direset.' });
     }
 

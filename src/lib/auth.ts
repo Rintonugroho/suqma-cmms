@@ -14,6 +14,36 @@ export interface SessionUser {
   email?: string | null;
   departemen?: string;
   is_field_technician?: boolean;
+  is_system_admin?: boolean;
+}
+
+let userSchemaReadyPromise: Promise<void> | null = null;
+
+export async function ensureUserSchema(): Promise<void> {
+  if (!userSchemaReadyPromise) {
+    userSchemaReadyPromise = (async () => {
+      await sql`
+        ALTER TABLE master_teknisi
+          ADD COLUMN IF NOT EXISTS email VARCHAR(120),
+          ADD COLUMN IF NOT EXISTS departemen VARCHAR(50) DEFAULT 'Maintenance',
+          ADD COLUMN IF NOT EXISTS is_field_technician BOOLEAN DEFAULT TRUE,
+          ADD COLUMN IF NOT EXISTS is_system_admin BOOLEAN NOT NULL DEFAULT FALSE
+      `;
+      await sql`
+        UPDATE master_teknisi
+        SET is_system_admin = TRUE
+        WHERE status_akun = 'ACTIVE'
+          AND role_akses IN ('MGR_MAINTENANCE', 'ADMIN')
+          AND NOT EXISTS (
+            SELECT 1 FROM master_teknisi WHERE is_system_admin = TRUE AND status_akun = 'ACTIVE'
+          )
+      `;
+    })().catch((err) => {
+      userSchemaReadyPromise = null;
+      throw err;
+    });
+  }
+  return userSchemaReadyPromise;
 }
 
 function getSecret(): string {
@@ -62,6 +92,7 @@ export function verifySessionToken(token: string): (SessionUser & { exp: number 
     return {
       ...parsed,
       role_akses: normalizeRole(parsed.role_akses),
+      is_system_admin: Boolean(parsed.is_system_admin),
     };
   } catch {
     return null;
@@ -75,6 +106,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const payload = verifySessionToken(token);
   if (!payload) return null;
 
+  await ensureUserSchema();
+
   const rows = await sql`
     SELECT
       id_teknisi,
@@ -85,7 +118,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       status_akun,
       email,
       COALESCE(departemen, 'Maintenance') AS departemen,
-      COALESCE(is_field_technician, TRUE) AS is_field_technician
+      COALESCE(is_field_technician, TRUE) AS is_field_technician,
+      COALESCE(is_system_admin, FALSE) AS is_system_admin
     FROM master_teknisi
     WHERE id_teknisi = ${payload.id_teknisi}
     LIMIT 1
@@ -102,5 +136,6 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     email: row.email ? String(row.email) : null,
     departemen: String(row.departemen || 'Maintenance'),
     is_field_technician: Boolean(row.is_field_technician),
+    is_system_admin: Boolean(row.is_system_admin),
   };
 }

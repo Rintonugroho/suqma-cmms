@@ -8,7 +8,9 @@ export async function GET() {
       sql`
         SELECT id_teknisi, nama_karyawan, nama_panggilan, jabatan_role, seksi_line, aktif
         FROM master_teknisi
-        WHERE aktif = TRUE AND COALESCE(is_field_technician, TRUE) = TRUE
+        WHERE aktif = TRUE
+          AND COALESCE(is_field_technician, TRUE) = TRUE
+          AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
         ORDER BY id_teknisi ASC
       `,
       sql`
