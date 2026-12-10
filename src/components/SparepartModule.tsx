@@ -197,6 +197,7 @@ interface PoRow {
 
 interface OpnameRow {
   audit_id: string;
+  batch_id?: string | null;
   opname_date: string;
   item_id: string;
   description: string;
@@ -472,6 +473,18 @@ export default function SparepartModule({
   const [opQuery, setOpQuery] = useState('');
   const [opSearchPart, setOpSearchPart] = useState('');
   const [opCatFilter, setOpCatFilter] = useState('ALL');
+  const [opImportCat, setOpImportCat] = useState('ALL');
+  const [opImportCheckedBy, setOpImportCheckedBy] = useState(userName);
+  const [opImportFile, setOpImportFile] = useState<File | null>(null);
+  const [opImportBusy, setOpImportBusy] = useState(false);
+  const [opImportReport, setOpImportReport] = useState<{
+    batch_id?: string;
+    insertedCount: number;
+    diffCount: number;
+    skippedEmptyCount: number;
+    errors: Array<{ row: number; item_id: string; reason: string }>;
+  } | null>(null);
+  const opFileInputRef = useRef<HTMLInputElement | null>(null);
   const [opPartSuggestions, setOpPartSuggestions] = useState<PartRow[]>([]);
   const [opForm, setOpForm] = useState({
     item_id: '',
@@ -1530,6 +1543,89 @@ export default function SparepartModule({
         remark: '',
       });
       await loadOpname();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportOpnameExcel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!opImportFile) {
+      setNotice({ type: 'err', text: 'Pilih file Excel (.xlsx / .xls / .csv) terlebih dahulu.' });
+      return;
+    }
+    setOpImportBusy(true);
+    setNotice(null);
+    setOpImportReport(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', opImportFile);
+      if (opImportCheckedBy.trim()) {
+        fd.append('checked_by', opImportCheckedBy.trim());
+      }
+      const res = await fetch('/api/sparepart/opname/import', {
+        method: 'POST',
+        body: fd,
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal mengimpor file Excel Stock Opname.' });
+        if (Array.isArray(d.errors)) {
+          setOpImportReport({
+            insertedCount: 0,
+            diffCount: 0,
+            skippedEmptyCount: Number(d.skippedEmptyCount || 0),
+            errors: d.errors,
+          });
+        }
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Impor Excel Stock Opname berhasil.' });
+      setOpImportReport({
+        batch_id: d.batch_id,
+        insertedCount: Number(d.insertedCount || 0),
+        diffCount: Number(d.diffCount || 0),
+        skippedEmptyCount: Number(d.skippedEmptyCount || 0),
+        errors: Array.isArray(d.errors) ? d.errors : [],
+      });
+      setOpImportFile(null);
+      if (opFileInputRef.current) opFileInputRef.current.value = '';
+      setOpFilterStatus('DRAFT');
+      await loadOpname();
+    } finally {
+      setOpImportBusy(false);
+    }
+  }
+
+  async function handleBulkOpnameAction(action: 'POST_ALL_DRAFT' | 'CANCEL_ALL_DRAFT', batchId?: string) {
+    const msg =
+      action === 'POST_ALL_DRAFT'
+        ? batchId
+          ? `Posting semua draf pada batch ${batchId} ke saldo stok resmi?`
+          : 'Posting SEMUA draf Stock Opname (DRAFT) ke saldo stok resmi?'
+        : batchId
+          ? `Batalkan semua draf pada batch ${batchId}?`
+          : 'Batalkan SEMUA draf Stock Opname yang berstatus DRAFT?';
+    if (!window.confirm(msg)) return;
+
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/opname', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: batchId ? (action === 'POST_ALL_DRAFT' ? 'POST_BATCH' : 'CANCEL_BATCH') : action,
+          ...(batchId ? { batch_id: batchId } : {}),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal memproses aksi massal Stock Opname.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Aksi massal Stock Opname berhasil.' });
+      await Promise.all([loadOpname(), loadParts(false)]);
     } finally {
       setBusy(false);
     }
@@ -4017,6 +4113,119 @@ export default function SparepartModule({
             </form>
           )}
 
+          {allowInv && (
+            <form
+              onSubmit={handleImportOpnameExcel}
+              className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-4 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Impor Massal Stock Opname dari Excel (.xlsx)
+                  </h2>
+                  <p className="text-[11px] text-slate-600">
+                    Unduh template berisi daftar sparepart aktif, isi kolom <strong>Stok Fisik Aktual</strong>, lalu unggah untuk membuat draf massal (baris kosong otomatis dilewati).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={opImportCat}
+                    onChange={(e) => setOpImportCat(e.target.value)}
+                    className="rounded-lg border border-teal-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="ALL">Template: Semua Kategori</option>
+                    <option value="MECHANICAL">Template: MECHANICAL</option>
+                    <option value="ELECTRICAL">Template: ELECTRICAL</option>
+                    <option value="CONSUMABLE">Template: CONSUMABLE</option>
+                  </select>
+                  <a
+                    href={`/api/sparepart/opname/template?category=${encodeURIComponent(opImportCat)}`}
+                    className="rounded-lg border border-teal-600 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
+                  >
+                    Unduh Template Excel
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Petugas Hitung (Master Teknisi)
+                  </label>
+                  <select
+                    value={opImportCheckedBy}
+                    onChange={(e) => setOpImportCheckedBy(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">-- Pilih Petugas --</option>
+                    {opImportCheckedBy &&
+                      !teknisiOptions.some(
+                        (t) =>
+                          t.nama_karyawan.toLowerCase() === opImportCheckedBy.trim().toLowerCase()
+                      ) && <option value={opImportCheckedBy}>{opImportCheckedBy}</option>}
+                    {teknisiOptions.map((t) => (
+                      <option key={`op-imp-chk-${t.id_teknisi}`} value={t.nama_karyawan}>
+                        {t.nama_karyawan} ({t.nama_panggilan})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-5">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    File Hasil Hitung (.xlsx / .xls / .csv) *
+                  </label>
+                  <input
+                    ref={opFileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={(e) => setOpImportFile(e.target.files?.[0] || null)}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs file:mr-2 file:rounded file:border-0 file:bg-teal-100 file:px-2.5 file:py-1 file:text-xs file:font-bold file:text-teal-900"
+                  />
+                </div>
+
+                <div className="flex items-end sm:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={opImportBusy || !opImportFile}
+                    className="w-full rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                  >
+                    {opImportBusy ? 'Mengimpor...' : 'Upload ke Draf Opname'}
+                  </button>
+                </div>
+              </div>
+
+              {opImportReport && (
+                <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {opImportReport.batch_id && (
+                      <span className="rounded bg-indigo-100 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-800">
+                        {opImportReport.batch_id}
+                      </span>
+                    )}
+                    <span className="font-semibold text-emerald-700">
+                      Masuk Draf: {opImportReport.insertedCount} item
+                    </span>
+                    <span className="text-slate-600">• Berselisih: {opImportReport.diffCount}</span>
+                    <span className="text-slate-500">
+                      • Kosong dilewati: {opImportReport.skippedEmptyCount}
+                    </span>
+                  </div>
+                  {opImportReport.errors.length > 0 && (
+                    <div className="mt-2 max-h-32 overflow-y-auto rounded bg-rose-50 p-2 text-[11px] text-rose-800">
+                      <p className="font-bold">Baris gagal validasi ({opImportReport.errors.length}):</p>
+                      {opImportReport.errors.map((er, i) => (
+                        <p key={`err-${i}`}>
+                          Baris {er.row} ({er.item_id}): {er.reason}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+          )}
+
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex flex-wrap gap-2">
               <input
@@ -4037,6 +4246,36 @@ export default function SparepartModule({
                 <option value="LEGACY">LEGACY</option>
               </select>
             </div>
+
+            {opList.some((o) => o.process_status === 'DRAFT') && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                <span className="text-xs font-semibold text-amber-900">
+                  {opList.filter((o) => o.process_status === 'DRAFT').length} draf Stock Opname menunggu posting
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {allowPostOp && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleBulkOpnameAction('POST_ALL_DRAFT')}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      ✓ Posting Semua Draf ({opList.filter((o) => o.process_status === 'DRAFT').length})
+                    </button>
+                  )}
+                  {allowInv && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleBulkOpnameAction('CANCEL_ALL_DRAFT')}
+                      className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      Batalkan Semua Draf
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {opLoading ? (
               <p className="py-6 text-center text-xs text-slate-500">Memuat riwayat Stock Opname...</p>
@@ -4062,10 +4301,15 @@ export default function SparepartModule({
                             {op.process_status}
                           </span>
                           <span className="text-[11px] text-slate-500">{fmtDate(op.opname_date)}</span>
+                          {op.batch_id && (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                              {op.batch_id}
+                            </span>
+                          )}
                         </div>
                         <p className="mt-1 text-xs font-semibold text-slate-900">{op.description}</p>
                         <p className="mt-0.5 text-[11px] text-slate-600">
-                          Sistem: <strong>{op.system_stock}</strong> • Fisik: <strong>{op.actual_stock}</strong> • Selisih:{' '}
+                          Sistem: <strong>{op.system_stock} {op.unit}</strong> • Fisik: <strong>{op.actual_stock} {op.unit}</strong> • Selisih:{' '}
                           <strong className={op.difference === 0 ? 'text-slate-700' : op.difference > 0 ? 'text-emerald-700' : 'text-rose-700'}>
                             {op.difference > 0 ? `+${op.difference}` : op.difference} ({op.status_selisih || '-'})
                           </strong>
