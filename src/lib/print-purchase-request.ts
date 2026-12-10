@@ -21,6 +21,11 @@ export interface PrintLine {
   approved_by: string | null;
 }
 
+// Nama pembuat PP impor yang telah dikonfirmasi per nomor dokumen.
+const importedCreators = new Map<string, string>([
+  ['013/170/SMP/XII/2026', 'Handy Octafianto'],
+]);
+
 function esc(value: unknown) {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
@@ -43,8 +48,11 @@ export function renderPurchaseRequest(rows: PrintLine[], purchasing = false) {
     if (['normal', 'regular', 'low', 'medium'].includes(priority)) priorities.add('Regular');
   }
   const costCenter = /^(\d+)\//.exec(head.pp_no)?.[1] || '';
-  const names = (key: 'created_by' | 'checked_by' | 'approved_by') => [...new Set(rows.map(row => row[key]).filter(Boolean))].join(' / ');
-  const signatures = [ ['Dibuat', names('created_by')], ['Departement<br>Disetujui', names('checked_by')], ['Disetujui', head.fully_approved ? names('approved_by') : ''], ['Pembelian<br>Diterima oleh', ''], ['Disetujui', ''] ];
+  // Baris impor lama menyimpan penanda migrasi sebagai pengganti nama pembuat.
+  const creators = rows.map(row => row.created_by?.trim()).filter(name => name && !/^migrasi v4$/i.test(name));
+  const creatorName = [...new Set(creators)].join(' / ') || importedCreators.get(head.pp_no) || '';
+  const names = (key: 'checked_by' | 'approved_by') => [...new Set(rows.map(row => row[key]).filter(Boolean))].join(' / ');
+  const signatures = [ ['Dibuat', creatorName], ['Departement<br>Disetujui', names('checked_by')], ['Disetujui', head.fully_approved ? names('approved_by') : ''], ['Pembelian<br>Diterima oleh', ''], ['Disetujui', ''] ];
   const lines = rows.map(row => {
     const status = head.fully_approved ? '' : 'Status: ' + row.approval_status;
     const note = [status, row.remark, row.equipment && 'Equipment: ' + row.equipment, row.purpose && 'Purpose: ' + row.purpose].filter(Boolean).join('\n');
