@@ -53,7 +53,7 @@ export function AnalisisSpkTab({
   onOpenSpk: (noSpk: string, equipment: string) => void;
 }) {
   const today = wibInput(Date.now() - 8 * 3600000).slice(0, 10);
-  const [from, setFrom] = useState(() => shiftDate(today, -29));
+  const [from, setFrom] = useState(() => `${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [scope, setScope] = useState('ALL');
   const [status, setStatus] = useState('ALL');
