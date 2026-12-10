@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
         ${statusSelisih},
         ${String(body.physical_condition || 'Good').trim()},
         'DRAFT',
-        ${user.nama_karyawan},
+        ${String(body.checked_by || user.nama_karyawan).trim()},
         ${body.remark ? String(body.remark).trim() : null}
       )
       RETURNING *

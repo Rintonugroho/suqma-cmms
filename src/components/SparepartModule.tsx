@@ -469,14 +469,17 @@ export default function SparepartModule({
   const [opFilterStatus, setOpFilterStatus] = useState('ALL');
   const [opQuery, setOpQuery] = useState('');
   const [opSearchPart, setOpSearchPart] = useState('');
+  const [opCatFilter, setOpCatFilter] = useState('ALL');
   const [opPartSuggestions, setOpPartSuggestions] = useState<PartRow[]>([]);
   const [opForm, setOpForm] = useState({
     item_id: '',
     item_label: '',
+    item_unit: '',
     system_stock: 0,
     actual_stock: '',
     location: '',
     physical_condition: 'Good',
+    checked_by: userName,
     remark: '',
   });
 
@@ -671,13 +674,18 @@ export default function SparepartModule({
   }, [activeTab, loadParts, loadTransactions, loadPr, loadPo, loadOpname]);
 
   // Pencarian cepat part untuk form Transaksi / PR / Opname
-  async function searchPartsQuick(query: string, setter: (rows: PartRow[]) => void) {
+  async function searchPartsQuick(
+    query: string,
+    setter: (rows: PartRow[]) => void,
+    category?: string
+  ) {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setter([]);
       return;
     }
-    const res = await fetch(`/api/sparepart/parts?limit=10&q=${encodeURIComponent(trimmed)}`, {
+    const catQs = category && category !== 'ALL' ? `&category=${encodeURIComponent(category)}` : '';
+    const res = await fetch(`/api/sparepart/parts?limit=10&q=${encodeURIComponent(trimmed)}${catQs}`, {
       cache: 'no-store',
     });
     const d = await res.json();
@@ -1475,10 +1483,12 @@ export default function SparepartModule({
       setOpForm({
         item_id: '',
         item_label: '',
+    item_unit: '',
         system_stock: 0,
         actual_stock: '',
         location: '',
         physical_condition: 'Good',
+    checked_by: userName,
         remark: '',
       });
       await loadOpname();
@@ -3748,56 +3758,99 @@ export default function SparepartModule({
               className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <h2 className="text-sm font-bold text-slate-900">Buat Draf Stock Opname Fisik</h2>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Cari Sparepart *</label>
-                <input
-                  type="text"
-                  value={opSearchPart}
-                  onChange={(e) => {
-                    setOpSearchPart(e.target.value);
-                    void searchPartsQuick(e.target.value, setOpPartSuggestions);
-                  }}
-                  placeholder="Ketik Item ID atau nama barang..."
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                {opPartSuggestions.length > 0 && (
-                  <div className="mt-1 max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow">
-                    {opPartSuggestions.map((s) => (
-                      <button
-                        key={s.item_id}
-                        type="button"
-                        onClick={() => {
-                          setOpForm((f) => ({
-                            ...f,
-                            item_id: s.item_id,
-                            item_label: `${s.item_id} — ${s.descriptions}`,
-                            system_stock: s.current_stock,
-                            actual_stock: String(s.current_stock),
-                            location: s.location || '',
-                          }));
-                          setOpSearchPart('');
-                          setOpPartSuggestions([]);
-                        }}
-                        className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
-                      >
-                        <span className="truncate">
-                          <strong>{s.item_id}</strong> — {s.descriptions}
-                        </span>
-                        <span className="ml-2 shrink-0 font-bold">Sistem: {s.current_stock}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {opForm.item_id && (
-                  <p className="mt-1 rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
-                    {opForm.item_label} • Stok Sistem Saat Ini: <strong>{opForm.system_stock}</strong>
-                  </p>
-                )}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Filter Kategori Part
+                  </label>
+                  <select
+                    value={opCatFilter}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setOpCatFilter(nextCat);
+                      if (opSearchPart.trim().length >= 2) {
+                        void searchPartsQuick(opSearchPart, setOpPartSuggestions, nextCat);
+                      }
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  >
+                    <option value="ALL">Semua Kategori</option>
+                    <option value="MECHANICAL">MECHANICAL</option>
+                    <option value="ELECTRICAL">ELECTRICAL</option>
+                    <option value="CONSUMABLE">CONSUMABLE</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-8">
+                  <label className="block text-[11px] font-semibold text-slate-700">Cari Sparepart *</label>
+                  <input
+                    type="text"
+                    value={opSearchPart}
+                    onChange={(e) => {
+                      setOpSearchPart(e.target.value);
+                      void searchPartsQuick(e.target.value, setOpPartSuggestions, opCatFilter);
+                    }}
+                    placeholder="Ketik Item ID atau nama barang..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                  {opPartSuggestions.length > 0 && (
+                    <div className="mt-1 max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow">
+                      {opPartSuggestions
+                        .filter((s) => s.category.toUpperCase() !== 'SERVICE')
+                        .map((s) => (
+                          <button
+                            key={s.item_id}
+                            type="button"
+                            onClick={() => {
+                              setOpForm((f) => ({
+                                ...f,
+                                item_id: s.item_id,
+                                item_label: `${s.item_id} — ${s.descriptions}`,
+                                item_unit: s.unit || '',
+                                system_stock: s.current_stock,
+                                actual_stock: String(s.current_stock),
+                                location: s.location || '',
+                              }));
+                              setOpSearchPart('');
+                              setOpPartSuggestions([]);
+                            }}
+                            className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
+                          >
+                            <span className="truncate">
+                              <strong>{s.item_id}</strong> — {s.descriptions}
+                              <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                {s.category}
+                              </span>
+                            </span>
+                            <span className="ml-2 shrink-0 font-bold">
+                              Sistem: {s.current_stock} {s.unit}
+                            </span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {opForm.item_id && (
+                <p className="rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
+                  {opForm.item_label} • Stok Sistem Saat Ini:{' '}
+                  <strong>
+                    {opForm.system_stock} {opForm.item_unit}
+                  </strong>
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">Stok Fisik Aktual *</label>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Stok Fisik Aktual *
+                    {opForm.item_unit && (
+                      <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800">
+                        {opForm.item_unit}
+                      </span>
+                    )}
+                  </label>
                   <input
                     required
                     type="number"
@@ -3813,11 +3866,33 @@ export default function SparepartModule({
                   <select
                     value={opForm.physical_condition}
                     onChange={(e) => setOpForm({ ...opForm, physical_condition: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   >
                     <option value="Good">Good</option>
                     <option value="Damaged">Damaged / Rusak</option>
                     <option value="Obsolete">Obsolete</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Petugas Hitung (Master Teknisi)
+                  </label>
+                  <select
+                    value={opForm.checked_by}
+                    onChange={(e) => setOpForm({ ...opForm, checked_by: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">-- Pilih Petugas (Master Teknisi) --</option>
+                    {opForm.checked_by &&
+                      !teknisiOptions.some(
+                        (t) =>
+                          t.nama_karyawan.toLowerCase() === opForm.checked_by.trim().toLowerCase()
+                      ) && <option value={opForm.checked_by}>{opForm.checked_by}</option>}
+                    {teknisiOptions.map((t) => (
+                      <option key={`op-chk-${t.id_teknisi}`} value={t.nama_karyawan}>
+                        {t.nama_karyawan} ({t.nama_panggilan})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
