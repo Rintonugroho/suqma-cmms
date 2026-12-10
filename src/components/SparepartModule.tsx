@@ -282,7 +282,9 @@ export default function SparepartModule({
   const [partTotalPages, setPartTotalPages] = useState(1);
   const [partTotal, setPartTotal] = useState(0);
   const [showNewPart, setShowNewPart] = useState(false);
+  const [generatingId, setGeneratingId] = useState(false);
   const [newPartForm, setNewPartForm] = useState({
+    item_id: '',
     category: 'MECHANICAL',
     descriptions: '',
     unit: 'pcs',
@@ -589,6 +591,24 @@ export default function SparepartModule({
     onChangeTab('TRANSAKSI');
   }
 
+  async function fetchNextItemId(category: string) {
+    if (!category) return;
+    setGeneratingId(true);
+    try {
+      const res = await fetch(`/api/sparepart/parts/next-id?category=${encodeURIComponent(category)}`, {
+        cache: 'no-store',
+      });
+      const d = await res.json();
+      if (res.ok && d.item_id) {
+        setNewPartForm((prev) => ({ ...prev, category, item_id: d.item_id }));
+      } else {
+        setNotice({ type: 'err', text: d.error || 'Gagal membuat Item ID otomatis.' });
+      }
+    } finally {
+      setGeneratingId(false);
+    }
+  }
+
   async function handleSaveNewPart(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -597,7 +617,7 @@ export default function SparepartModule({
       const res = await fetch('/api/sparepart/parts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newPartForm),
+        body: JSON.stringify({ ...newPartForm, auto_generated: true }),
       });
       const d = await res.json();
       if (!res.ok) {
@@ -607,6 +627,7 @@ export default function SparepartModule({
       setNotice({ type: 'ok', text: `Item ${d.part?.item_id} berhasil ditambahkan ke katalog.` });
       setShowNewPart(false);
       setNewPartForm({
+        item_id: '',
         category: 'MECHANICAL',
         descriptions: '',
         unit: 'pcs',
@@ -1157,7 +1178,11 @@ export default function SparepartModule({
             {allowInv && (
               <button
                 type="button"
-                onClick={() => setShowNewPart((v) => !v)}
+                onClick={() => {
+                  const next = !showNewPart;
+                  setShowNewPart(next);
+                  if (next) void fetchNextItemId(newPartForm.category);
+                }}
                 className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
               >
                 {showNewPart ? 'Tutup Form' : '+ Tambah Part Baru'}
@@ -1170,7 +1195,42 @@ export default function SparepartModule({
               onSubmit={handleSaveNewPart}
               className="grid grid-cols-1 gap-2.5 rounded-xl border border-sky-200 bg-sky-50/50 p-3 sm:grid-cols-3"
             >
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700">Kategori *</label>
+                <select
+                  value={newPartForm.category}
+                  onChange={(e) => {
+                    const cat = e.target.value;
+                    setNewPartForm((prev) => ({ ...prev, category: cat }));
+                    void fetchNextItemId(cat);
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="MECHANICAL">MECHANICAL (M-...)</option>
+                  <option value="ELECTRICAL">ELECTRICAL (E-...)</option>
+                  <option value="CONSUMABLE">CONSUMABLE (C-...)</option>
+                </select>
+              </div>
               <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700">Item ID (Otomatis)</label>
+                <div className="mt-1 flex gap-1.5">
+                  <input
+                    readOnly
+                    value={newPartForm.item_id}
+                    placeholder={generatingId ? 'Membuat Item ID...' : 'Otomatis terisi sesuai kategori'}
+                    className="flex-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1.5 font-mono text-xs font-bold text-slate-800"
+                  />
+                  <button
+                    type="button"
+                    disabled={generatingId}
+                    onClick={() => void fetchNextItemId(newPartForm.category)}
+                    className="rounded-lg border border-sky-300 bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-200 disabled:opacity-50"
+                  >
+                    {generatingId ? '...' : 'Generate'}
+                  </button>
+                </div>
+              </div>
+              <div className="sm:col-span-3">
                 <label className="block text-[11px] font-semibold text-slate-700">Deskripsi Barang *</label>
                 <input
                   required
@@ -1179,18 +1239,6 @@ export default function SparepartModule({
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   placeholder="Contoh: Bearing SKF 6207-2Z/C3"
                 />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Kategori</label>
-                <select
-                  value={newPartForm.category}
-                  onChange={(e) => setNewPartForm({ ...newPartForm, category: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="MECHANICAL">MECHANICAL (M-...)</option>
-                  <option value="ELECTRICAL">ELECTRICAL (E-...)</option>
-                  <option value="CONSUMABLE">CONSUMABLE (C-...)</option>
-                </select>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">Satuan</label>

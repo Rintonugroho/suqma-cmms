@@ -27,6 +27,14 @@ export function toNonNegativeNumber(val: unknown, fallback = 0): number {
   return Math.round(num * 10000) / 10000;
 }
 
+export function getCategoryPrefix(category: string): 'M' | 'E' | 'C' | '' {
+  const c = String(category || '').trim().toLowerCase();
+  if (c.startsWith('mech') || c === 'm') return 'M';
+  if (c.startsWith('elec') || c === 'e') return 'E';
+  if (c.startsWith('cons') || c === 'c') return 'C';
+  return '';
+}
+
 export async function generateNextPpNo(): Promise<string> {
   const todayWib = getWibDateString();
   const [yearStr, monthStr] = todayWib.split('-');
@@ -54,23 +62,25 @@ export async function generateNextPpNo(): Promise<string> {
 }
 
 export async function generateNextItemId(category: string): Promise<string> {
-  const cat = String(category || 'CONSUMABLE').trim().toUpperCase();
-  const prefix = cat === 'MECHANICAL' ? 'M' : cat === 'ELECTRICAL' ? 'E' : 'C';
+  const prefix = getCategoryPrefix(category);
+  if (!prefix) {
+    throw new Error('Pilih Kategori yang valid (MECHANICAL, ELECTRICAL, atau CONSUMABLE).');
+  }
   const pattern = `${prefix}-%`;
 
   const rows = await sql`
     SELECT COALESCE(
       MAX(
         CASE
-          WHEN SUBSTRING(item_id FROM 3) ~ '^[0-9]+$'
-          THEN SUBSTRING(item_id FROM 3)::int
+          WHEN SUBSTRING(UPPER(item_id) FROM 3) ~ '^[0-9]+$'
+          THEN SUBSTRING(UPPER(item_id) FROM 3)::int
           ELSE 0
         END
       ),
       0
     )::int AS max_num
     FROM master_parts
-    WHERE item_id LIKE ${pattern}
+    WHERE UPPER(item_id) LIKE ${pattern}
   `;
 
   const nextNum = Number(rows[0]?.max_num ?? 0) + 1;
