@@ -12,6 +12,7 @@ import { canApprovePp,
   normalizeRole,
   type UserRole, canRegisterMasterPart, canEditMasterPart } from '@/lib/roles';
 import PartEditModal from '@/components/PartEditModal';
+import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
 export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'OPNAME';
 
@@ -988,6 +989,8 @@ export default function SparepartModule({
     }
   }
 
+  const selectedNewPartUnit = useMemo(() => findMasterUnit(newPartForm.unit), [newPartForm.unit]);
+
   const selectedServiceGroup = useMemo(
     () => SERVICE_GROUPS.find((g) => g.label === newPartForm.sub_category) || null,
     [newPartForm.sub_category]
@@ -1881,12 +1884,30 @@ export default function SparepartModule({
                 )}
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Satuan</label>
-                <input
+                <label className="block text-[11px] font-semibold text-slate-700">Satuan *</label>
+                <select
                   value={newPartForm.unit}
                   onChange={(e) => setNewPartForm({ ...newPartForm, unit: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                />
+                >
+                  {newPartForm.unit.trim() && !selectedNewPartUnit && (
+                    <option value={newPartForm.unit}>{newPartForm.unit}</option>
+                  )}
+                  {MASTER_UNIT_GROUPS.map((grp) => (
+                    <optgroup key={grp.group} label={grp.group}>
+                      {grp.units.map((u) => (
+                        <option key={u.code} value={u.code}>
+                          {u.code} — {u.keterangan}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {selectedNewPartUnit && (
+                  <p className="mt-1 text-[10px] leading-snug text-slate-500">
+                    <strong>{selectedNewPartUnit.keterangan}:</strong> {selectedNewPartUnit.contoh}
+                  </p>
+                )}
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-700">Lokasi Rak</label>

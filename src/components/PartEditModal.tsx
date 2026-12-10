@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
 export interface EditablePartUsage {
   kode_equipment: string;
@@ -151,6 +152,8 @@ export default function PartEditModal({
         (n && n !== 'GENERAL' && s.equipment.trim().toUpperCase() === n)
     );
   }, [subEquipOptions, pickKodeEq, pickEqName]);
+
+  const selectedUnitInfo = useMemo(() => findMasterUnit(unit), [unit]);
 
   const selectedServiceGroup = useMemo(
     () => SERVICE_GROUPS.find((g) => g.label === subCategory) || null,
@@ -492,12 +495,30 @@ export default function PartEditModal({
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-700">Satuan</label>
-              <input
+              <label className="block text-[11px] font-semibold text-slate-700">Satuan *</label>
+              <select
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
+              >
+                {unit.trim() && !selectedUnitInfo && (
+                  <option value={unit}>{unit} (Satuan lama — pilih standar)</option>
+                )}
+                {MASTER_UNIT_GROUPS.map((grp) => (
+                  <optgroup key={grp.group} label={grp.group}>
+                    {grp.units.map((u) => (
+                      <option key={u.code} value={u.code}>
+                        {u.code} — {u.keterangan}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              {selectedUnitInfo && (
+                <p className="mt-1 text-[10px] leading-snug text-slate-500">
+                  <strong>{selectedUnitInfo.keterangan}:</strong> {selectedUnitInfo.contoh}
+                </p>
+              )}
             </div>
             <div className="sm:col-span-2">
               <label className="block text-[11px] font-semibold text-slate-700">
