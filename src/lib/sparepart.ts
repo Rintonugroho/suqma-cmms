@@ -27,11 +27,12 @@ export function toNonNegativeNumber(val: unknown, fallback = 0): number {
   return Math.round(num * 10000) / 10000;
 }
 
-export function getCategoryPrefix(category: string): 'M' | 'E' | 'C' | '' {
+export function getCategoryPrefix(category: string): 'M' | 'E' | 'C' | 'S' | '' {
   const c = String(category || '').trim().toLowerCase();
   if (c.startsWith('mech') || c === 'm') return 'M';
   if (c.startsWith('elec') || c === 'e') return 'E';
   if (c.startsWith('cons') || c === 'c') return 'C';
+  if (c.startsWith('serv') || c.startsWith('jasa') || c === 's') return 'S';
   return '';
 }
 
@@ -64,7 +65,7 @@ export async function generateNextPpNo(): Promise<string> {
 export async function generateNextItemId(category: string): Promise<string> {
   const prefix = getCategoryPrefix(category);
   if (!prefix) {
-    throw new Error('Pilih Kategori yang valid (MECHANICAL, ELECTRICAL, atau CONSUMABLE).');
+    throw new Error('Pilih Kategori yang valid (MECHANICAL, ELECTRICAL, CONSUMABLE, atau SERVICE).');
   }
   const pattern = `${prefix}-%`;
 

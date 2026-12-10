@@ -196,6 +196,21 @@ interface PrDraftLine {
   remark: string;
 }
 
+const SERVICE_GROUPS: Array<{ code: string; label: string; examples: string }> = [
+  { code: 'SVC-MCH', label: 'Machining / Bubut', examples: 'Perbaikan shaft, bubut ulir, boring housing, grinding shaft' },
+  { code: 'SVC-FAB', label: 'Fabrikasi & Welding', examples: 'Pembuatan bracket, cover mesin, frame, pengelasan komponen' },
+  { code: 'SVC-MTR', label: 'Motor & Generator', examples: 'Rewinding motor, overhaul motor, pengujian insulasi' },
+  { code: 'SVC-ELK', label: 'Perbaikan Elektronik', examples: 'Perbaikan inverter, PLC, HMI, power supply' },
+  { code: 'SVC-OVH', label: 'Overhaul Mesin', examples: 'Overhaul bunching, gearbox, extruder, kompresor' },
+  { code: 'SVC-HYP', label: 'Hidrolik & Pneumatik', examples: 'Overhaul cylinder, perbaikan hydraulic pump, pengujian kebocoran' },
+  { code: 'SVC-ALB', label: 'Alignment & Balancing', examples: 'Shaft alignment, dynamic balancing rotor, pemeriksaan vibrasi' },
+  { code: 'SVC-KAL', label: 'Kalibrasi & Pengujian', examples: 'Kalibrasi alat ukur, pengujian kelistrikan, pengujian material' },
+  { code: 'SVC-INS', label: 'Instalasi & Relokasi', examples: 'Instalasi mesin, pembongkaran, pemindahan, pemasangan kembali' },
+  { code: 'SVC-KEL', label: 'Kelistrikan & Otomasi', examples: 'Modifikasi panel, instalasi kabel, pemrograman PLC/HMI' },
+  { code: 'SVC-CLN', label: 'Pembersihan Industri', examples: 'Cleaning heat exchanger, cooling tower, tangki, pipa' },
+  { code: 'SVC-TNA', label: 'Tenaga Ahli & Sewa Alat', examples: 'Kunjungan engineer maker, jasa teknisi, sewa crane/forklift' },
+];
+
 const PO_STATUS_OPTIONS = [
   'Siap Dibuat PO',
   'PO Diajukan Direksi',
@@ -307,6 +322,7 @@ export default function SparepartModule({
     descriptions: '',
     unit: 'pcs',
     type_name: '',
+    sub_category: '',
     equipment: 'GENERAL',
     kode_equipment: 'SMP-GEN',
     kode_sub_equipment: '',
@@ -629,14 +645,17 @@ export default function SparepartModule({
   }
 
   function quickStartPr(part: PartRow) {
+    const isSvc = part.category.toUpperCase() === 'SERVICE';
     setPrLines((prev) => {
       if (prev.some((l) => l.item_id === part.item_id)) return prev;
-      const suggestedQty = Math.max(1, Math.ceil((part.min_stock || 1) - (part.current_stock || 0)));
+      const suggestedQty = isSvc ? 1 : Math.max(1, Math.ceil((part.min_stock || 1) - (part.current_stock || 0)));
       return [
         ...prev,
         {
           item_id: part.item_id,
-          label: `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
+          label: isSvc
+            ? `${part.item_id} — ${part.descriptions} (Jasa • ${part.unit})`
+            : `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
           qty: String(suggestedQty),
           equipment: part.equipment || 'GENERAL',
           kode_equipment: part.kode_equipment || '',
@@ -644,6 +663,10 @@ export default function SparepartModule({
         },
       ];
     });
+    setPrHeader((prev) => ({
+      ...prev,
+      kategori_pembelian: isSvc ? 'Jasa' : prev.kategori_pembelian,
+    }));
     setShowNewPr(true);
     onChangeTab('PR');
   }
@@ -687,6 +710,11 @@ export default function SparepartModule({
     }
   }
 
+  const selectedServiceGroup = useMemo(
+    () => SERVICE_GROUPS.find((g) => g.label === newPartForm.sub_category) || null,
+    [newPartForm.sub_category]
+  );
+
   const filteredSubEquipments = useMemo(() => {
     const kode = newPartForm.kode_equipment.trim().toUpperCase();
     const eqName = newPartForm.equipment.trim().toUpperCase();
@@ -729,6 +757,10 @@ export default function SparepartModule({
 
   async function handleSaveNewPart(e: React.FormEvent) {
     e.preventDefault();
+    if (newPartForm.category === 'SERVICE' && !newPartForm.sub_category) {
+      setNotice({ type: 'err', text: 'Pilih Kelompok Jasa terlebih dahulu.' });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -773,6 +805,7 @@ export default function SparepartModule({
         descriptions: '',
         unit: 'pcs',
         type_name: '',
+        sub_category: '',
         equipment: 'GENERAL',
         kode_equipment: 'SMP-GEN',
         kode_sub_equipment: '',
@@ -1303,6 +1336,7 @@ export default function SparepartModule({
                 <option value="MECHANICAL">MECHANICAL</option>
                 <option value="ELECTRICAL">ELECTRICAL</option>
                 <option value="CONSUMABLE">CONSUMABLE</option>
+                <option value="SERVICE">JASA / SERVICE</option>
               </select>
               <select
                 value={partStatus}
@@ -1344,7 +1378,17 @@ export default function SparepartModule({
                   value={newPartForm.category}
                   onChange={(e) => {
                     const cat = e.target.value;
-                    setNewPartForm((prev) => ({ ...prev, category: cat }));
+                    const isSvc = cat === 'SERVICE';
+                    setNewPartForm((prev) => ({
+                      ...prev,
+                      category: cat,
+                      type_name: isSvc ? 'Jasa / Service' : '',
+                      sub_category: isSvc ? (prev.sub_category || SERVICE_GROUPS[0].label) : '',
+                      unit: isSvc ? (prev.unit === 'pcs' ? 'lot' : prev.unit) : (prev.unit === 'lot' ? 'pcs' : prev.unit),
+                      min_stock: isSvc ? '0' : (prev.min_stock === '0' ? '1' : prev.min_stock),
+                      current_stock: isSvc ? '0' : prev.current_stock,
+                      is_critical: isSvc ? false : prev.is_critical,
+                    }));
                     void fetchNextItemId(cat);
                   }}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -1352,6 +1396,7 @@ export default function SparepartModule({
                   <option value="MECHANICAL">MECHANICAL (M-...)</option>
                   <option value="ELECTRICAL">ELECTRICAL (E-...)</option>
                   <option value="CONSUMABLE">CONSUMABLE (C-...)</option>
+                  <option value="SERVICE">JASA / SERVICE (S-...)</option>
                 </select>
               </div>
               <div className="sm:col-span-2">
@@ -1373,14 +1418,43 @@ export default function SparepartModule({
                   </button>
                 </div>
               </div>
+              {newPartForm.category === 'SERVICE' && (
+                <div className="sm:col-span-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
+                  <label className="block text-[11px] font-bold text-indigo-950">Kelompok Jasa *</label>
+                  <select
+                    required
+                    value={newPartForm.sub_category}
+                    onChange={(e) => setNewPartForm({ ...newPartForm, sub_category: e.target.value, type_name: 'Jasa / Service' })}
+                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">-- Pilih Kelompok Jasa --</option>
+                    {SERVICE_GROUPS.map((g) => (
+                      <option key={g.code} value={g.label}>
+                        {g.label} — ({g.examples})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedServiceGroup && (
+                    <p className="mt-1 text-[11px] text-indigo-800">
+                      Contoh lingkup pekerjaan: <strong>{selectedServiceGroup.examples}</strong>
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-semibold text-slate-700">Deskripsi Barang *</label>
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  {newPartForm.category === 'SERVICE' ? 'Deskripsi Pekerjaan Jasa *' : 'Deskripsi Barang *'}
+                </label>
                 <input
                   required
                   value={newPartForm.descriptions}
                   onChange={(e) => setNewPartForm({ ...newPartForm, descriptions: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  placeholder="Contoh: Bearing SKF 6207-2Z/C3"
+                  placeholder={
+                    newPartForm.category === 'SERVICE'
+                      ? (selectedServiceGroup ? `Contoh: ${selectedServiceGroup.examples}` : 'Contoh: Rewinding motor 3 phase 15 kW')
+                      : 'Contoh: Bearing SKF 6207-2Z/C3'
+                  }
                 />
               </div>
               <div className="sm:col-span-3 rounded-xl border border-sky-200 bg-white/90 p-3">
@@ -1502,42 +1576,54 @@ export default function SparepartModule({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Stok Minimum</label>
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Stok Minimum {newPartForm.category === 'SERVICE' ? '(Non-stok)' : ''}
+                </label>
                 <input
                   type="number"
                   min="0"
                   step="any"
-                  value={newPartForm.min_stock}
+                  disabled={newPartForm.category === 'SERVICE'}
+                  value={newPartForm.category === 'SERVICE' ? '0' : newPartForm.min_stock}
                   onChange={(e) => setNewPartForm({ ...newPartForm, min_stock: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Stok Awal</label>
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Stok Awal {newPartForm.category === 'SERVICE' ? '(Non-stok)' : ''}
+                </label>
                 <input
                   type="number"
                   min="0"
                   step="any"
-                  value={newPartForm.current_stock}
+                  disabled={newPartForm.category === 'SERVICE'}
+                  value={newPartForm.category === 'SERVICE' ? '0' : newPartForm.current_stock}
                   onChange={(e) => setNewPartForm({ ...newPartForm, current_stock: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                 />
               </div>
               <div className="flex items-end justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={newPartForm.is_critical}
-                    onChange={(e) => setNewPartForm({ ...newPartForm, is_critical: e.target.checked })}
-                  />
-                  Part Kritis
-                </label>
+                {newPartForm.category === 'SERVICE' ? (
+                  <span className="rounded-md bg-indigo-100 px-2 py-1 text-[11px] font-bold text-indigo-800">
+                    Item Jasa (BAST)
+                  </span>
+                ) : (
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={newPartForm.is_critical}
+                      onChange={(e) => setNewPartForm({ ...newPartForm, is_critical: e.target.checked })}
+                    />
+                    Part Kritis
+                  </label>
+                )}
                 <button
                   type="submit"
                   disabled={busy}
                   className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  Simpan Part
+                  {newPartForm.category === 'SERVICE' ? 'Simpan Jasa' : 'Simpan Part'}
                 </button>
               </div>
             </form>
@@ -1554,12 +1640,17 @@ export default function SparepartModule({
           ) : (
             <div className="space-y-2">
               {parts.map((p) => {
-                const isLow = p.min_stock > 0 && p.current_stock <= p.min_stock;
+                const isService = p.category.toUpperCase() === 'SERVICE';
+                const isLow = !isService && p.min_stock > 0 && p.current_stock <= p.min_stock;
                 return (
                   <div
                     key={p.item_id}
                     className={`rounded-xl border p-3 ${
-                      isLow ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/40'
+                      isService
+                        ? 'border-indigo-200 bg-indigo-50/30'
+                        : isLow
+                          ? 'border-amber-300 bg-amber-50/40'
+                          : 'border-slate-200 bg-slate-50/40'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1568,10 +1659,16 @@ export default function SparepartModule({
                           <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
                             {p.item_id}
                           </span>
-                          <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                            {p.category}
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                              isService
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {isService ? 'JASA / SERVICE' : p.category}
                           </span>
-                          {p.is_critical && (
+                          {!isService && p.is_critical && (
                             <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               KRITIS ({p.lead_time_days}h • {p.local_import})
                             </span>
@@ -1586,8 +1683,8 @@ export default function SparepartModule({
                         <p className="mt-0.5 text-[11px] text-slate-600">
                           Mesin: <strong>{p.equipment || 'GENERAL'}</strong>
                           {p.sub_equipment && (!p.usages || p.usages.length <= 1) ? ` → ${p.sub_equipment}` : ''}
-                          {p.location ? ` • Rak: ${p.location}` : ''}
-                          {p.sub_category ? ` • ${p.sub_category}` : ''}
+                          {p.location ? ` • ${isService ? 'Area/Vendor' : 'Rak'}: ${p.location}` : ''}
+                          {p.sub_category ? ` • ${isService ? 'Kelompok' : 'Sub'}: ${p.sub_category}` : ''}
                         </p>
                         {p.usages && p.usages.length > 1 && (
                           <div className="mt-1 flex flex-wrap gap-1">
@@ -1604,23 +1701,34 @@ export default function SparepartModule({
                       </div>
 
                       <div className="flex flex-col items-end gap-1.5">
-                        <div className="text-right">
-                          <span
-                            className={`text-lg font-extrabold ${
-                              p.current_stock <= 0
-                                ? 'text-rose-600'
-                                : isLow
-                                  ? 'text-amber-700'
-                                  : 'text-emerald-700'
-                            }`}
-                          >
-                            {p.current_stock}
-                          </span>{' '}
-                          <span className="text-xs font-medium text-slate-600">{p.unit}</span>
-                          <div className="text-[10px] text-slate-500">Min: {p.min_stock}</div>
-                        </div>
+                        {isService ? (
+                          <div className="text-right">
+                            <span className="rounded bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                              NON-STOK
+                            </span>
+                            <div className="mt-0.5 text-[10px] text-slate-500">
+                              Satuan: {p.unit} • BAST
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-right">
+                            <span
+                              className={`text-lg font-extrabold ${
+                                p.current_stock <= 0
+                                  ? 'text-rose-600'
+                                  : isLow
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-700'
+                              }`}
+                            >
+                              {p.current_stock}
+                            </span>{' '}
+                            <span className="text-xs font-medium text-slate-600">{p.unit}</span>
+                            <div className="text-[10px] text-slate-500">Min: {p.min_stock}</div>
+                          </div>
+                        )}
                         <div className="flex flex-wrap justify-end gap-1">
-                          {allowOut && (
+                          {!isService && allowOut && (
                             <button
                               type="button"
                               onClick={() => quickStartTx(p, 'OUT')}
@@ -1629,7 +1737,7 @@ export default function SparepartModule({
                               Keluar
                             </button>
                           )}
-                          {allowInv && (
+                          {!isService && allowInv && (
                             <button
                               type="button"
                               onClick={() => quickStartTx(p, 'IN')}
@@ -1642,9 +1750,11 @@ export default function SparepartModule({
                             <button
                               type="button"
                               onClick={() => quickStartPr(p)}
-                              className="rounded-md bg-sky-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
+                              className={`rounded-md px-2 py-1 text-[11px] font-bold text-white ${
+                                isService ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-sky-600 hover:bg-sky-700'
+                              }`}
                             >
-                              + PP
+                              {isService ? '+ PP Jasa' : '+ PP'}
                             </button>
                           )}
                         </div>

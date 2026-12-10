@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     const category = String(searchParams.get('category') || '').trim();
     if (!getCategoryPrefix(category)) {
       return NextResponse.json(
-        { error: 'Kategori wajib dipilih (MECHANICAL, ELECTRICAL, atau CONSUMABLE).' },
+        { error: 'Kategori wajib dipilih (MECHANICAL, ELECTRICAL, CONSUMABLE, atau SERVICE).' },
         { status: 400 }
       );
     }
