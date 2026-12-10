@@ -432,8 +432,11 @@ export default function SparepartModule({
         setSummary(d.summary || {});
         setPartTotal(d.pagination?.total ?? 0);
         setPartTotalPages(d.pagination?.totalPages ?? 1);
-        if (withMeta && Array.isArray(d.equipments)) {
-          setEquipOptions(d.equipments);
+        if (withMeta && Array.isArray(d.equipments) && d.equipments.length > 0) {
+          setEquipOptions((prev) => (prev.length > 0 ? prev : d.equipments));
+        }
+        if (withMeta && Array.isArray(d.subEquipments) && d.subEquipments.length > 0) {
+          setSubEquipOptions((prev) => (prev.length > 0 ? prev : d.subEquipments));
         }
       }
     } finally {
@@ -525,6 +528,61 @@ export default function SparepartModule({
   useEffect(() => {
     void loadParts(true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Muat referensi Mesin & Sub-Mesin langsung dari Neon master_equipment_sub (/api/master)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/master', { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        const rows: Array<Record<string, unknown>> = Array.isArray(d.equipmentSub) ? d.equipmentSub : [];
+        if (!active || rows.length === 0) return;
+
+        const eqMap = new Map<string, EquipOption>();
+        const subList: SubEquipOption[] = [];
+        const seenSub = new Set<string>();
+
+        for (const r of rows) {
+          const kodeEq = String(r.kode_equipment || '').trim();
+          const equip = String(r.equipment || '').trim();
+          if (!kodeEq || !equip) continue;
+
+          const eqKey = kodeEq.toUpperCase();
+          if (!eqMap.has(eqKey)) {
+            eqMap.set(eqKey, { kode_equipment: kodeEq, equipment: equip });
+          }
+
+          const subName = String(r.sub_equipment || '').trim();
+          const kodeSub = String(r.kode_sub_equipment || '').trim() || subName;
+          if (subName) {
+            const subKey = `${eqKey}|${kodeSub.toUpperCase()}|${subName.toUpperCase()}`;
+            if (!seenSub.has(subKey)) {
+              seenSub.add(subKey);
+              subList.push({
+                kode_equipment: kodeEq,
+                equipment: equip,
+                kode_sub_equipment: kodeSub,
+                sub_equipment: subName,
+              });
+            }
+          }
+        }
+
+        const sortedEq = Array.from(eqMap.values()).sort((a, b) =>
+          a.equipment.localeCompare(b.equipment)
+        );
+        if (sortedEq.length > 0) setEquipOptions(sortedEq);
+        setSubEquipOptions(subList);
+      } catch {
+        // Fallback otomatis menggunakan meta dari /api/sparepart/parts
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Muat data sesuai tab aktif
   useEffect(() => {
@@ -631,9 +689,14 @@ export default function SparepartModule({
 
   const filteredSubEquipments = useMemo(() => {
     const kode = newPartForm.kode_equipment.trim().toUpperCase();
-    if (!kode || kode === 'SMP-GEN') return [];
-    return subEquipOptions.filter((s) => s.kode_equipment.trim().toUpperCase() === kode);
-  }, [subEquipOptions, newPartForm.kode_equipment]);
+    const eqName = newPartForm.equipment.trim().toUpperCase();
+    if ((!kode || kode === 'SMP-GEN') && (!eqName || eqName === 'GENERAL')) return [];
+    return subEquipOptions.filter(
+      (s) =>
+        (kode && kode !== 'SMP-GEN' && s.kode_equipment.trim().toUpperCase() === kode) ||
+        (eqName && eqName !== 'GENERAL' && s.equipment.trim().toUpperCase() === eqName)
+    );
+  }, [subEquipOptions, newPartForm.kode_equipment, newPartForm.equipment]);
 
   function handleAddPartUsage() {
     if (!newPartForm.kode_equipment || newPartForm.kode_equipment === 'SMP-GEN') {
