@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { canManageInventory } from '@/lib/roles';
+import { canRegisterMasterPart } from '@/lib/roles';
 import { generateNextItemId, getCategoryPrefix } from '@/lib/sparepart';
 
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
-    if (!user || !canManageInventory(user.role_akses)) {
-      return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
+    if (!user || !canRegisterMasterPart(user.role_akses, user.is_system_admin)) {
+      return NextResponse.json(
+        { error: 'Akses ditolak. Registrasi part baru hanya untuk Admin Sistem atau Manager Maintenance.' },
+        { status: 403 }
+      );
     }
 
     const { searchParams } = new URL(req.url);

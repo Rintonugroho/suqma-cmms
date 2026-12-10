@@ -87,6 +87,25 @@ export function canManageUsers(role?: string | null, isSystemAdmin?: boolean): b
   return normalizeRole(role) === 'ADMIN';
 }
 
+/**
+ * Opsi 1 (Ketat — Persis V4):
+ * Registrasi Part/Jasa Baru khusus Admin Sistem atau Manager Maintenance.
+ */
+export function canRegisterMasterPart(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (isSystemAdmin) return true;
+  const r = normalizeRole(role);
+  return r === 'MGR_MAINTENANCE' || r === 'ADMIN';
+}
+
+/**
+ * Opsi 1 (Ketat — Persis V4):
+ * Edit & Nonaktifkan/Aktifkan Master Part khusus Admin Sistem.
+ */
+export function canEditMasterPart(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (typeof isSystemAdmin === 'boolean') return isSystemAdmin;
+  return normalizeRole(role) === 'ADMIN';
+}
+
 /** Akses eksekusi SPK & checklist PM di lapangan */
 export function canExecuteMaintenance(role?: string | null): boolean {
   const r = normalizeRole(role);
@@ -99,7 +118,7 @@ export function canExecuteMaintenance(role?: string | null): boolean {
   );
 }
 
-/** Akses catat barang masuk/keluar gudang & edit katalog part */
+/** Akses catat barang masuk/keluar gudang */
 export function canManageInventory(role?: string | null): boolean {
   const r = normalizeRole(role);
   return r === 'PLANT_MANAGER' || r === 'MGR_MAINTENANCE' || r === 'STAFF_SUPERVISOR' || r === 'ADMIN';
