@@ -5,28 +5,46 @@ import { getSessionUser } from '@/lib/auth';
 import { canExecuteMaintenance, canManageInventory } from '@/lib/roles';
 import { getWibDateString, toPositiveNumber } from '@/lib/sparepart';
 
+let txInfraReadyPromise: Promise<void> | null = null;
 
-let txSubColsReadyPromise: Promise<void> | null = null;
-
-async function ensureTxSubEquipCols(): Promise<void> {
-  if (!txSubColsReadyPromise) {
-    txSubColsReadyPromise = (async () => {
+async function ensureTxInfra(): Promise<void> {
+  if (!txInfraReadyPromise) {
+    txInfraReadyPromise = (async () => {
       await sql`
         ALTER TABLE part_transactions
           ADD COLUMN IF NOT EXISTS kode_sub_equipment VARCHAR(40),
           ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200)
       `;
+      await sql`
+        ALTER TABLE purchase_requests
+          ADD COLUMN IF NOT EXISTS unit VARCHAR(30)
+      `;
+      await sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_part_transactions_request_id
+          ON part_transactions (request_id)
+          WHERE request_id IS NOT NULL
+      `;
     })().catch((err) => {
-      txSubColsReadyPromise = null;
+      txInfraReadyPromise = null;
       throw err;
     });
   }
-  return txSubColsReadyPromise;
+  return txInfraReadyPromise;
+}
+
+function isUniqueRequestIdError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: string; constraint?: string; message?: string };
+  return (
+    err.code === '23505' &&
+    (String(err.constraint || '').includes('request_id') ||
+      String(err.message || '').includes('request_id'))
+  );
 }
 
 export async function GET(req: NextRequest) {
   try {
-    await ensureTxSubEquipCols();
+    await ensureTxInfra();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -116,8 +134,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  let requestId: string | null = null;
   try {
-    await ensureTxSubEquipCols();
+    await ensureTxInfra();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -130,10 +149,16 @@ export async function POST(req: NextRequest) {
     }
 
     if (txType === 'IN' && !canManageInventory(user.role_akses)) {
-      return NextResponse.json({ error: 'Hanya Staff/Supervisor atau Manager Maintenance yang dapat mencatat Barang Masuk.' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'Hanya Staff/Supervisor atau Manager Maintenance yang dapat mencatat Barang Masuk.' },
+        { status: 403 }
+      );
     }
     if (txType === 'OUT' && !canExecuteMaintenance(user.role_akses)) {
-      return NextResponse.json({ error: 'Peran akun Anda tidak memiliki akses mencatat Barang Keluar.' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'Peran akun Anda tidak memiliki akses mencatat Barang Keluar.' },
+        { status: 403 }
+      );
     }
 
     const itemId = String(body.item_id || '').trim();
@@ -142,10 +167,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Item ID dan jumlah (qty > 0) wajib diisi.' }, { status: 400 });
     }
 
-    const requestId = body.request_id ? String(body.request_id).trim() : null;
+    requestId = body.request_id ? String(body.request_id).trim() : null;
     if (requestId) {
       const existing = await sql`
-        SELECT id_tx, tx_code, stock_before::float8 AS stock_before, stock_after::float8 AS stock_after
+        SELECT
+          id_tx, tx_code, tx_type, item_id, qty::float8 AS qty, unit,
+          stock_before::float8 AS stock_before, stock_after::float8 AS stock_after
         FROM part_transactions
         WHERE request_id = ${requestId}
         LIMIT 1
@@ -155,22 +182,31 @@ export async function POST(req: NextRequest) {
           success: true,
           duplicate: true,
           transaction: existing[0],
-          message: 'Transaksi sudah pernah tersimpan (idempotent).',
+          message: `Transaksi sudah tercatat sebelumnya (${existing[0].tx_code}). Saldo akhir tetap ${existing[0].stock_after} ${existing[0].unit || ''}.`,
         });
       }
     }
 
-    const txDate = body.tx_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.tx_date))
-      ? String(body.tx_date)
-      : getWibDateString();
+    const txDate =
+      body.tx_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.tx_date))
+        ? String(body.tx_date)
+        : getWibDateString();
     const txCode = `TX-${crypto.randomUUID()}`;
     const noSpk = body.no_spk && /^\d+$/.test(String(body.no_spk).trim()) ? Number(body.no_spk) : null;
-    const idJadwalPm = body.id_jadwal_pm && /^\d+$/.test(String(body.id_jadwal_pm).trim()) ? Number(body.id_jadwal_pm) : null;
-    const idMonitoring = body.id_monitoring && /^\d+$/.test(String(body.id_monitoring).trim()) ? Number(body.id_monitoring) : null;
+    const idJadwalPm =
+      body.id_jadwal_pm && /^\d+$/.test(String(body.id_jadwal_pm).trim()) ? Number(body.id_jadwal_pm) : null;
+    const idMonitoring =
+      body.id_monitoring && /^\d+$/.test(String(body.id_monitoring).trim()) ? Number(body.id_monitoring) : null;
     const reqKodeEq = body.kode_equipment ? String(body.kode_equipment).trim() : null;
     const reqEq = body.equipment ? String(body.equipment).trim() : null;
     const reqKodeSubEq = body.kode_sub_equipment ? String(body.kode_sub_equipment).trim() : null;
     const reqSubEq = body.sub_equipment ? String(body.sub_equipment).trim() : null;
+    const reqLocation = body.location ? String(body.location).trim() : null;
+    const reqUnit = body.unit
+      ? String(body.unit).trim()
+      : body.item_unit
+        ? String(body.item_unit).trim()
+        : null;
 
     if (txType === 'OUT') {
       const result = await sql`
@@ -208,7 +244,7 @@ export async function POST(req: NextRequest) {
             u.unit,
             ${noSpk}::int,
             ${idJadwalPm}::bigint,
-            COALESCE(${body.kode_equipment ? String(body.kode_equipment).trim() : null}::text, u.kode_equipment),
+            COALESCE(${reqKodeEq}::text, u.kode_equipment),
             COALESCE(${reqEq}::text, u.equipment),
             ${reqKodeSubEq}::text,
             CASE WHEN ${reqEq}::text IS NOT NULL THEN ${reqSubEq}::text ELSE COALESCE(${reqSubEq}::text, u.sub_equipment) END,
@@ -242,7 +278,6 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Catat juga ke spk_corrective.sparepart_dipakai bila terkait SPK
       if (noSpk) {
         const entryText = `${itemId} ${String(result[0].descriptions || '')} (${qty} ${String(result[0].unit || 'pcs')})`;
         await sql`
@@ -255,41 +290,250 @@ export async function POST(req: NextRequest) {
         `;
       }
 
-      return NextResponse.json({
-        success: true,
-        transaction: result[0],
-        message: `Barang keluar ${itemId} (${qty}) tercatat. Sisa stok: ${result[0].stock_after}.`,
-      }, { status: 201 });
+      return NextResponse.json(
+        {
+          success: true,
+          transaction: result[0],
+          message: `Barang keluar ${itemId} (${qty} ${result[0].unit || ''}) tercatat (${result[0].tx_code}). Sisa stok: ${result[0].stock_after}.`,
+        },
+        { status: 201 }
+      );
     }
 
+    // =========================================================================
     // txType === 'IN'
-    let linkedPoNo = body.po_no ? String(body.po_no).trim() : null;
-    let linkedPpNo = body.pp_no ? String(body.pp_no).trim() : null;
-    let linkedSupplier = body.supplier ? String(body.supplier).trim() : null;
-    let linkedNoSpk: number | null = null;
+    // =========================================================================
+    const linkedPoNo = body.po_no ? String(body.po_no).trim() : null;
+    const linkedPpNo = body.pp_no ? String(body.pp_no).trim() : null;
+    const linkedSupplier = body.supplier ? String(body.supplier).trim() : null;
 
     if (idMonitoring) {
-      const monRows = await sql`
-        SELECT m.po_no, m.pp_no, m.supplier, pr.no_spk
-        FROM purchase_orders_monitoring m
-        LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
-        WHERE m.id_monitoring = ${idMonitoring}
-        LIMIT 1
+      // ATOMIK: kunci PO + validasi item/satuan/status/sisa + tambah stok + update PO + simpan riwayat dalam 1 statement
+      const poReceiveRows = await sql`
+        WITH locked_po AS (
+          SELECT
+            m.id_monitoring,
+            m.pp_id,
+            m.pp_no,
+            m.po_no,
+            m.supplier,
+            m.item_id,
+            m.qty_ordered,
+            m.qty_received,
+            m.current_status,
+            pr.no_spk,
+            COALESCE(NULLIF(TRIM(pr.unit), ''), mp.unit, 'pcs') AS po_unit,
+            COALESCE(mp.unit, 'pcs') AS part_unit
+          FROM purchase_orders_monitoring m
+          LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
+          LEFT JOIN master_parts mp ON mp.item_id = m.item_id
+          WHERE m.id_monitoring = ${idMonitoring}
+          FOR UPDATE OF m
+        ),
+        valid_po AS (
+          SELECT *
+          FROM locked_po
+          WHERE item_id = ${itemId}
+            AND current_status IN ('In Order', 'Partial Received')
+            AND GREATEST(0, qty_ordered - qty_received) >= ${qty}::numeric
+            AND LOWER(TRIM(po_unit)) = LOWER(TRIM(part_unit))
+            AND (${reqUnit}::text IS NULL OR LOWER(TRIM(po_unit)) = LOWER(TRIM(${reqUnit}::text)))
+        ),
+        upd_part AS (
+          UPDATE master_parts mp
+          SET
+            current_stock = mp.current_stock + ${qty}::numeric,
+            location      = COALESCE(${reqLocation}::text, mp.location),
+            updated_at    = NOW()
+          FROM valid_po vp
+          WHERE mp.item_id = vp.item_id
+          RETURNING
+            mp.item_id,
+            mp.descriptions,
+            mp.unit,
+            mp.kode_equipment,
+            mp.equipment,
+            mp.sub_equipment,
+            mp.location,
+            (mp.current_stock - ${qty}::numeric) AS stock_before,
+            mp.current_stock AS stock_after,
+            vp.id_monitoring,
+            vp.po_no AS po_po_no,
+            vp.pp_no AS po_pp_no,
+            vp.supplier AS po_supplier,
+            vp.no_spk AS po_no_spk,
+            vp.po_unit
+        ),
+        upd_po AS (
+          UPDATE purchase_orders_monitoring m
+          SET
+            qty_received = m.qty_received + ${qty}::numeric,
+            qty_remaining = GREATEST(0, m.qty_ordered - (m.qty_received + ${qty}::numeric)),
+            current_status = CASE
+              WHEN (m.qty_received + ${qty}::numeric) >= m.qty_ordered THEN 'Delivered'
+              ELSE 'Partial Received'
+            END,
+            last_procurement_status = CASE
+              WHEN (m.qty_received + ${qty}::numeric) >= m.qty_ordered THEN 'Delivered'
+              ELSE 'Partial Received'
+            END,
+            version = m.version + 1,
+            updated_at = NOW()
+          FROM upd_part u
+          WHERE m.id_monitoring = u.id_monitoring
+          RETURNING
+            m.id_monitoring,
+            m.qty_ordered::float8 AS qty_ordered,
+            m.qty_received::float8 AS qty_received,
+            m.qty_remaining::float8 AS qty_remaining,
+            m.current_status,
+            m.version
+        ),
+        ins_tx AS (
+          INSERT INTO part_transactions (
+            tx_code, request_id, tx_type, tx_date, item_id, qty,
+            stock_before, stock_after, unit, no_spk,
+            kode_equipment, equipment, kode_sub_equipment, sub_equipment, purpose,
+            po_no, pp_no, supplier, condition_status, checked_by, location, remark, created_by
+          )
+          SELECT
+            ${txCode},
+            ${requestId},
+            'IN',
+            ${txDate}::date,
+            u.item_id,
+            ${qty}::numeric,
+            u.stock_before,
+            u.stock_after,
+            u.po_unit,
+            u.po_no_spk,
+            u.kode_equipment,
+            u.equipment,
+            ${reqKodeSubEq}::text,
+            COALESCE(${reqSubEq}::text, u.sub_equipment),
+            'Stock Replenishment',
+            COALESCE(${linkedPoNo}::text, u.po_po_no),
+            COALESCE(${linkedPpNo}::text, u.po_pp_no),
+            COALESCE(${linkedSupplier}::text, u.po_supplier),
+            ${String(body.condition_status || 'Good').trim()},
+            ${String(body.checked_by || user.nama_karyawan).trim()},
+            COALESCE(${reqLocation}::text, u.location),
+            ${body.remark ? String(body.remark).trim() : null},
+            ${user.nama_karyawan}
+          FROM upd_part u
+          JOIN upd_po up ON up.id_monitoring = u.id_monitoring
+          RETURNING *
+        )
+        SELECT
+          ins_tx.*,
+          up.qty_ordered AS po_qty_ordered,
+          up.qty_received AS po_qty_received,
+          up.qty_remaining AS po_qty_remaining,
+          up.current_status AS po_current_status,
+          up.version AS po_version
+        FROM ins_tx
+        JOIN upd_po up ON up.id_monitoring = ${idMonitoring}
       `;
-      if (monRows[0]) {
-        linkedPoNo = linkedPoNo || (monRows[0].po_no ? String(monRows[0].po_no) : null);
-        linkedPpNo = linkedPpNo || (monRows[0].pp_no ? String(monRows[0].pp_no) : null);
-        linkedSupplier = linkedSupplier || (monRows[0].supplier ? String(monRows[0].supplier) : null);
-        linkedNoSpk = monRows[0].no_spk ? Number(monRows[0].no_spk) : null;
+
+      if (!poReceiveRows[0]) {
+        const diag = await sql`
+          SELECT
+            m.id_monitoring,
+            m.item_id,
+            m.qty_ordered::float8 AS qty_ordered,
+            m.qty_received::float8 AS qty_received,
+            GREATEST(0, m.qty_ordered - m.qty_received)::float8 AS sisa,
+            m.current_status,
+            COALESCE(NULLIF(TRIM(pr.unit), ''), mp.unit, 'pcs') AS po_unit,
+            mp.item_id AS part_exists,
+            COALESCE(mp.unit, 'pcs') AS part_unit
+          FROM purchase_orders_monitoring m
+          LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
+          LEFT JOIN master_parts mp ON mp.item_id = m.item_id
+          WHERE m.id_monitoring = ${idMonitoring}
+          LIMIT 1
+        `;
+        const row = diag[0];
+        if (!row) {
+          return NextResponse.json({ error: `Baris Monitoring PO #${idMonitoring} tidak ditemukan.` }, { status: 404 });
+        }
+        if (String(row.item_id) !== itemId) {
+          return NextResponse.json(
+            { error: `Kode barang tidak cocok: transaksi mengirim "${itemId}", sedangkan baris PO ini untuk "${row.item_id}".` },
+            { status: 400 }
+          );
+        }
+        if (!row.part_exists) {
+          return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog Master Parts.` }, { status: 404 });
+        }
+        if (row.current_status !== 'In Order' && row.current_status !== 'Partial Received') {
+          return NextResponse.json(
+            {
+              error: `Penerimaan ditolak karena status PO saat ini "${row.current_status}". Hanya PO berstatus "In Order" atau "Partial Received" yang dapat diterima Gudang.`,
+            },
+            { status: 400 }
+          );
+        }
+        const poUnit = String(row.po_unit || 'pcs').trim();
+        const partUnit = String(row.part_unit || 'pcs').trim();
+        if (poUnit.toLowerCase() !== partUnit.toLowerCase()) {
+          return NextResponse.json(
+            {
+              error: `Satuan PO (${poUnit}) berbeda dengan satuan stok Master Part (${partUnit}). Seragamkan satuan terlebih dahulu agar stok tidak salah hitung.`,
+            },
+            { status: 400 }
+          );
+        }
+        if (reqUnit && poUnit.toLowerCase() !== reqUnit.toLowerCase()) {
+          return NextResponse.json(
+            { error: `Satuan penerimaan (${reqUnit}) tidak cocok dengan satuan PO (${poUnit}).` },
+            { status: 400 }
+          );
+        }
+        const sisa = Number(row.sisa ?? 0);
+        if (qty > sisa) {
+          return NextResponse.json(
+            { error: `Jumlah terima (${qty} ${poUnit}) melebihi sisa pesanan PO (${sisa} ${poUnit}).` },
+            { status: 400 }
+          );
+        }
+        return NextResponse.json({ error: 'Penerimaan PO gagal divalidasi. Muat ulang data lalu coba lagi.' }, { status: 400 });
       }
+
+      const savedRow = poReceiveRows[0];
+      if (savedRow.no_spk) {
+        await sql`
+          UPDATE spk_corrective
+          SET waktu_datang_part = COALESCE(waktu_datang_part, NOW())
+          WHERE no_spk = ${Number(savedRow.no_spk)}
+        `;
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          transaction: savedRow,
+          po: {
+            id_monitoring: idMonitoring,
+            qty_ordered: Number(savedRow.po_qty_ordered),
+            qty_received: Number(savedRow.po_qty_received),
+            qty_remaining: Number(savedRow.po_qty_remaining),
+            current_status: String(savedRow.po_current_status),
+            version: Number(savedRow.po_version),
+          },
+          message: `Penerimaan PO ${itemId} (+${qty} ${savedRow.unit || ''}) tercatat (${savedRow.tx_code}). Saldo: ${savedRow.stock_after}, Sisa PO: ${savedRow.po_qty_remaining} (${savedRow.po_current_status}).`,
+        },
+        { status: 201 }
+      );
     }
 
+    // Barang Masuk (IN) non-PO (manual / stok awal / retur)
     const result = await sql`
       WITH upd AS (
         UPDATE master_parts
         SET
           current_stock = current_stock + ${qty}::numeric,
-          location      = COALESCE(${body.location ? String(body.location).trim() : null}::text, location),
+          location      = COALESCE(${reqLocation}::text, location),
           updated_at    = NOW()
         WHERE item_id = ${itemId}
         RETURNING
@@ -320,7 +564,7 @@ export async function POST(req: NextRequest) {
           u.stock_before,
           u.stock_after,
           u.unit,
-          ${linkedNoSpk}::int,
+          NULL::int,
           u.kode_equipment,
           u.equipment,
           ${reqKodeSubEq}::text,
@@ -331,7 +575,7 @@ export async function POST(req: NextRequest) {
           ${linkedSupplier},
           ${String(body.condition_status || 'Good').trim()},
           ${String(body.checked_by || user.nama_karyawan).trim()},
-          COALESCE(${body.location ? String(body.location).trim() : null}::text, u.location),
+          COALESCE(${reqLocation}::text, u.location),
           ${body.remark ? String(body.remark).trim() : null},
           ${user.nama_karyawan}
         FROM upd u
@@ -344,42 +588,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog.` }, { status: 404 });
     }
 
-    // Sinkronkan qty_received & status pada Purchase Monitoring jika penerimaan berasal dari PO Monitoring
-    if (idMonitoring) {
-      await sql`
-        UPDATE purchase_orders_monitoring
-        SET
-          qty_received = qty_received + ${qty}::numeric,
-          qty_remaining = GREATEST(0, qty_ordered - (qty_received + ${qty}::numeric)),
-          current_status = CASE
-            WHEN (qty_received + ${qty}::numeric) >= qty_ordered THEN 'Delivered'
-            ELSE 'Partial Received'
-          END,
-          last_procurement_status = CASE
-            WHEN (qty_received + ${qty}::numeric) >= qty_ordered THEN 'Delivered'
-            ELSE 'Partial Received'
-          END,
-          version = version + 1,
-          updated_at = NOW()
-        WHERE id_monitoring = ${idMonitoring}
-      `;
-    }
-
-    // Jika PP terkait tiket SPK PENDING PART, catat waktu_datang_part otomatis
-    if (linkedNoSpk) {
-      await sql`
-        UPDATE spk_corrective
-        SET waktu_datang_part = COALESCE(waktu_datang_part, NOW())
-        WHERE no_spk = ${linkedNoSpk}
-      `;
-    }
-
-    return NextResponse.json({
-      success: true,
-      transaction: result[0],
-      message: `Barang masuk ${itemId} (+${qty}) tercatat. Saldo terbaru: ${result[0].stock_after}.`,
-    }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        transaction: result[0],
+        message: `Barang masuk ${itemId} (+${qty} ${result[0].unit || ''}) tercatat (${result[0].tx_code}). Saldo terbaru: ${result[0].stock_after}.`,
+      },
+      { status: 201 }
+    );
   } catch (error: unknown) {
+    if (requestId && isUniqueRequestIdError(error)) {
+      const existing = await sql`
+        SELECT
+          id_tx, tx_code, tx_type, item_id, qty::float8 AS qty, unit,
+          stock_before::float8 AS stock_before, stock_after::float8 AS stock_after
+        FROM part_transactions
+        WHERE request_id = ${requestId}
+        LIMIT 1
+      `;
+      if (existing[0]) {
+        return NextResponse.json({
+          success: true,
+          duplicate: true,
+          transaction: existing[0],
+          message: `Transaksi sudah tercatat sebelumnya (${existing[0].tx_code}). Saldo akhir tetap ${existing[0].stock_after} ${existing[0].unit || ''}.`,
+        });
+      }
+    }
     const message = error instanceof Error ? error.message : 'Gagal menyimpan transaksi sparepart';
     return NextResponse.json({ error: message }, { status: 500 });
   }

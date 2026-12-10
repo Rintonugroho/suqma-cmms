@@ -193,6 +193,7 @@ interface PoRow {
   pp_checked_at: string | null;
   pp_approved_by: string | null;
   pp_approved_at: string | null;
+  version: number;
 }
 
 interface OpnameRow {
@@ -251,6 +252,20 @@ const PO_STATUS_OPTIONS = [
   'Delivered',
   'Cancelled',
 ];
+
+const PO_MANUAL_STATUS_OPTIONS = [
+  'Siap Dibuat PO',
+  'PO Diajukan Direksi',
+  'In Order',
+  'Cancelled',
+];
+
+function createTxRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `WEB-${crypto.randomUUID()}`;
+  }
+  return `WEB-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function fmtDate(val?: string | null): string {
   if (!val) return '-';
@@ -403,6 +418,8 @@ export default function SparepartModule({
     id_monitoring: '',
   });
   const [txSearchPart, setTxSearchPart] = useState('');
+  const txRequestIdRef = useRef<string | null>(null);
+  const txDraftKeyRef = useRef<string>('');
   const [txPartSuggestions, setTxPartSuggestions] = useState<PartRow[]>([]);
   const [txPartUsages, setTxPartUsages] = useState<PartUsage[]>([]);
   const [teknisiOptions, setTeknisiOptions] = useState<TeknisiOption[]>([]);
@@ -1244,25 +1261,55 @@ export default function SparepartModule({
       setNotice({ type: 'err', text: 'Pilih sparepart terlebih dahulu.' });
       return;
     }
+    const draftKey = JSON.stringify({
+      tx_type: txForm.tx_type,
+      item_id: txForm.item_id,
+      item_unit: txForm.item_unit,
+      qty: txForm.qty,
+      no_spk: txForm.no_spk,
+      id_monitoring: txForm.id_monitoring,
+      po_no: txForm.po_no,
+      pp_no: txForm.pp_no,
+      supplier: txForm.supplier,
+      equipment: txForm.equipment,
+      sub_equipment: txForm.sub_equipment,
+      technician_name: txForm.technician_name,
+      checked_by: txForm.checked_by,
+      location: txForm.location,
+      remark: txForm.remark,
+    });
+    if (!txRequestIdRef.current || txDraftKeyRef.current !== draftKey) {
+      txRequestIdRef.current = createTxRequestId();
+      txDraftKeyRef.current = draftKey;
+    }
+    const reqId = txRequestIdRef.current;
+
     setBusy(true);
     setNotice(null);
     try {
-      const reqId = `WEB-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const res = await fetch('/api/sparepart/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...txForm,
+          unit: txForm.item_unit || undefined,
           request_id: reqId,
           id_monitoring: txForm.id_monitoring ? Number(txForm.id_monitoring) : undefined,
         }),
       });
       const d = await res.json();
       if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          txRequestIdRef.current = null;
+          txDraftKeyRef.current = '';
+        }
         setNotice({ type: 'err', text: d.error || 'Gagal menyimpan transaksi.' });
         return;
       }
+      txRequestIdRef.current = null;
+      txDraftKeyRef.current = '';
       setNotice({ type: 'ok', text: d.message || 'Transaksi berhasil dicatat.' });
+      const hadMonitoring = Boolean(txForm.id_monitoring);
       setTxForm((prev) => ({
         ...prev,
         item_id: '',
@@ -1281,7 +1328,16 @@ export default function SparepartModule({
         id_monitoring: '',
       }));
       setTxPartUsages([]);
-      await Promise.all([loadTransactions(), loadParts(false)]);
+      await Promise.all([
+        loadTransactions(),
+        loadParts(false),
+        ...(hadMonitoring ? [loadPo()] : []),
+      ]);
+    } catch {
+      setNotice({
+        type: 'err',
+        text: 'Koneksi terputus sebelum konfirmasi diterima. Tekan Simpan lagi untuk mengulang dengan aman (ID transaksi tetap sama agar tidak dobel).',
+      });
     } finally {
       setBusy(false);
     }
@@ -1489,11 +1545,16 @@ export default function SparepartModule({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id_monitoring: editingPo.id_monitoring,
+          version: editingPo.version,
           ...poEditForm,
         }),
       });
       const d = await res.json();
       if (!res.ok) {
+        if (res.status === 409) {
+          setEditingPo(null);
+          void loadPo();
+        }
         setNotice({ type: 'err', text: d.error || 'Gagal memperbarui PO.' });
         return;
       }
@@ -3861,14 +3922,28 @@ export default function SparepartModule({
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">Status Proses PO</label>
                 <select
-                  value={poEditForm.current_status}
-                  onChange={(e) => setPoEditForm({ ...poEditForm, current_status: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                >
-                  {PO_STATUS_OPTIONS.map((st) => (
-                    <option key={st} value={st}>{st}</option>
-                  ))}
-                </select>
+                      value={poEditForm.current_status}
+                      disabled={
+                        editingPo?.current_status === 'Partial Received' ||
+                        editingPo?.current_status === 'Delivered'
+                      }
+                      onChange={(e) => setPoEditForm({ ...poEditForm, current_status: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-500"
+                    >
+                      {(editingPo?.current_status === 'Partial Received' ||
+                        editingPo?.current_status === 'Delivered') && (
+                        <option value={editingPo.current_status}>
+                          {editingPo.current_status} (Otomatis dari Gudang)
+                        </option>
+                      )}
+                      {PO_MANUAL_STATUS_OPTIONS.filter(
+                        (st) => !(st === 'Cancelled' && (editingPo?.qty_received ?? 0) > 0)
+                      ).map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">No. PO</label>

@@ -3,15 +3,14 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { canManagePo } from '@/lib/roles';
 
-const ALLOWED_PO_STATUSES = [
+const MANUAL_PO_STATUSES = [
   'Siap Dibuat PO',
   'PO Diajukan Direksi',
   'In Order',
-  'Partial Received',
-  'Delivered',
   'Cancelled',
 ] as const;
 
+const SYSTEM_RECEIPT_STATUSES = ['Partial Received', 'Delivered'] as const;
 
 let poPrColsReadyPromise: Promise<void> | null = null;
 
@@ -100,6 +99,7 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT COUNT(*)::int AS total
         FROM purchase_orders_monitoring m
+        LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
         WHERE (${status} = 'ALL' OR m.current_status = ${status})
           AND (
             ${qPattern}::text IS NULL
@@ -109,6 +109,7 @@ export async function GET(req: NextRequest) {
             OR m.description ILIKE ${qPattern}
             OR COALESCE(m.supplier, '') ILIKE ${qPattern}
             OR COALESCE(m.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(pr.sub_equipment, '') ILIKE ${qPattern}
             OR COALESCE(m.pic_purchasing, '') ILIKE ${qPattern}
           )
       `,
@@ -145,7 +146,10 @@ export async function PATCH(req: NextRequest) {
   try {
     const user = await getSessionUser();
     if (!user || !canManagePo(user.role_akses)) {
-      return NextResponse.json({ error: 'Akses khusus Tim Purchasing, Manager Maintenance, atau Plant Manager.' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'Akses khusus Tim Purchasing, Manager Maintenance, atau Plant Manager.' },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
@@ -154,9 +158,67 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'id_monitoring wajib diisi.' }, { status: 400 });
     }
 
-    const nextStatus = body.current_status ? String(body.current_status).trim() : null;
-    if (nextStatus && !ALLOWED_PO_STATUSES.includes(nextStatus as (typeof ALLOWED_PO_STATUSES)[number])) {
-      return NextResponse.json({ error: `Status PO tidak valid: ${nextStatus}` }, { status: 400 });
+    const expectedVersion = Number(body.version);
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      return NextResponse.json(
+        { error: 'Nomor versi PO wajib disertakan. Muat ulang halaman lalu coba lagi.' },
+        { status: 400 }
+      );
+    }
+
+    const curRows = await sql`
+      SELECT id_monitoring, pp_no, current_status, qty_received::float8 AS qty_received, version
+      FROM purchase_orders_monitoring
+      WHERE id_monitoring = ${idMonitoring}
+      LIMIT 1
+    `;
+    const cur = curRows[0];
+    if (!cur) {
+      return NextResponse.json({ error: 'Data Purchase Monitoring tidak ditemukan.' }, { status: 404 });
+    }
+    if (Number(cur.version) !== expectedVersion) {
+      return NextResponse.json(
+        {
+          error: `Data PO ini telah berubah oleh petugas lain sejak Anda membukanya (versi terbaru: v${cur.version}). Muat ulang daftar PO sebelum menyimpan.`,
+          conflict: true,
+          latestVersion: Number(cur.version),
+        },
+        { status: 409 }
+      );
+    }
+
+    const curStatus = String(cur.current_status || '');
+    const qtyReceived = Number(cur.qty_received ?? 0);
+    const requestedStatus = body.current_status ? String(body.current_status).trim() : null;
+    let nextStatusToSave: string | null = null;
+
+    if (requestedStatus && requestedStatus !== curStatus) {
+      if (SYSTEM_RECEIPT_STATUSES.includes(requestedStatus as (typeof SYSTEM_RECEIPT_STATUSES)[number])) {
+        return NextResponse.json(
+          {
+            error: `Status "${requestedStatus}" ditentukan otomatis oleh sistem dari transaksi Barang Masuk (IN) Gudang dan tidak dapat diubah manual.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (!MANUAL_PO_STATUSES.includes(requestedStatus as (typeof MANUAL_PO_STATUSES)[number])) {
+        return NextResponse.json({ error: `Status PO tidak valid: ${requestedStatus}` }, { status: 400 });
+      }
+      if (SYSTEM_RECEIPT_STATUSES.includes(curStatus as (typeof SYSTEM_RECEIPT_STATUSES)[number])) {
+        return NextResponse.json(
+          {
+            error: `Status penerimaan "${curStatus}" dikelola otomatis oleh transaksi Gudang dan tidak dapat diubah manual.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (requestedStatus === 'Cancelled' && qtyReceived > 0) {
+        return NextResponse.json(
+          { error: `PO yang sudah memiliki penerimaan barang (${qtyReceived}) tidak dapat dibatalkan.` },
+          { status: 400 }
+        );
+      }
+      nextStatusToSave = requestedStatus;
     }
 
     const poDate = body.po_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.po_date)) ? String(body.po_date) : null;
@@ -171,24 +233,31 @@ export async function PATCH(req: NextRequest) {
         eta_date                = COALESCE(${etaDate}::date, eta_date),
         local_import            = COALESCE(${body.local_import ? String(body.local_import).trim() : null}::text, local_import),
         urgency                 = COALESCE(${body.urgency ? String(body.urgency).trim() : null}::text, urgency),
-        current_status          = COALESCE(${nextStatus}::text, current_status),
-        last_procurement_status = COALESCE(${nextStatus}::text, last_procurement_status),
+        current_status          = COALESCE(${nextStatusToSave}::text, current_status),
+        last_procurement_status = COALESCE(${nextStatusToSave}::text, last_procurement_status),
         pic_purchasing          = COALESCE(${body.pic_purchasing ? String(body.pic_purchasing).trim() : user.nama_karyawan}::text, pic_purchasing),
         remark                  = COALESCE(${body.remark !== undefined ? (body.remark ? String(body.remark).trim() : null) : null}::text, remark),
         version                 = version + 1,
         updated_at              = NOW()
       WHERE id_monitoring = ${idMonitoring}
+        AND version = ${expectedVersion}
       RETURNING *
     `;
 
     if (!updated[0]) {
-      return NextResponse.json({ error: 'Data Purchase Monitoring tidak ditemukan.' }, { status: 404 });
+      return NextResponse.json(
+        {
+          error: 'Data PO baru saja diperbarui petugas lain saat Anda menyimpan. Daftar PO dimuat ulang.',
+          conflict: true,
+        },
+        { status: 409 }
+      );
     }
 
     return NextResponse.json({
       success: true,
       monitoring: updated[0],
-      message: `Data PO untuk PP ${updated[0].pp_no} berhasil diperbarui.`,
+      message: `Data PO untuk PP ${updated[0].pp_no} berhasil diperbarui (v${updated[0].version}).`,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Monitoring';
