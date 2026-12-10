@@ -479,7 +479,7 @@ export default function AppShell({
       </header>
 
       {notifToast && (
-        <div className="mx-auto mt-2 max-w-7xl px-3 sm:px-5">
+        <div className="mt-2 w-full px-3 sm:px-5">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
             <span>{notifToast}</span>
             <button
@@ -520,14 +520,14 @@ export default function AppShell({
         </div>
       )}
 
-      <div className="mx-auto flex max-w-7xl overflow-x-clip">
-        <aside className="hidden w-60 shrink-0 border-r border-slate-800 bg-slate-900 text-white lg:block">
+      <div className="flex min-h-[calc(100vh-3.5rem)] w-full overflow-x-clip">
+        <aside className="hidden w-64 shrink-0 border-r border-slate-800 bg-slate-900 text-white lg:block">
           <div className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto">
             {sidebarContent}
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-x-clip p-3 sm:p-5">
+        <main className="min-w-0 flex-1 overflow-x-clip p-3 sm:p-5 lg:px-6">
           {children}
         </main>
       </div>
