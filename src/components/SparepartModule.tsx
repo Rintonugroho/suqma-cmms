@@ -11,7 +11,7 @@ import { canApprovePp,
   getRoleLabel,
   normalizeRole,
   type UserRole, canRegisterMasterPart, canEditMasterPart } from '@/lib/roles';
-import PartEditModal from '@/components/PartEditModal';
+import PartEditModal, { type PartCategoryOption } from '@/components/PartEditModal';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
 export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'OPNAME';
@@ -345,6 +345,8 @@ export default function SparepartModule({
   const [partQuery, setPartQuery] = useState('');
   const [partCat, setPartCat] = useState('ALL');
   const [partStatus, setPartStatus] = useState('ALL');
+  const [partEquip, setPartEquip] = useState('ALL');
+  const [partCategories, setPartCategories] = useState<PartCategoryOption[]>([]);
   const [partPage, setPartPage] = useState(1);
   const [partTotalPages, setPartTotalPages] = useState(1);
   const [partTotal, setPartTotal] = useState(0);
@@ -491,6 +493,7 @@ export default function SparepartModule({
         limit: '30',
         category: partCat,
         status: partStatus,
+        equipment: partEquip,
         ...(partQuery.trim() ? { q: partQuery.trim() } : {}),
         ...(withMeta ? { meta: '1' } : {}),
       });
@@ -507,11 +510,14 @@ export default function SparepartModule({
         if (withMeta && Array.isArray(d.subEquipments) && d.subEquipments.length > 0) {
           setSubEquipOptions((prev) => (prev.length > 0 ? prev : d.subEquipments));
         }
+        if (withMeta && Array.isArray(d.categories)) {
+          setPartCategories(d.categories);
+        }
       }
     } finally {
       setPartsLoading(false);
     }
-  }, [partPage, partCat, partStatus, partQuery]);
+  }, [partPage, partCat, partStatus, partEquip, partQuery]);
 
   const loadTransactions = useCallback(async () => {
     setTxLoading(true);
@@ -1048,7 +1054,39 @@ export default function SparepartModule({
 
   const selectedNewPartUnit = useMemo(() => findMasterUnit(newPartForm.unit), [newPartForm.unit]);
 
-  const selectedServiceGroup = useMemo(
+  const newPartCategoryRows = useMemo(() => {
+    const catUpper = newPartForm.category.trim().toUpperCase();
+    return partCategories.filter(
+      (c) => String(c.category || '').trim().toUpperCase() === catUpper
+    );
+  }, [partCategories, newPartForm.category]);
+
+  const newPartCategoryTypes = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of newPartCategoryRows) {
+      const t = String(r.type_name || '').trim();
+      if (t) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [newPartCategoryRows]);
+
+  const newPartSubCategories = useMemo(() => {
+    const tUpper = newPartForm.type_name.trim().toUpperCase();
+    const scoped = tUpper
+      ? newPartCategoryRows.filter(
+          (r) => String(r.type_name || '').trim().toUpperCase() === tUpper
+        )
+      : newPartCategoryRows;
+    const sourceRows = scoped.length > 0 ? scoped : newPartCategoryRows;
+    const set = new Set<string>();
+    for (const r of sourceRows) {
+      const sc = String(r.sub_category || '').trim();
+      if (sc) set.add(sc);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [newPartCategoryRows, newPartForm.type_name]);
+
+    const selectedServiceGroup = useMemo(
     () => SERVICE_GROUPS.find((g) => g.label === newPartForm.sub_category) || null,
     [newPartForm.sub_category]
   );
@@ -1729,6 +1767,22 @@ export default function SparepartModule({
                 <option value="LOW">Stok &le; Minimum</option>
                 <option value="OUT">Stok Habis (0)</option>
               </select>
+              <select
+                value={partEquip}
+                onChange={(e) => {
+                  setPartEquip(e.target.value);
+                  setPartPage(1);
+                }}
+                className="max-w-56 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+              >
+                <option value="ALL">Semua Mesin</option>
+                <option value="SMP-GEN">GENERAL (Umum)</option>
+                {equipOptions.map((eq) => (
+                  <option key={`cat-eq-${eq.kode_equipment}`} value={eq.kode_equipment}>
+                    {eq.equipment} ({eq.kode_equipment})
+                  </option>
+                ))}
+              </select>
             </div>
             {allowEditPart && (
                 <label className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700">
@@ -1830,6 +1884,52 @@ export default function SparepartModule({
                       Contoh lingkup pekerjaan: <strong>{selectedServiceGroup.examples}</strong>
                     </p>
                   )}
+                </div>
+              )}
+              {newPartForm.category !== 'SERVICE' && (
+                <div className="sm:col-span-3 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-white/90 p-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Tipe / Kelompok (Master Category)
+                    </label>
+                    <select
+                      value={newPartForm.type_name}
+                      onChange={(e) =>
+                        setNewPartForm({
+                          ...newPartForm,
+                          type_name: e.target.value,
+                          sub_category: '',
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="">-- Pilih Tipe / Kelompok --</option>
+                      {newPartCategoryTypes.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Sub-Kategori (Master Category)
+                    </label>
+                    <select
+                      value={newPartForm.sub_category}
+                      onChange={(e) =>
+                        setNewPartForm({ ...newPartForm, sub_category: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="">-- Pilih Sub-Kategori --</option>
+                      {newPartSubCategories.map((sc) => (
+                        <option key={sc} value={sc}>
+                          {sc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               )}
               <div className="sm:col-span-3">
@@ -4013,6 +4113,7 @@ export default function SparepartModule({
         part={editingPart}
         equipOptions={equipOptions}
         subEquipOptions={subEquipOptions}
+        partCategories={partCategories}
         onClose={() => setEditingPart(null)}
         onSaved={(msg) => {
           setEditingPart(null);

@@ -45,10 +45,18 @@ interface SubEquipOption {
   sub_equipment: string;
 }
 
+export interface PartCategoryOption {
+  sub_cat_code?: string | null;
+  category: string;
+  type_name: string | null;
+  sub_category: string | null;
+}
+
 interface PartEditModalProps {
   part: EditablePartRow | null;
   equipOptions: EquipOption[];
   subEquipOptions: SubEquipOption[];
+  partCategories?: PartCategoryOption[];
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -72,6 +80,7 @@ export default function PartEditModal({
   part,
   equipOptions,
   subEquipOptions,
+  partCategories = [],
   onClose,
   onSaved,
 }: PartEditModalProps) {
@@ -155,7 +164,39 @@ export default function PartEditModal({
 
   const selectedUnitInfo = useMemo(() => findMasterUnit(unit), [unit]);
 
-  const selectedServiceGroup = useMemo(
+  const categoryRowsForSelected = useMemo(() => {
+    const catUpper = category.trim().toUpperCase();
+    return partCategories.filter(
+      (c) => String(c.category || '').trim().toUpperCase() === catUpper
+    );
+  }, [partCategories, category]);
+
+  const filteredCategoryTypes = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of categoryRowsForSelected) {
+      const t = String(r.type_name || '').trim();
+      if (t) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [categoryRowsForSelected]);
+
+  const filteredSubCategories = useMemo(() => {
+    const tUpper = typeName.trim().toUpperCase();
+    const scoped = tUpper
+      ? categoryRowsForSelected.filter(
+          (r) => String(r.type_name || '').trim().toUpperCase() === tUpper
+        )
+      : categoryRowsForSelected;
+    const sourceRows = scoped.length > 0 ? scoped : categoryRowsForSelected;
+    const set = new Set<string>();
+    for (const r of sourceRows) {
+      const sc = String(r.sub_category || '').trim();
+      if (sc) set.add(sc);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [categoryRowsForSelected, typeName]);
+
+    const selectedServiceGroup = useMemo(
     () => SERVICE_GROUPS.find((g) => g.label === subCategory) || null,
     [subCategory]
   );
@@ -351,22 +392,50 @@ export default function PartEditModal({
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Tipe / Kelompok</label>
-                <input
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Tipe / Kelompok (Master Category)
+                </label>
+                <select
                   value={typeName}
-                  onChange={(e) => setTypeName(e.target.value)}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setTypeName(nextType);
+                    setSubCategory('');
+                  }}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  placeholder="Contoh: Bearing, Sensor, Heater..."
-                />
+                >
+                  <option value="">-- Pilih Tipe / Kelompok --</option>
+                  {typeName.trim() &&
+                    !filteredCategoryTypes.some(
+                      (t) => t.toLowerCase() === typeName.trim().toLowerCase()
+                    ) && <option value={typeName}>{typeName} (Data lama)</option>}
+                  {filteredCategoryTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Sub-Kategori</label>
-                <input
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Sub-Kategori (Master Category)
+                </label>
+                <select
                   value={subCategory}
                   onChange={(e) => setSubCategory(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  placeholder="Contoh: Ball Bearing, Proximity..."
-                />
+                >
+                  <option value="">-- Pilih Sub-Kategori --</option>
+                  {subCategory.trim() &&
+                    !filteredSubCategories.some(
+                      (sc) => sc.toLowerCase() === subCategory.trim().toLowerCase()
+                    ) && <option value={subCategory}>{subCategory} (Data lama)</option>}
+                  {filteredSubCategories.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           )}
