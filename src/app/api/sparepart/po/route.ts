@@ -12,8 +12,29 @@ const ALLOWED_PO_STATUSES = [
   'Cancelled',
 ] as const;
 
+
+let poPrColsReadyPromise: Promise<void> | null = null;
+
+async function ensurePoPrCols(): Promise<void> {
+  if (!poPrColsReadyPromise) {
+    poPrColsReadyPromise = (async () => {
+      await sql`
+        ALTER TABLE purchase_requests
+          ADD COLUMN IF NOT EXISTS unit VARCHAR(30),
+          ADD COLUMN IF NOT EXISTS kode_sub_equipment VARCHAR(40),
+          ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200)
+      `;
+    })().catch((err) => {
+      poPrColsReadyPromise = null;
+      throw err;
+    });
+  }
+  return poPrColsReadyPromise;
+}
+
 export async function GET(req: NextRequest) {
   try {
+    await ensurePoPrCols();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -31,8 +52,8 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT
           m.id_monitoring, m.record_uuid, m.pp_id, m.pp_no,
-          m.kode_equipment, m.equipment, m.item_id, m.description,
-          COALESCE(p.unit, 'pcs') AS unit,
+          m.kode_equipment, m.equipment, pr.kode_sub_equipment, pr.sub_equipment, m.item_id, m.description,
+          COALESCE(NULLIF(TRIM(pr.unit), ''), p.unit, 'pcs') AS unit,
           COALESCE(p.current_stock, 0)::float8 AS current_stock,
           m.qty_ordered::float8 AS qty_ordered,
           m.qty_received::float8 AS qty_received,
@@ -59,6 +80,7 @@ export async function GET(req: NextRequest) {
             OR m.description ILIKE ${qPattern}
             OR COALESCE(m.supplier, '') ILIKE ${qPattern}
             OR COALESCE(m.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(pr.sub_equipment, '') ILIKE ${qPattern}
             OR COALESCE(m.pic_purchasing, '') ILIKE ${qPattern}
           )
         ORDER BY

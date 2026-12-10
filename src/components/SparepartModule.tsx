@@ -168,6 +168,8 @@ interface PoRow {
   pp_no: string;
   kode_equipment: string | null;
   equipment: string | null;
+  kode_sub_equipment?: string | null;
+  sub_equipment?: string | null;
   item_id: string;
   description: string;
   unit: string;
@@ -386,7 +388,9 @@ export default function SparepartModule({
     kode_equipment: 'SMP-GEN',
     kode_sub_equipment: '',
     sub_equipment: '',
+    item_unit: '',
     technician_name: userName,
+    checked_by: userName,
     purpose: 'Repair',
     po_no: '',
     pp_no: '',
@@ -403,6 +407,9 @@ export default function SparepartModule({
   const [spkSearch, setSpkSearch] = useState('');
   const [spkDropdownOpen, setSpkDropdownOpen] = useState(false);
   const [selectedSpkInfo, setSelectedSpkInfo] = useState<SpkOption | null>(null);
+  const [prSpkSearch, setPrSpkSearch] = useState('');
+  const [prSpkDropdownOpen, setPrSpkDropdownOpen] = useState(false);
+  const [selectedPrSpkInfo, setSelectedPrSpkInfo] = useState<SpkOption | null>(null);
 
   // 3. PR state
   const [prList, setPrList] = useState<PrRow[]>([]);
@@ -678,14 +685,15 @@ export default function SparepartModule({
   }
 
   // Aksi cepat dari Katalog -> Transaksi IN/OUT atau Ajukan PP
-  // Muat daftar SPK (Corrective & Preventive) saat tab Transaksi aktif
+  // Muat daftar SPK (Corrective & Preventive) saat tab Transaksi atau PR aktif
   useEffect(() => {
-    if (activeTab !== 'TRANSAKSI') return;
+    if (activeTab !== 'TRANSAKSI' && activeTab !== 'PR') return;
     let active = true;
+    const activeQ = activeTab === 'PR' ? prSpkSearch : spkSearch;
     const timer = setTimeout(async () => {
       try {
-        const qs = spkSearch.trim()
-          ? `?limit=60&q=${encodeURIComponent(spkSearch.trim())}`
+        const qs = activeQ.trim()
+          ? `?limit=60&q=${encodeURIComponent(activeQ.trim())}`
           : '?limit=60';
         const res = await fetch(`/api/sparepart/spk-options${qs}`, { cache: 'no-store' });
         if (!res.ok) return;
@@ -701,7 +709,7 @@ export default function SparepartModule({
       active = false;
       clearTimeout(timer);
     };
-  }, [activeTab, spkSearch]);
+  }, [activeTab, spkSearch, prSpkSearch]);
 
   function handleSelectSpkOption(spk: SpkOption) {
     setSelectedSpkInfo(spk);
@@ -773,6 +781,25 @@ export default function SparepartModule({
     setSelectedSpkInfo(null);
     setSpkSearch('');
     setTxForm((prev) => ({ ...prev, no_spk: '' }));
+  }
+
+  function handleSelectPrSpkOption(spk: SpkOption) {
+    setSelectedPrSpkInfo(spk);
+    setPrSpkSearch('');
+    setPrSpkDropdownOpen(false);
+    const isPm = String(spk.jenis_spk || '').toUpperCase() === 'PREVENTIVE';
+    setPrHeader((prev) => ({
+      ...prev,
+      no_spk: String(spk.no_spk),
+      purpose: isPm ? 'Preventive maintenance' : 'Breakdown',
+      urgency: prev.urgency === 'Normal' ? 'Urgent' : prev.urgency,
+    }));
+  }
+
+  function handleClearPrSpkOption() {
+    setSelectedPrSpkInfo(null);
+    setPrSpkSearch('');
+    setPrHeader((prev) => ({ ...prev, no_spk: '' }));
   }
 
   const filteredTxSubEquipments = useMemo(() => {
@@ -901,6 +928,7 @@ export default function SparepartModule({
       tx_type: forcedType || prev.tx_type,
       item_id: part.item_id,
       item_label: `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
+      item_unit: part.unit || '',
       qty: forcedType ? '1' : prev.qty,
       equipment: resolved.equipment,
       kode_equipment: resolved.kode_equipment,
@@ -971,13 +999,15 @@ export default function SparepartModule({
       tx_type: 'IN',
       item_id: po.item_id,
       item_label: `${po.item_id} — ${po.description} (Sisa PO: ${po.qty_remaining} ${po.unit})`,
+      item_unit: po.unit || '',
       qty: String(po.qty_remaining > 0 ? po.qty_remaining : po.qty_ordered),
       no_spk: po.no_spk ? String(po.no_spk) : '',
       equipment: po.equipment || 'GENERAL',
       kode_equipment: po.kode_equipment || 'SMP-GEN',
-      kode_sub_equipment: '',
-      sub_equipment: '',
+      kode_sub_equipment: po.kode_sub_equipment || '',
+      sub_equipment: po.sub_equipment || '',
       technician_name: userName,
+      checked_by: userName,
       purpose: 'Stock Replenishment',
       po_no: po.po_no || '',
       pp_no: po.pp_no || '',
@@ -1178,6 +1208,7 @@ export default function SparepartModule({
         ...prev,
         item_id: '',
         item_label: '',
+        item_unit: '',
         equipment: 'GENERAL',
         kode_equipment: 'SMP-GEN',
         kode_sub_equipment: '',
@@ -1230,6 +1261,9 @@ export default function SparepartModule({
       }
       setNotice({ type: 'ok', text: d.message || 'Purchase Request berhasil diajukan.' });
       setPrLines([]);
+      setSelectedPrSpkInfo(null);
+      setPrSpkSearch('');
+      setPrHeader((prev) => ({ ...prev, no_spk: '' }));
       setShowNewPr(false);
       await Promise.all([loadPr(), loadParts(false)]);
     } finally {
@@ -2266,7 +2300,11 @@ export default function SparepartModule({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">Jumlah (Qty) *</label>
+                  <label className="block text-[11px] font-semibold text-slate-700">Jumlah (Qty) *{txForm.item_unit && (
+                    <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800">
+                      {txForm.item_unit}
+                    </span>
+                  )}</label>
                   <input
                     required
                     type="number"
@@ -2587,6 +2625,30 @@ export default function SparepartModule({
                         className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                       />
                     </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">
+                        Pemeriksa / Penerima (Master Teknisi)
+                      </label>
+                      <select
+                        value={txForm.checked_by}
+                        onChange={(e) => setTxForm({ ...txForm, checked_by: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">-- Pilih Pemeriksa (Master Teknisi) --</option>
+                        {txForm.checked_by &&
+                          !teknisiOptions.some(
+                            (t) =>
+                              t.nama_karyawan.toLowerCase() === txForm.checked_by.trim().toLowerCase()
+                          ) && (
+                            <option value={txForm.checked_by}>{txForm.checked_by}</option>
+                          )}
+                        {teknisiOptions.map((t) => (
+                          <option key={`in-chk-${t.id_teknisi}`} value={t.nama_karyawan}>
+                            {t.nama_karyawan} ({t.nama_panggilan})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </>
                 )}
 
@@ -2786,15 +2848,119 @@ export default function SparepartModule({
               </p>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">Ref. No. SPK (Opsional)</label>
-                  <input
-                    type="number"
-                    value={prHeader.no_spk}
-                    onChange={(e) => setPrHeader({ ...prHeader, no_spk: e.target.value })}
-                    placeholder="Kosongkan jika stok rutin"
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  />
+<div className="relative">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Ref. No. SPK — CM / PM (Opsional)
+                  </label>
+                  {prHeader.no_spk ? (
+                    <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs">
+                      <div className="min-w-0 truncate">
+                        <span className="font-mono font-bold text-slate-900">#{prHeader.no_spk}</span>
+                        {selectedPrSpkInfo && (
+                          <>
+                            <span
+                              className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                String(selectedPrSpkInfo.jenis_spk).toUpperCase() === 'PREVENTIVE'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {String(selectedPrSpkInfo.jenis_spk).toUpperCase() === 'PREVENTIVE' ? 'PM' : 'CM'}
+                            </span>
+                            <span className="ml-1.5 text-[11px] text-slate-700">
+                              {selectedPrSpkInfo.equipment || '-'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleClearPrSpkOption}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                        title="Hapus pilihan SPK"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={prSpkSearch}
+                        onFocus={() => setPrSpkDropdownOpen(true)}
+                        onBlur={() => setTimeout(() => setPrSpkDropdownOpen(false), 180)}
+                        onChange={(e) => {
+                          setPrSpkSearch(e.target.value);
+                          setPrSpkDropdownOpen(true);
+                        }}
+                        placeholder="Pilih / cari No. SPK, mesin, atau PM (kosongkan jika rutin)"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      {prSpkDropdownOpen && (
+                        <div className="absolute left-0 right-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-xl border border-slate-300 bg-white shadow-lg">
+                          {spkOptions.length === 0 ? (
+                            <p className="px-3 py-2 text-[11px] text-slate-500">
+                              Tidak ada SPK yang cocok.
+                            </p>
+                          ) : (
+                            spkOptions.map((spk) => {
+                              const isPm = String(spk.jenis_spk || '').toUpperCase() === 'PREVENTIVE';
+                              const st = String(spk.status || 'OPEN').toUpperCase();
+                              return (
+                                <button
+                                  key={`pr-spk-${spk.no_spk}`}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectPrSpkOption(spk);
+                                  }}
+                                  className="block w-full border-b border-slate-100 px-3 py-2 text-left hover:bg-sky-50 last:border-b-0"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-xs font-bold text-slate-900">
+                                      #{spk.no_spk}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                        isPm
+                                          ? 'bg-indigo-100 text-indigo-800'
+                                          : 'bg-amber-100 text-amber-900'
+                                      }`}
+                                    >
+                                      {isPm ? 'PREVENTIVE' : 'CORRECTIVE'}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        st === 'CLOSED'
+                                          ? 'bg-slate-200 text-slate-600'
+                                          : 'bg-emerald-100 text-emerald-800'
+                                      }`}
+                                    >
+                                      {st}
+                                    </span>
+                                    {spk.tanggal && (
+                                      <span className="text-[10px] text-slate-400">
+                                        {spk.tanggal.slice(0, 10)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-800">
+                                    {spk.equipment || 'GENERAL'}
+                                    {spk.sub_equipment ? ` → ${spk.sub_equipment}` : ''}
+                                  </p>
+                                  {spk.masalah && (
+                                    <p className="truncate text-[10px] text-slate-500">
+                                      {spk.masalah}
+                                    </p>
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700">Urgensi</label>
