@@ -17,6 +17,8 @@ export interface SpkNotifyPayload {
   masalah?: string | null;
 }
 
+const DISPATCHER_ROLES = new Set(['STAFF_SUPERVISOR', 'SUPERVISOR', 'MGR_MAINTENANCE', 'ADMIN']);
+
 function getFirebaseMessaging() {
   const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
   if (!b64) return null;
@@ -74,17 +76,24 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
     const messaging = getFirebaseMessaging();
     if (!messaging) return false;
 
+    const kondisi = String(spk.kondisi_mesin_saat_lapor || '');
+    const isBreakdown = kondisi.toUpperCase().includes('BREAKDOWN');
+
+    // Pola A: SPK baru non-breakdown hanya ke Supervisor/Manager; Breakdown ikut ke Teknisi
     const tokenRows = await sql`
       SELECT d.fcm_token
       FROM device_push_tokens d
       JOIN master_teknisi m ON m.id_teknisi = d.id_teknisi
-      WHERE m.status_akun = 'ACTIVE' AND d.platform IS DISTINCT FROM 'android-spk-v2'
+      WHERE m.status_akun = 'ACTIVE'
+        AND d.platform IS DISTINCT FROM 'android-spk-v2'
+        AND (
+          UPPER(TRIM(COALESCE(m.role_akses, 'TEKNISI'))) IN ('STAFF_SUPERVISOR', 'SUPERVISOR', 'MGR_MAINTENANCE', 'ADMIN')
+          OR (${isBreakdown} = TRUE AND UPPER(TRIM(COALESCE(m.role_akses, 'TEKNISI'))) = 'TEKNISI')
+        )
     `;
     const tokens = tokenRows.map((r) => String(r.fcm_token)).filter(Boolean);
     if (tokens.length === 0) return false;
 
-    const kondisi = String(spk.kondisi_mesin_saat_lapor || '');
-    const isBreakdown = kondisi.toUpperCase().includes('BREAKDOWN');
     const title = isBreakdown
       ? `URGENT BREAKDOWN — SPK #${spk.no_spk}`
       : `SPK BARU #${spk.no_spk} — ${spk.equipment || 'Mesin'}`;
@@ -141,32 +150,82 @@ export async function syncSpkBadges(spk?: SpkNotifyPayload): Promise<boolean> {
     if (!messaging) return false;
     const badges = await getSpkBadges(null);
     if (!badges.length) return false;
-    const byUser = new Map(badges.map(b => [b.userId, b]));
+    const byUser = new Map(badges.map((b) => [b.userId, b]));
     const devices = await sql`
       SELECT d.id_teknisi, d.fcm_token FROM device_push_tokens d
       JOIN master_teknisi m ON m.id_teknisi = d.id_teknisi
       WHERE d.platform = 'android-spk-v2' AND m.status_akun = 'ACTIVE'
     `;
-    const messages = devices.flatMap(d => {
+    const assignedTargets = spk?.assignedTo
+      ? spk.assignedTo
+          .split(',')
+          .map((name) => name.trim().toLowerCase())
+          .filter(Boolean)
+      : [];
+    const breakdown = String(spk?.kondisi_mesin_saat_lapor || '')
+      .toUpperCase()
+      .includes('BREAKDOWN');
+
+    const messages = devices.flatMap((d) => {
       const badge = byUser.get(Number(d.id_teknisi));
       if (!badge) return [];
-      const relevant = spk && (!spk.assignedTo || spk.assignedTo.split(',').some(name => name.trim().toLowerCase() === badge.nickname.trim().toLowerCase()));
-      const breakdown = String(spk?.kondisi_mesin_saat_lapor || '').toUpperCase().includes('BREAKDOWN');
-      return [{ token: String(d.fcm_token), android: { priority: 'high' as const }, data: {
-        type: 'spk_badge', user: String(badge.userId), open: String(badge.open),
-        pending: String(badge.pending), revision: badge.revision,
-        title: relevant && spk ? (breakdown ? 'URGENT BREAKDOWN' : 'SPK Baru') + ' #' + spk.no_spk : '',
-        detail: relevant && spk ? [spk.equipment, spk.masalah].filter(Boolean).join(' · ').slice(0, 180) : '',
-      }}];
+
+      let relevant = false;
+      if (spk) {
+        if (assignedTargets.length > 0) {
+          const nick = badge.nickname.trim().toLowerCase();
+          const full = badge.fullName.trim().toLowerCase();
+          relevant = assignedTargets.includes(nick) || assignedTargets.includes(full);
+        } else if (DISPATCHER_ROLES.has(badge.role)) {
+          relevant = true;
+        } else if (badge.role === 'TEKNISI') {
+          relevant = breakdown;
+        }
+      }
+
+      const alertPrefix =
+        assignedTargets.length > 0
+          ? 'Tugas SPK'
+          : breakdown
+            ? 'URGENT BREAKDOWN'
+            : 'SPK Baru';
+
+      return [
+        {
+          token: String(d.fcm_token),
+          android: { priority: 'high' as const },
+          data: {
+            type: 'spk_badge',
+            user: String(badge.userId),
+            open: String(badge.open),
+            pending: String(badge.pending),
+            revision: badge.revision,
+            title: relevant && spk ? `${alertPrefix} #${spk.no_spk}` : '',
+            detail:
+              relevant && spk
+                ? [spk.equipment, spk.masalah].filter(Boolean).join(' · ').slice(0, 180)
+                : '',
+          },
+        },
+      ];
     });
+
     let sent = 0;
     for (let start = 0; start < messages.length; start += 500) {
       const batch = messages.slice(start, start + 500);
       const response = await messaging.sendEach(batch);
       sent += response.successCount;
       const stale = response.responses.flatMap((r, i) =>
-        ['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(r.error?.code || '') ? [batch[i].token] : []);
-      if (stale.length) await sql`DELETE FROM device_push_tokens WHERE fcm_token = ANY(${stale}::text[])`;
+        [
+          'messaging/registration-token-not-registered',
+          'messaging/invalid-registration-token',
+        ].includes(r.error?.code || '')
+          ? [batch[i].token]
+          : []
+      );
+      if (stale.length) {
+        await sql`DELETE FROM device_push_tokens WHERE fcm_token = ANY(${stale}::text[])`;
+      }
     }
     return sent > 0;
   } catch (error) {

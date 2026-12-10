@@ -1,10 +1,10 @@
 'use client';
-import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import AppShell, { type AnalisisSubTab, type NavSectionKey } from '@/components/AppShell';
+import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem } from '@/components/AppShell';
 import SparepartModule, { type SparepartSubTab } from '@/components/SparepartModule';
 import AdminUsersPanel from '@/components/AdminUsersPanel';
 import SpkSparepartPicker from '@/components/SpkSparepartPicker';
@@ -65,6 +65,19 @@ interface EquipRow {
   kode_equipment: string;
   equipment: string;
   grup_equipment: string;
+}
+
+interface DashboardBadge extends SpkBadge {
+  unassignedOpen?: number;
+  mineOpen?: number;
+  breakdownUnassignedOpen?: number;
+  procurement?: {
+    prWaitingMgr: number;
+    prWaitingPm: number;
+    prRejected: number;
+    poReady: number;
+    opnameDraft: number;
+  };
 }
 
 interface SpkItem {
@@ -165,7 +178,7 @@ export default function DashboardPage() {
   const [teknisiList, setTeknisiList] = useState<{ nama_panggilan: string }[]>([]);
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
   const [spkList, setSpkList] = useState<SpkItem[]>([]);
-  const [badge, setBadge] = useState<SpkBadge | null>(null);
+  const [badge, setBadge] = useState<DashboardBadge | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [spkScope, setSpkScope] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('MINE');
   const [spkFromDate, setSpkFromDate] = useState('');
@@ -176,6 +189,9 @@ export default function DashboardPage() {
   // Modal Update SPK
   const [formTeknisiList, setFormTeknisiList] = useState<string[]>([]);
   const [formStatus, setFormStatus] = useState('IN PROGRESS');
+  const [assigningSpk, setAssigningSpk] = useState<SpkItem | null>(null);
+  const [assignTeknisiList, setAssignTeknisiList] = useState<string[]>([]);
+  const [assignBusy, setAssignBusy] = useState(false);
   const [formAction, setFormAction] = useState('');
   const [formPart, setFormPart] = useState('');
   const [stopWib,setStopWib]=useState('');
@@ -533,6 +549,60 @@ export default function DashboardPage() {
     setAuthMode('LOGIN');
     setAuthMsg(null);
     checkAuth();
+  }
+
+  function openAssignSpk(item: SpkItem) {
+    const existing = item.teknisi
+      ? item.teknisi
+          .split(',')
+          .map((n) => n.trim())
+          .filter(Boolean)
+      : [];
+    setAssigningSpk(item);
+    setAssignTeknisiList(existing);
+  }
+
+  function toggleAssignTeknisi(nama: string) {
+    setAssignTeknisiList((prev) =>
+      prev.includes(nama) ? prev.filter((item) => item !== nama) : [...prev, nama]
+    );
+  }
+
+  async function saveAssignSpk(e: React.FormEvent) {
+    e.preventDefault();
+    if (!assigningSpk) return;
+    setAssignBusy(true);
+    try {
+      const res = await fetch(`/api/spk/${assigningSpk.id_spk}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action_mode: 'ASSIGN',
+          teknisi_list: assignTeknisiList,
+          version: assigningSpk.version,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        alert(d.error || 'Gagal menyimpan penugasan teknisi.');
+        if (res.status === 409) {
+          setAssigningSpk(null);
+          loadSpk();
+        }
+        return;
+      }
+      setBanner(d.message || `Penugasan SPK #${assigningSpk.no_spk} diperbarui.`);
+      setAssigningSpk(null);
+      loadSpk();
+      fetch('/api/spk/badge', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((bd) => {
+          if (bd && 'badge' in bd) setBadge(bd.badge || null);
+        })
+        .catch(() => {});
+    } finally {
+      setAssignBusy(false);
+    }
   }
 
   function openEditSpk(item: SpkItem) {
@@ -1077,9 +1147,205 @@ export default function DashboardPage() {
     );
   }
 
-  const badgeTotal = badge?.userId === currentUser.id_teknisi ? badge.open + badge.pending : 0;
+  const userRoleNorm = normalizeRole(currentUser.role_akses);
+  const canAssignSpk = isCmmsAdmin(currentUser.role_akses);
+  const canExecSpk = canExecuteMaintenance(currentUser.role_akses);
+  const activeBadge = badge?.userId === currentUser.id_teknisi ? badge : null;
+  const spkActionBadge = activeBadge?.open ?? 0;
+  const spkPendingInfo = activeBadge?.pending ?? 0;
+  const proc = activeBadge?.procurement;
+
+  const notificationItems: AppNotificationItem[] = [];
+  if (userRoleNorm === 'STAFF_SUPERVISOR' || userRoleNorm === 'MGR_MAINTENANCE' || userRoleNorm === 'ADMIN') {
+    if ((activeBadge?.unassignedOpen ?? 0) > 0) {
+      notificationItems.push({
+        id: 'spk-unassigned',
+        title: 'SPK OPEN belum ada teknisi',
+        subtitle: 'Perlu segera ditugaskan ke teknisi pelaksana',
+        count: activeBadge!.unassignedOpen!,
+        tone: 'danger',
+        onClick: () => {
+          setSpkScope('UNASSIGNED');
+          setStatusFilter('OPEN');
+          handleSelectSection('spk');
+        },
+      });
+    }
+    if ((activeBadge?.mineOpen ?? 0) > 0) {
+      notificationItems.push({
+        id: 'spk-mine',
+        title: 'SPK OPEN tugas Anda',
+        subtitle: 'Tiket yang ditugaskan atas nama Anda',
+        count: activeBadge!.mineOpen!,
+        tone: 'danger',
+        onClick: () => {
+          setSpkScope('MINE');
+          setStatusFilter('OPEN');
+          handleSelectSection('spk');
+        },
+      });
+    }
+    if (spkPendingInfo > 0) {
+      notificationItems.push({
+        id: 'spk-pending-info',
+        title: 'SPK PENDING PART (info menunggu barang)',
+        subtitle: 'Tidak masuk hitungan alarm merah',
+        count: spkPendingInfo,
+        tone: 'warn',
+        onClick: () => {
+          setSpkScope('ALL');
+          setStatusFilter('PENDING PART');
+          handleSelectSection('spk');
+        },
+      });
+    }
+  } else if (userRoleNorm === 'TEKNISI') {
+    if ((activeBadge?.mineOpen ?? 0) > 0) {
+      notificationItems.push({
+        id: 'tech-mine',
+        title: 'SPK OPEN tugas Anda',
+        subtitle: 'Tiket yang ditugaskan oleh Supervisor / Manager',
+        count: activeBadge!.mineOpen!,
+        tone: 'danger',
+        onClick: () => {
+          setSpkScope('MINE');
+          setStatusFilter('OPEN');
+          handleSelectSection('spk');
+        },
+      });
+    }
+    if ((activeBadge?.breakdownUnassignedOpen ?? 0) > 0) {
+      notificationItems.push({
+        id: 'tech-breakdown',
+        title: 'URGENT Breakdown belum ada teknisi',
+        subtitle: 'Mesin stop total — perlu respon darurat',
+        count: activeBadge!.breakdownUnassignedOpen!,
+        tone: 'danger',
+        onClick: () => {
+          setSpkScope('UNASSIGNED');
+          setStatusFilter('OPEN');
+          handleSelectSection('spk');
+        },
+      });
+    }
+    if (spkPendingInfo > 0) {
+      notificationItems.push({
+        id: 'tech-pending-info',
+        title: 'SPK PENDING PART tugas Anda (info)',
+        subtitle: 'Menunggu kedatangan sparepart',
+        count: spkPendingInfo,
+        tone: 'warn',
+        onClick: () => {
+          setSpkScope('MINE');
+          setStatusFilter('PENDING PART');
+          handleSelectSection('spk');
+        },
+      });
+    }
+  }
+
+  let sparepartActionBadge = 0;
+  if (proc) {
+    if (userRoleNorm === 'MGR_MAINTENANCE' || userRoleNorm === 'ADMIN') {
+      if (proc.prWaitingMgr > 0) {
+        sparepartActionBadge += proc.prWaitingMgr;
+        notificationItems.push({
+          id: 'pr-wait-mgr',
+          title: 'PP menunggu Check Manager',
+          subtitle: 'Perlu pemeriksaan sebelum ke Plant Manager',
+          count: proc.prWaitingMgr,
+          tone: 'info',
+          onClick: () => {
+            setSparepartSubTab('PR');
+            handleSelectSection('sparepart');
+          },
+        });
+      }
+      if (proc.opnameDraft > 0) {
+        sparepartActionBadge += proc.opnameDraft;
+        notificationItems.push({
+          id: 'opname-draft-mgr',
+          title: 'Draf Stock Opname menunggu posting',
+          subtitle: 'Review selisih fisik sebelum penyesuaian stok',
+          count: proc.opnameDraft,
+          tone: 'warn',
+          onClick: () => {
+            setSparepartSubTab('OPNAME');
+            handleSelectSection('sparepart');
+          },
+        });
+      }
+    } else if (userRoleNorm === 'PLANT_MANAGER') {
+      if (proc.prWaitingPm > 0) {
+        sparepartActionBadge += proc.prWaitingPm;
+        notificationItems.push({
+          id: 'pr-wait-pm',
+          title: 'PP menunggu Approve Plant Manager',
+          subtitle: 'Setelah disetujui otomatis masuk antrean Purchasing',
+          count: proc.prWaitingPm,
+          tone: 'info',
+          onClick: () => {
+            setSparepartSubTab('PR');
+            handleSelectSection('sparepart');
+          },
+        });
+      }
+      if (proc.opnameDraft > 0) {
+        sparepartActionBadge += proc.opnameDraft;
+        notificationItems.push({
+          id: 'opname-draft-pm',
+          title: 'Draf Stock Opname menunggu posting',
+          subtitle: 'Otorisasi penyesuaian saldo stok',
+          count: proc.opnameDraft,
+          tone: 'warn',
+          onClick: () => {
+            setSparepartSubTab('OPNAME');
+            handleSelectSection('sparepart');
+          },
+        });
+      }
+    } else if (userRoleNorm === 'PURCHASING') {
+      if (proc.poReady > 0) {
+        sparepartActionBadge += proc.poReady;
+        notificationItems.push({
+          id: 'po-ready',
+          title: 'Item PO Siap Dibuat',
+          subtitle: 'PP telah disetujui Plant Manager',
+          count: proc.poReady,
+          tone: 'info',
+          onClick: () => {
+            setSparepartSubTab('PO');
+            handleSelectSection('sparepart');
+          },
+        });
+      }
+    } else if (userRoleNorm === 'STAFF_SUPERVISOR' && proc.prRejected > 0) {
+      sparepartActionBadge += proc.prRejected;
+      notificationItems.push({
+        id: 'pr-rejected',
+        title: 'PP ditolak / perlu revisi',
+        subtitle: 'Cek catatan penolakan pada tab Purchase Request',
+        count: proc.prRejected,
+        tone: 'warn',
+        onClick: () => {
+          setSparepartSubTab('PR');
+          handleSelectSection('sparepart');
+        },
+      });
+    }
+  }
+
+  const nativeBadge: SpkBadge | null = activeBadge
+    ? {
+        userId: activeBadge.userId,
+        open: activeBadge.open,
+        pending: activeBadge.pending,
+        revision: activeBadge.revision,
+      }
+    : null;
   const openCount = spkList.filter((s) => s.status === 'OPEN').length;
   const progCount = spkList.filter((s) => s.status === 'IN PROGRESS').length;
+  const pendingPartCount = spkList.filter((s) => s.status === 'PENDING PART').length;
   const closedCount = spkList.filter((s) => s.status === 'CLOSED').length;
 
   return (
@@ -1087,7 +1353,7 @@ export default function DashboardPage() {
       <PmTrendModal kodeTask={trendKodeTask} onClose={() => setTrendKodeTask(null)} />
       <NativePushBridge
         userId={currentUser.id_teknisi}
-        badge={badge}
+        badge={nativeBadge}
         onPushOpened={openSpkMenu}
         onPushReceived={(title) => {
           setBanner(title);
@@ -1102,7 +1368,9 @@ export default function DashboardPage() {
         onSelectSection={handleSelectSection}
         userName={currentUser.nama_panggilan}
         userRole={currentUser.role_akses}
-        badgeCount={(badge?.open || 0) + (badge?.pending || 0)}
+        badgeCount={spkActionBadge}
+        sparepartBadgeCount={sparepartActionBadge}
+        notifications={notificationItems}
         notifToast={null}
         onClearNotifToast={() => setBanner(null)}
         onOpenNotifications={openSpkMenu}
@@ -1279,7 +1547,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="mb-4 grid grid-cols-3 gap-3">
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border-l-4 border-red-500 bg-white p-4 shadow-sm">
                 <p className="text-xs text-slate-500">SPK OPEN</p>
                 <p className="text-2xl font-bold text-red-600">{openCount}</p>
@@ -1287,6 +1555,10 @@ export default function DashboardPage() {
               <div className="rounded-xl border-l-4 border-amber-500 bg-white p-4 shadow-sm">
                 <p className="text-xs text-slate-500">IN PROGRESS</p>
                 <p className="text-2xl font-bold text-amber-600">{progCount}</p>
+              </div>
+              <div className="rounded-xl border-l-4 border-indigo-500 bg-white p-4 shadow-sm">
+                <p className="text-xs text-slate-500">PENDING PART</p>
+                <p className="text-2xl font-bold text-indigo-600">{pendingPartCount}</p>
               </div>
               <div className="rounded-xl border-l-4 border-emerald-500 bg-white p-4 shadow-sm">
                 <p className="text-xs text-slate-500">CLOSED</p>
@@ -1349,12 +1621,30 @@ export default function DashboardPage() {
                           {s.jam_kejadian} WIB · Laporan diterima: {labelWib(s.timestamp_input)}
                         </p>
                       </div>
-                      <button
-                        onClick={() => openEditSpk(s)}
-                        className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
-                      >
-                        Update / Eksekusi
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canAssignSpk && s.status !== 'CLOSED' && (
+                          <button
+                            type="button"
+                            onClick={() => openAssignSpk(s)}
+                            className={
+                              s.teknisi && s.teknisi.trim()
+                                ? 'rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100'
+                                : 'rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700'
+                            }
+                          >
+                            {s.teknisi && s.teknisi.trim() ? 'Ubah Teknisi' : 'Tugaskan Teknisi'}
+                          </button>
+                        )}
+                        {canExecSpk && (
+                          <button
+                            type="button"
+                            onClick={() => openEditSpk(s)}
+                            className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
+                          >
+                            Update / Eksekusi
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 p-2.5 text-xs text-slate-800">
@@ -1657,6 +1947,78 @@ export default function DashboardPage() {
           />
         )}
       </AppShell>
+
+      {assigningSpk && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={saveAssignSpk}
+            className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
+          >
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                {assigningSpk.teknisi ? 'Ubah Teknisi' : 'Tugaskan Teknisi'} — SPK #{assigningSpk.no_spk}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600">
+                {assigningSpk.equipment} → {assigningSpk.sub_equipment}
+              </p>
+            </div>
+
+            <p className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
+              {assigningSpk.masalah}
+            </p>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-800">
+                Pilih Teknisi Pelaksana{' '}
+                <span className="font-normal text-slate-500">
+                  ({assignTeknisiList.length} dipilih — bisa lebih dari satu)
+                </span>
+              </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                {teknisiList.map((t) => {
+                  const selected = assignTeknisiList.includes(t.nama_panggilan);
+                  return (
+                    <button
+                      key={`asg-${t.nama_panggilan}`}
+                      type="button"
+                      onClick={() => toggleAssignTeknisi(t.nama_panggilan)}
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                        selected
+                          ? 'border-indigo-700 bg-indigo-600 text-white shadow-sm'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {selected ? '✓ ' : '+ '}
+                      {t.nama_panggilan}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Status SPK tetap <strong>{assigningSpk.status}</strong> &amp; jam mulai perbaikan belum dicatat hingga teknisi mengeksekusi. Notifikasi HP langsung dikirim ke teknisi terpilih.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={assignBusy}
+                onClick={() => setAssigningSpk(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={assignBusy}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {assignBusy ? 'Menyimpan...' : 'Simpan Penugasan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {editingSpk && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">

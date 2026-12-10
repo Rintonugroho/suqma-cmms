@@ -133,6 +133,15 @@ function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
   }
 }
 
+export interface AppNotificationItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  count: number;
+  tone: 'danger' | 'warn' | 'info';
+  onClick: () => void;
+}
+
 interface AppShellProps {
   activeSection: NavSectionKey;
   analisisSubTab: AnalisisSubTab;
@@ -142,6 +151,8 @@ interface AppShellProps {
   userName: string;
   userRole: string;
   badgeCount: number;
+  sparepartBadgeCount?: number;
+  notifications?: AppNotificationItem[];
   notifToast: string | null;
   onClearNotifToast: () => void;
   onOpenNotifications: () => void;
@@ -159,6 +170,8 @@ export default function AppShell({
   userName,
   userRole,
   badgeCount,
+  sparepartBadgeCount = 0,
+  notifications,
   notifToast,
   onClearNotifToast,
   onOpenNotifications,
@@ -167,6 +180,7 @@ export default function AppShell({
   children,
 }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [analisisExpanded, setAnalisisExpanded] = useState(false);
   const [sparepartExpanded, setSparepartExpanded] = useState(false);
 
@@ -351,25 +365,97 @@ export default function AppShell({
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {rightHeaderSlot}
-            <button
-              type="button"
-              aria-label="Notifikasi SPK"
-              onClick={onOpenNotifications}
-              className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-sky-100 hover:bg-slate-800"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z"
-                />
-              </svg>
-              {badgeCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
-                  {badgeCount > 99 ? '99+' : badgeCount}
-                </span>
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Notifikasi & Antrean Tugas"
+                aria-expanded={notifMenuOpen}
+                onClick={() => {
+                  if (notifications) {
+                    setNotifMenuOpen((prev) => !prev);
+                  } else {
+                    onOpenNotifications();
+                  }
+                }}
+                className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-sky-100 hover:bg-slate-800"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z"
+                  />
+                </svg>
+                {badgeCount + sparepartBadgeCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                    {badgeCount + sparepartBadgeCount > 99 ? '99+' : badgeCount + sparepartBadgeCount}
+                  </span>
+                )}
+              </button>
+
+              {notifMenuOpen && notifications && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Tutup panel notifikasi"
+                    onClick={() => setNotifMenuOpen(false)}
+                    className="fixed inset-0 z-40 cursor-default"
+                  />
+                  <div className="fixed right-3 top-14 z-50 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:absolute sm:right-0 sm:top-11 sm:w-80">
+                    <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Notifikasi &amp; Antrean Tugas</p>
+                        <p className="text-[10px] text-slate-500">{getRoleLabel(userRole)}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNotifMenuOpen(false)}
+                        className="rounded px-1.5 py-0.5 text-xs font-bold text-slate-500 hover:bg-slate-200"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <p className="px-3.5 py-6 text-center text-xs text-slate-500">
+                          Tidak ada antrean yang membutuhkan tindakan saat ini.
+                        </p>
+                      ) : (
+                        notifications.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setNotifMenuOpen(false);
+                              n.onClick();
+                            }}
+                            className="flex w-full items-start justify-between gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-sky-50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-slate-900">{n.title}</p>
+                              {n.subtitle && (
+                                <p className="mt-0.5 text-[11px] text-slate-500">{n.subtitle}</p>
+                              )}
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                n.tone === 'danger'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : n.tone === 'warn'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-sky-100 text-sky-800'
+                              }`}
+                            >
+                              {n.count}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </>
               )}
-            </button>
+            </div>
 
             <div className="hidden items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 sm:flex">
               <div className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white">
