@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { canApprovePp,
   canCheckPp,
   canCreatePp,
@@ -432,6 +432,7 @@ export default function SparepartModule({
   });
   const [prLines, setPrLines] = useState<PrDraftLine[]>([]);
   const [prSearchPart, setPrSearchPart] = useState('');
+  const prSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [prPartSuggestions, setPrPartSuggestions] = useState<PartRow[]>([]);
 
   // 4. PO Monitoring state
@@ -2852,8 +2853,9 @@ export default function SparepartModule({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Tambah Item ke PP</label>
+                <label className="block text-[11px] font-semibold text-slate-700">Tambah Item ke PP <span className="font-normal text-slate-500">(bisa tambah beberapa item sekaligus dalam 1 nomor PP)</span></label>
                 <input
+                  ref={prSearchInputRef}
                   type="text"
                   value={prSearchPart}
                   onChange={(e) => {
@@ -2883,7 +2885,7 @@ export default function SparepartModule({
                           <strong>{s.item_id}</strong> — {s.descriptions}
                         </span>
                         <span className="ml-2 shrink-0 text-slate-600">
-                          Stok: {s.current_stock} {s.unit}
+                          Stok: {s.current_stock} {s.unit} <span className="ml-1.5 rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white">+ Tambah</span>
                         </span>
                       </button>
                     ))}
@@ -2893,6 +2895,14 @@ export default function SparepartModule({
 
               {prLines.length > 0 && (
                 <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700">
+                      Daftar Item dalam PP Ini ({prLines.length} item)
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Semua item di bawah akan terbit dalam 1 nomor PP
+                    </span>
+                  </div>
                   {prLines.map((line, idx) => {
                     const lineKodeEq = (line.kode_equipment || 'SMP-GEN').trim();
                     const lineEqName = (line.equipment || 'GENERAL').trim();
@@ -2920,6 +2930,9 @@ export default function SparepartModule({
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 flex-1 text-xs font-semibold text-slate-900">
+                            <span className="mr-1.5 inline-block rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                              #{idx + 1}
+                            </span>
                             {line.label}
                           </div>
                           <button
@@ -3117,7 +3130,17 @@ export default function SparepartModule({
                 </div>
               )}
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    prSearchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    prSearchInputRef.current?.focus();
+                  }}
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                >
+                  + Tambah Item Lain
+                </button>
                 <button
                   type="submit"
                   disabled={busy || prLines.length === 0}
