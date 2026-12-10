@@ -9,6 +9,9 @@ interface PrLineInput {
   qty?: number | string;
   kode_equipment?: string | null;
   equipment?: string | null;
+  kode_sub_equipment?: string | null;
+  sub_equipment?: string | null;
+  unit?: string | null;
   purpose?: string;
   urgency?: string;
   local_import?: string;
@@ -17,8 +20,29 @@ interface PrLineInput {
   remark?: string | null;
 }
 
+
+let prExtraColsReadyPromise: Promise<void> | null = null;
+
+async function ensurePrExtraCols(): Promise<void> {
+  if (!prExtraColsReadyPromise) {
+    prExtraColsReadyPromise = (async () => {
+      await sql`
+        ALTER TABLE purchase_requests
+          ADD COLUMN IF NOT EXISTS unit VARCHAR(30),
+          ADD COLUMN IF NOT EXISTS kode_sub_equipment VARCHAR(40),
+          ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200)
+      `;
+    })().catch((err) => {
+      prExtraColsReadyPromise = null;
+      throw err;
+    });
+  }
+  return prExtraColsReadyPromise;
+}
+
 export async function GET(req: NextRequest) {
   try {
+    await ensurePrExtraCols();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -41,11 +65,11 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT
           pr.id_pp, pr.pp_no, pr.line_no, pr.pp_date, pr.no_spk,
-          pr.kode_equipment, pr.equipment, pr.item_id, pr.description,
+          pr.kode_equipment, pr.equipment, pr.kode_sub_equipment, pr.sub_equipment, pr.item_id, pr.description,
           pr.qty::float8 AS qty,
           pr.stock_at_request::float8 AS stock_at_request,
           COALESCE(p.current_stock, 0)::float8 AS current_stock_now,
-          COALESCE(p.unit, 'pcs') AS unit,
+          COALESCE(NULLIF(TRIM(pr.unit), ''), p.unit, 'pcs') AS unit,
           pr.purpose, pr.urgency, pr.local_import, pr.required_date,
           pr.kategori_pembelian, pr.remark, pr.approval_status,
           pr.created_by, pr.created_at,
@@ -64,6 +88,7 @@ export async function GET(req: NextRequest) {
             OR pr.item_id ILIKE ${qPattern}
             OR pr.description ILIKE ${qPattern}
             OR COALESCE(pr.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(pr.sub_equipment, '') ILIKE ${qPattern}
             OR COALESCE(pr.created_by, '') ILIKE ${qPattern}
             OR COALESCE(pr.remark, '') ILIKE ${qPattern}
           )
@@ -90,6 +115,7 @@ export async function GET(req: NextRequest) {
             OR pr.item_id ILIKE ${qPattern}
             OR pr.description ILIKE ${qPattern}
             OR COALESCE(pr.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(pr.sub_equipment, '') ILIKE ${qPattern}
             OR COALESCE(pr.created_by, '') ILIKE ${qPattern}
             OR COALESCE(pr.remark, '') ILIKE ${qPattern}
           )
@@ -123,6 +149,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensurePrExtraCols();
     const user = await getSessionUser();
     if (!user || !canCreatePp(user.role_akses)) {
       return NextResponse.json({ error: 'Akun Anda tidak memiliki akses membuat Purchase Request (PP).' }, { status: 403 });
@@ -157,7 +184,7 @@ export async function POST(req: NextRequest) {
       }
 
       const partRows = await sql`
-        SELECT item_id, descriptions, current_stock::float8 AS current_stock, kode_equipment, equipment, local_import
+        SELECT item_id, descriptions, current_stock::float8 AS current_stock, kode_equipment, equipment, sub_equipment, unit, local_import
         FROM master_parts
         WHERE item_id = ${itemId}
         LIMIT 1
@@ -172,9 +199,27 @@ export async function POST(req: NextRequest) {
         ? String(line.required_date)
         : (body.required_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.required_date)) ? String(body.required_date) : null);
 
+      const reqKodeEq = line.kode_equipment
+        ? String(line.kode_equipment).trim()
+        : (body.kode_equipment ? String(body.kode_equipment).trim() : (part.kode_equipment || null));
+      const reqEq = line.equipment
+        ? String(line.equipment).trim()
+        : (body.equipment ? String(body.equipment).trim() : (part.equipment || 'GENERAL'));
+      const reqKodeSubEq = line.kode_sub_equipment
+        ? String(line.kode_sub_equipment).trim()
+        : (body.kode_sub_equipment ? String(body.kode_sub_equipment).trim() : null);
+      const reqSubEq = line.sub_equipment !== undefined
+        ? (String(line.sub_equipment || '').trim() || null)
+        : (body.sub_equipment
+          ? String(body.sub_equipment).trim()
+          : (line.equipment ? null : (part.sub_equipment ? String(part.sub_equipment).trim() : null)));
+      const reqUnit = line.unit && String(line.unit).trim()
+        ? String(line.unit).trim()
+        : (part.unit ? String(part.unit).trim() : 'pcs');
+
       const saved = await sql`
         INSERT INTO purchase_requests (
-          pp_no, line_no, pp_date, no_spk, kode_equipment, equipment,
+          pp_no, line_no, pp_date, no_spk, kode_equipment, equipment, kode_sub_equipment, sub_equipment, unit,
           item_id, description, qty, stock_at_request,
           purpose, urgency, local_import, required_date, kategori_pembelian,
           remark, approval_status, created_by
@@ -183,8 +228,11 @@ export async function POST(req: NextRequest) {
           ${nextLine},
           ${ppDate}::date,
           ${noSpk}::int,
-          ${line.kode_equipment ? String(line.kode_equipment).trim() : (body.kode_equipment ? String(body.kode_equipment).trim() : (part.kode_equipment || null))},
-          ${line.equipment ? String(line.equipment).trim() : (body.equipment ? String(body.equipment).trim() : (part.equipment || 'GENERAL'))},
+          ${reqKodeEq},
+          ${reqEq},
+          ${reqKodeSubEq},
+          ${reqSubEq},
+          ${reqUnit},
           ${part.item_id},
           ${part.descriptions},
           ${qty}::numeric,

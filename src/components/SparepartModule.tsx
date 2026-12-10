@@ -133,6 +133,8 @@ interface PrRow {
   no_spk: number | null;
   kode_equipment: string | null;
   equipment: string | null;
+  kode_sub_equipment?: string | null;
+  sub_equipment?: string | null;
   item_id: string;
   description: string;
   qty: number;
@@ -217,6 +219,10 @@ interface PrDraftLine {
   equipment: string;
   kode_equipment: string;
   remark: string;
+  unit?: string;
+  kode_sub_equipment?: string;
+  sub_equipment?: string;
+  usages?: PartUsage[];
 }
 
 const SERVICE_GROUPS: Array<{ code: string; label: string; examples: string }> = [
@@ -920,24 +926,36 @@ export default function SparepartModule({
     onChangeTab('TRANSAKSI');
   }
 
+  function buildPrDraftLine(part: PartRow, useSuggestedQty: boolean): PrDraftLine {
+    const isSvc = part.category.toUpperCase() === 'SERVICE';
+    const resolved = resolvePartEquipmentDefaults(part);
+    const suggestedQty = useSuggestedQty
+      ? isSvc
+        ? 1
+        : Math.max(1, Math.ceil((part.min_stock || 1) - (part.current_stock || 0)))
+      : 1;
+    const partUnit = String(part.unit || (isSvc ? 'lot' : 'pcs')).trim();
+    return {
+      item_id: part.item_id,
+      label: isSvc
+        ? `${part.item_id} — ${part.descriptions} (Jasa • ${partUnit})`
+        : `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${partUnit})`,
+      qty: String(suggestedQty),
+      unit: partUnit,
+      equipment: resolved.equipment,
+      kode_equipment: resolved.kode_equipment,
+      kode_sub_equipment: resolved.kode_sub_equipment,
+      sub_equipment: resolved.sub_equipment,
+      usages: resolved.usages,
+      remark: '',
+    };
+  }
+
   function quickStartPr(part: PartRow) {
     const isSvc = part.category.toUpperCase() === 'SERVICE';
     setPrLines((prev) => {
       if (prev.some((l) => l.item_id === part.item_id)) return prev;
-      const suggestedQty = isSvc ? 1 : Math.max(1, Math.ceil((part.min_stock || 1) - (part.current_stock || 0)));
-      return [
-        ...prev,
-        {
-          item_id: part.item_id,
-          label: isSvc
-            ? `${part.item_id} — ${part.descriptions} (Jasa • ${part.unit})`
-            : `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
-          qty: String(suggestedQty),
-          equipment: part.equipment || 'GENERAL',
-          kode_equipment: part.kode_equipment || '',
-          remark: '',
-        },
-      ];
+      return [...prev, buildPrDraftLine(part, true)];
     });
     setPrHeader((prev) => ({
       ...prev,
@@ -1195,8 +1213,11 @@ export default function SparepartModule({
           items: prLines.map((l) => ({
             item_id: l.item_id,
             qty: l.qty,
+            unit: l.unit || undefined,
             equipment: l.equipment || 'GENERAL',
             kode_equipment: l.kode_equipment || null,
+            kode_sub_equipment: l.kode_sub_equipment || null,
+            sub_equipment: l.sub_equipment || null,
             remark: l.remark || prHeader.remark || null,
           })),
         }),
@@ -2849,17 +2870,10 @@ export default function SparepartModule({
                         key={s.item_id}
                         type="button"
                         onClick={() => {
-                          setPrLines((prev) => [
-                            ...prev,
-                            {
-                              item_id: s.item_id,
-                              label: `${s.item_id} — ${s.descriptions} (Stok: ${s.current_stock} ${s.unit})`,
-                              qty: '1',
-                              equipment: s.equipment || 'GENERAL',
-                              kode_equipment: s.kode_equipment || '',
-                              remark: '',
-                            },
-                          ]);
+                          setPrLines((prev) => [...prev, buildPrDraftLine(s, false)]);
+                          if (s.category.toUpperCase() === 'SERVICE') {
+                            setPrHeader((prev) => ({ ...prev, kategori_pembelian: 'Jasa' }));
+                          }
                           setPrSearchPart('');
                           setPrPartSuggestions([]);
                         }}
@@ -2878,47 +2892,228 @@ export default function SparepartModule({
               </div>
 
               {prLines.length > 0 && (
-                <div className="space-y-2">
-                  {prLines.map((line, idx) => (
-                    <div
-                      key={`${line.item_id}-${idx}`}
-                      className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5"
-                    >
-                      <div className="min-w-44 flex-1 text-xs font-semibold text-slate-900">
-                        {line.label}
-                      </div>
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="any"
-                        value={line.qty}
-                        onChange={(e) =>
-                          setPrLines((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, qty: e.target.value } : x))
-                          )
-                        }
-                        className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
-                        placeholder="Qty"
-                      />
-                      <input
-                        value={line.equipment}
-                        onChange={(e) =>
-                          setPrLines((prev) =>
-                            prev.map((x, i) => (i === idx ? { ...x, equipment: e.target.value } : x))
-                          )
-                        }
-                        className="w-36 rounded border border-slate-300 px-2 py-1 text-xs"
-                        placeholder="Mesin"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setPrLines((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded bg-rose-100 px-2 py-1 text-xs font-bold text-rose-700"
+                <div className="space-y-2.5">
+                  {prLines.map((line, idx) => {
+                    const lineKodeEq = (line.kode_equipment || 'SMP-GEN').trim();
+                    const lineEqName = (line.equipment || 'GENERAL').trim();
+                    const lineSubs =
+                      (!lineKodeEq || lineKodeEq.toUpperCase() === 'SMP-GEN') &&
+                      (!lineEqName || lineEqName.toUpperCase() === 'GENERAL')
+                        ? []
+                        : subEquipOptions.filter(
+                            (s) =>
+                              (lineKodeEq &&
+                                lineKodeEq.toUpperCase() !== 'SMP-GEN' &&
+                                s.kode_equipment.trim().toUpperCase() === lineKodeEq.toUpperCase()) ||
+                              (lineEqName &&
+                                lineEqName.toUpperCase() !== 'GENERAL' &&
+                                s.equipment.trim().toUpperCase() === lineEqName.toUpperCase())
+                          );
+                    const lineUnit = (line.unit || 'pcs').trim();
+                    const isStdUnit = Boolean(findMasterUnit(lineUnit));
+                    const lineUsages = Array.isArray(line.usages) ? line.usages : [];
+
+                    return (
+                      <div
+                        key={`${line.item_id}-${idx}`}
+                        className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
                       >
-                        Hapus
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 text-xs font-semibold text-slate-900">
+                            {line.label}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPrLines((prev) => prev.filter((_, i) => i !== idx))}
+                            className="shrink-0 rounded bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-200"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+
+                        {lineUsages.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              Pilihan mesin di Master:
+                            </span>
+                            {lineUsages.map((u, uIdx) => {
+                              const isPicked =
+                                lineKodeEq.toUpperCase() === u.kode_equipment.trim().toUpperCase() &&
+                                (line.sub_equipment || '').trim().toUpperCase() ===
+                                  (u.sub_equipment || '').trim().toUpperCase();
+                              return (
+                                <button
+                                  key={`pr-u-${idx}-${u.kode_equipment}-${u.kode_sub_equipment || uIdx}`}
+                                  type="button"
+                                  onClick={() =>
+                                    setPrLines((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              kode_equipment: u.kode_equipment,
+                                              equipment: u.equipment,
+                                              kode_sub_equipment: u.kode_sub_equipment || '',
+                                              sub_equipment: u.sub_equipment || '',
+                                            }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+                                    isPicked
+                                      ? 'border-sky-600 bg-sky-600 text-white'
+                                      : 'border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100'
+                                  }`}
+                                >
+                                  {u.equipment}
+                                  {u.sub_equipment ? ` → ${u.sub_equipment}` : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-semibold text-slate-600">
+                              Qty *
+                            </label>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              value={line.qty}
+                              onChange={(e) =>
+                                setPrLines((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, qty: e.target.value } : x))
+                                )
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                              placeholder="Qty"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] font-semibold text-slate-600">
+                              Satuan *
+                            </label>
+                            <select
+                              value={lineUnit}
+                              onChange={(e) =>
+                                setPrLines((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, unit: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                            >
+                              {lineUnit && !isStdUnit && (
+                                <option value={lineUnit}>{lineUnit} (Satuan lama)</option>
+                              )}
+                              {MASTER_UNIT_GROUPS.map((grp) => (
+                                <optgroup key={grp.group} label={grp.group}>
+                                  {grp.units.map((u) => (
+                                    <option key={u.code} value={u.code}>
+                                      {u.code} — {u.keterangan}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="sm:col-span-3">
+                            <label className="block text-[10px] font-semibold text-slate-600">
+                              Mesin / Equipment
+                            </label>
+                            <select
+                              value={lineKodeEq || 'SMP-GEN'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const found = equipOptions.find(
+                                  (eq) => eq.kode_equipment.trim() === val.trim()
+                                );
+                                setPrLines((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          kode_equipment: val,
+                                          equipment: found ? found.equipment : 'GENERAL',
+                                          kode_sub_equipment: '',
+                                          sub_equipment: '',
+                                        }
+                                      : x
+                                  )
+                                );
+                              }}
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                            >
+                              <option value="SMP-GEN">GENERAL (Umum)</option>
+                              {equipOptions.map((eq) => (
+                                <option key={eq.kode_equipment} value={eq.kode_equipment}>
+                                  {eq.equipment} ({eq.kode_equipment})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <label className="block text-[10px] font-semibold text-slate-600">
+                              Sub Mesin / Sub-Equipment
+                            </label>
+                            <select
+                              disabled={!lineKodeEq || lineKodeEq.toUpperCase() === 'SMP-GEN'}
+                              value={
+                                line.kode_sub_equipment
+                                  ? line.kode_sub_equipment
+                                  : line.sub_equipment
+                                    ? '__MASTER_TEXT__'
+                                    : ''
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === '__MASTER_TEXT__') return;
+                                const found = lineSubs.find((s) => s.kode_sub_equipment === val);
+                                setPrLines((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          kode_sub_equipment: val,
+                                          sub_equipment: found ? found.sub_equipment : '',
+                                        }
+                                      : x
+                                  )
+                                );
+                              }}
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
+                            >
+                              <option value="">
+                                {!lineKodeEq || lineKodeEq.toUpperCase() === 'SMP-GEN'
+                                  ? '-- Pilih mesin terlebih dahulu --'
+                                  : lineSubs.length === 0
+                                    ? '-- Tidak ada sub-mesin terdaftar --'
+                                    : '-- Umum / Seluruh Bagian Mesin Ini --'}
+                              </option>
+                              {!line.kode_sub_equipment && line.sub_equipment && (
+                                <option value="__MASTER_TEXT__">
+                                  {line.sub_equipment} (dari Master)
+                                </option>
+                              )}
+                              {lineSubs.map((sub) => (
+                                <option key={sub.kode_sub_equipment} value={sub.kode_sub_equipment}>
+                                  {sub.sub_equipment} ({sub.kode_sub_equipment})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -3025,7 +3220,7 @@ export default function SparepartModule({
                               </div>
                               <p className="mt-1 text-xs font-semibold text-slate-900">{it.description}</p>
                               <p className="mt-0.5 text-[11px] text-slate-600">
-                                Qty: <strong>{it.qty} {it.unit}</strong> • Stok Kini: {it.current_stock_now} • Mesin: {it.equipment || 'GENERAL'}
+                                Qty: <strong>{it.qty} {it.unit}</strong> • Stok Kini: {it.current_stock_now} • Mesin: {it.equipment || 'GENERAL'}{it.sub_equipment ? ` → ${it.sub_equipment}` : ''}
                                 {it.remark ? ` • ${it.remark}` : ''}
                               </p>
                               {it.rejection_reason && (
