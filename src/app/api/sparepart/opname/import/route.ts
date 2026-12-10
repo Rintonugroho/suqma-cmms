@@ -10,7 +10,7 @@ let batchColPromise: Promise<void> | null = null;
 async function ensureBatchCol(): Promise<void> {
   if (!batchColPromise) {
     batchColPromise = (async () => {
-      await sql`ALTER TABLE stock_opname_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(60)`;
+      await sql`ALTER TABLE stock_opname_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(60), ADD COLUMN IF NOT EXISTS captured_at TIMESTAMPTZ DEFAULT NOW()`;
     })().catch((err) => {
       batchColPromise = null;
       throw err;
@@ -292,7 +292,7 @@ export async function POST(req: NextRequest) {
     const batchId = buildBatchId();
     await sql`
       INSERT INTO stock_opname_logs (
-        audit_id, batch_id, opname_date, item_id, description, location,
+        audit_id, batch_id, opname_date, captured_at, item_id, description, location,
         system_stock, actual_stock, difference, status_selisih,
         physical_condition, process_status, checked_by, remark
       )
@@ -300,6 +300,7 @@ export async function POST(req: NextRequest) {
         u.audit_id,
         ${batchId},
         ${opnameDate}::date,
+        NOW(),
         u.item_id,
         u.description,
         NULLIF(u.location, ''),

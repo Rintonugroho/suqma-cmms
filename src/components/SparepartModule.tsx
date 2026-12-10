@@ -214,6 +214,10 @@ interface OpnameRow {
   posted_by: string | null;
   posted_at: string | null;
   remark: string | null;
+  captured_at?: string | null;
+  stock_before_posting?: number | null;
+  stock_after_posting?: number | null;
+  pending_movement?: number;
 }
 
 interface PrDraftLine {
@@ -512,6 +516,7 @@ export default function SparepartModule({
     location: '',
     physical_condition: 'Good',
     checked_by: userName,
+    captured_at: '',
     remark: '',
   });
 
@@ -1601,7 +1606,8 @@ export default function SparepartModule({
         location: '',
         physical_condition: 'Good',
     checked_by: userName,
-        remark: '',
+        captured_at: '',
+    remark: '',
       });
       await loadOpname();
     } finally {
@@ -4167,6 +4173,17 @@ export default function SparepartModule({
                   </select>
                 </div>
                 <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Waktu Hitung Fisik (Opsional)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={opForm.captured_at}
+                    onChange={(e) => setOpForm({ ...opForm, captured_at: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
                   <label className="block text-[11px] font-semibold text-slate-700">Catatan</label>
                   <input
                     value={opForm.remark}
@@ -4389,8 +4406,23 @@ export default function SparepartModule({
                             {op.difference > 0 ? `+${op.difference}` : op.difference} ({op.status_selisih || '-'})
                           </strong>
                         </p>
+                        {op.process_status === 'DRAFT' && Number(op.pending_movement || 0) !== 0 && (
+                          <p className="mt-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                            Mutasi pasca-hitung: {Number(op.pending_movement) > 0 ? `+${op.pending_movement}` : op.pending_movement} {op.unit} • Estimasi saldo saat posting:{' '}
+                            <strong>{Math.round((op.actual_stock + Number(op.pending_movement || 0)) * 10000) / 10000} {op.unit}</strong>
+                          </p>
+                        )}
+                        {op.process_status === 'POSTED' &&
+                          op.stock_after_posting !== null &&
+                          op.stock_after_posting !== undefined &&
+                          op.stock_after_posting !== op.actual_stock && (
+                            <p className="mt-0.5 text-[11px] font-semibold text-teal-800">
+                              Saldo final setelah rekonsiliasi mutasi susulan: <strong>{op.stock_after_posting} {op.unit}</strong>
+                            </p>
+                          )}
                         <p className="mt-0.5 text-[10px] text-slate-500">
                           Dicek: {op.checked_by || '-'}
+                          {op.captured_at ? ` • Waktu hitung: ${fmtDateTime(op.captured_at)}` : ''}
                           {op.posted_by ? ` • Diposting: ${op.posted_by} (${fmtDateTime(op.posted_at)})` : ''}
                         </p>
                       </div>

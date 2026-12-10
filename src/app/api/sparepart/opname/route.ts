@@ -5,22 +5,42 @@ import { getSessionUser } from '@/lib/auth';
 import { canManageInventory, canPostOpname } from '@/lib/roles';
 import { getWibDateString, toNonNegativeNumber } from '@/lib/sparepart';
 
-let opBatchColPromise: Promise<void> | null = null;
-async function ensureOpBatchCol(): Promise<void> {
-  if (!opBatchColPromise) {
-    opBatchColPromise = (async () => {
-      await sql`ALTER TABLE stock_opname_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(60)`;
+let opInfraPromise: Promise<void> | null = null;
+async function ensureOpInfra(): Promise<void> {
+  if (!opInfraPromise) {
+    opInfraPromise = (async () => {
+      await sql`
+        ALTER TABLE stock_opname_logs
+          ADD COLUMN IF NOT EXISTS batch_id VARCHAR(60),
+          ADD COLUMN IF NOT EXISTS captured_at TIMESTAMPTZ DEFAULT NOW(),
+          ADD COLUMN IF NOT EXISTS stock_before_posting NUMERIC,
+          ADD COLUMN IF NOT EXISTS stock_after_posting NUMERIC
+      `;
     })().catch((err) => {
-      opBatchColPromise = null;
+      opInfraPromise = null;
       throw err;
     });
   }
-  return opBatchColPromise;
+  return opInfraPromise;
+}
+
+function parseCapturedAtIso(raw: unknown): string | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  // Format datetime-local tanpa timezone (YYYY-MM-DDTHH:mm[:ss]) dianggap WIB (+07:00)
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(s)) {
+    const withSec = s.length === 16 ? `${s}:00` : s;
+    const d = new Date(`${withSec}+07:00`);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 export async function GET(req: NextRequest) {
   try {
-    await ensureOpBatchCol();
+    await ensureOpInfra();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -42,7 +62,26 @@ export async function GET(req: NextRequest) {
         o.actual_stock::float8 AS actual_stock,
         o.difference::float8 AS difference,
         o.status_selisih, o.physical_condition, o.process_status,
-        o.checked_by, o.posted_by, o.posted_at, o.remark, o.created_at
+        o.checked_by, o.posted_by, o.posted_at, o.remark, o.created_at,
+        COALESCE(o.captured_at, o.created_at) AS captured_at,
+        o.stock_before_posting::float8 AS stock_before_posting,
+        o.stock_after_posting::float8 AS stock_after_posting,
+        CASE
+          WHEN o.process_status = 'DRAFT' THEN COALESCE((
+            SELECT SUM(
+              CASE
+                WHEN t.tx_type = 'IN' THEN t.qty
+                WHEN t.tx_type = 'OUT' THEN -t.qty
+                WHEN t.tx_type = 'OPNAME_ADJ' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
+                ELSE 0
+              END
+            )::float8
+            FROM part_transactions t
+            WHERE t.item_id = o.item_id
+              AND t.created_at > COALESCE(o.captured_at, o.created_at)
+          ), 0)
+          ELSE 0
+        END AS pending_movement
       FROM stock_opname_logs o
       LEFT JOIN master_parts p ON p.item_id = o.item_id
       WHERE (${processStatus} = 'ALL' OR UPPER(o.process_status) = ${processStatus})
@@ -70,7 +109,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await ensureOpBatchCol();
+    await ensureOpInfra();
     const user = await getSessionUser();
     if (!user || !canManageInventory(user.role_akses)) {
       return NextResponse.json(
@@ -96,9 +135,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Item ${itemId} tidak ditemukan.` }, { status: 404 });
     }
 
-    const systemStock = Number(part.current_stock ?? 0);
+    const capturedAtIso = parseCapturedAtIso(body.captured_at) || new Date().toISOString();
+
+    // Hitung mutasi yang terjadi setelah captured_at (bila petugas mengisi waktu hitung lebih awal)
+    const moveRows = await sql`
+      SELECT COALESCE(SUM(
+        CASE
+          WHEN tx_type = 'IN' THEN qty
+          WHEN tx_type = 'OUT' THEN -qty
+          WHEN tx_type = 'OPNAME_ADJ' THEN (COALESCE(stock_after, 0) - COALESCE(stock_before, 0))
+          ELSE 0
+        END
+      ), 0)::float8 AS net_after
+      FROM part_transactions
+      WHERE item_id = ${part.item_id}
+        AND created_at > ${capturedAtIso}::timestamptz
+    `;
+    const netAfterAtCreate = Number(moveRows[0]?.net_after ?? 0);
+    const systemStockAtCapture =
+      Math.round((Number(part.current_stock ?? 0) - netAfterAtCreate) * 10000) / 10000;
     const actualStock = toNonNegativeNumber(body.actual_stock, 0);
-    const diff = Math.round((actualStock - systemStock) * 10000) / 10000;
+    const diff = Math.round((actualStock - systemStockAtCapture) * 10000) / 10000;
     const statusSelisih = diff === 0 ? 'Sesuai' : diff > 0 ? 'Lebih' : 'Kurang';
     const auditId = `SO-${crypto.randomUUID()}`;
     const opnameDate =
@@ -108,16 +165,17 @@ export async function POST(req: NextRequest) {
 
     const saved = await sql`
       INSERT INTO stock_opname_logs (
-        audit_id, opname_date, item_id, description, location,
+        audit_id, opname_date, captured_at, item_id, description, location,
         system_stock, actual_stock, difference, status_selisih,
         physical_condition, process_status, checked_by, remark
       ) VALUES (
         ${auditId},
         ${opnameDate}::date,
+        ${capturedAtIso}::timestamptz,
         ${part.item_id},
         ${part.descriptions},
         ${body.location ? String(body.location).trim() : (part.location || null)},
-        ${systemStock}::numeric,
+        ${systemStockAtCapture}::numeric,
         ${actualStock}::numeric,
         ${diff}::numeric,
         ${statusSelisih},
@@ -133,7 +191,7 @@ export async function POST(req: NextRequest) {
       {
         success: true,
         opname: saved[0],
-        message: `Draf opname ${itemId} tersimpan (Sistem: ${systemStock}, Fisik: ${actualStock}, Selisih: ${diff}). Menunggu posting Manager.`,
+        message: `Draf opname ${itemId} tersimpan (Sistem saat hitung: ${systemStockAtCapture}, Fisik: ${actualStock}, Selisih: ${diff}). Menunggu posting Manager.`,
       },
       { status: 201 }
     );
@@ -145,7 +203,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await ensureOpBatchCol();
+    await ensureOpInfra();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -156,7 +214,7 @@ export async function PATCH(req: NextRequest) {
     const batchId = body.batch_id ? String(body.batch_id).trim() : null;
     const action = String(body.action || '').trim().toUpperCase();
 
-    // 1. Aksi Massal: POST_ALL_DRAFT atau POST_BATCH
+    // 1. Aksi Massal: POST_ALL_DRAFT atau POST_BATCH (memperhitungkan mutasi setelah captured_at)
     if (action === 'POST_ALL_DRAFT' || action === 'POST_BATCH') {
       if (!canPostOpname(user.role_akses)) {
         return NextResponse.json(
@@ -172,30 +230,53 @@ export async function PATCH(req: NextRequest) {
       const bulkPosted = await sql`
         WITH target_drafts AS (
           SELECT DISTINCT ON (l.item_id)
-            l.audit_id, l.item_id, l.actual_stock, l.remark
+            l.audit_id, l.item_id, l.actual_stock, l.remark,
+            COALESCE(l.captured_at, l.created_at) AS captured_ts
           FROM stock_opname_logs l
           WHERE l.process_status = 'DRAFT'
             AND (${targetBatch}::text IS NULL OR l.batch_id = ${targetBatch})
           ORDER BY l.item_id, l.created_at DESC
         ),
-        prev AS (
+        locked_parts AS (
           SELECT
             mp.item_id, mp.current_stock, mp.unit, mp.kode_equipment, mp.equipment, mp.location,
-            td.audit_id, td.actual_stock, td.remark
+            td.audit_id, td.actual_stock, td.remark, td.captured_ts,
+            COALESCE((
+              SELECT SUM(
+                CASE
+                  WHEN t.tx_type = 'IN' THEN t.qty
+                  WHEN t.tx_type = 'OUT' THEN -t.qty
+                  WHEN t.tx_type = 'OPNAME_ADJ' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
+                  ELSE 0
+                END
+              )
+              FROM part_transactions t
+              WHERE t.item_id = mp.item_id
+                AND t.created_at > td.captured_ts
+            ), 0) AS net_after
           FROM master_parts mp
           JOIN target_drafts td ON td.item_id = mp.item_id
           FOR UPDATE OF mp
         ),
+        reconciled AS (
+          SELECT
+            *,
+            (actual_stock + net_after) AS target_stock
+          FROM locked_parts
+        ),
+        valid_reconciled AS (
+          SELECT * FROM reconciled WHERE target_stock >= 0
+        ),
         upd_part AS (
           UPDATE master_parts mp
-          SET current_stock = p.actual_stock, updated_at = NOW()
-          FROM prev p
-          WHERE mp.item_id = p.item_id
+          SET current_stock = r.target_stock, updated_at = NOW()
+          FROM valid_reconciled r
+          WHERE mp.item_id = r.item_id
           RETURNING
-            mp.item_id, p.audit_id, p.remark,
-            p.current_stock AS stock_before,
+            mp.item_id, r.audit_id, r.remark, r.actual_stock, r.net_after,
+            r.current_stock AS stock_before,
             mp.current_stock AS stock_after,
-            p.unit, p.kode_equipment, p.equipment, p.location
+            r.unit, r.kode_equipment, r.equipment, r.location
         ),
         ins_tx AS (
           INSERT INTO part_transactions (
@@ -217,7 +298,13 @@ export async function PATCH(req: NextRequest) {
             'Completed',
             ${user.nama_karyawan},
             u.location,
-            COALESCE(u.remark, 'Posting Stock Opname ' || u.audit_id),
+            TRIM(
+              COALESCE(u.remark, 'Posting Stock Opname ' || u.audit_id) ||
+              CASE
+                WHEN u.net_after <> 0 THEN ' [Mutasi pasca-hitung: ' || CASE WHEN u.net_after > 0 THEN '+' ELSE '' END || u.net_after::text || ']'
+                ELSE ''
+              END
+            ),
             ${user.nama_karyawan}
           FROM upd_part u
           WHERE u.stock_after <> u.stock_before
@@ -227,12 +314,17 @@ export async function PATCH(req: NextRequest) {
         upd_log AS (
           UPDATE stock_opname_logs l
           SET
-            system_stock   = u.stock_before,
-            difference     = u.stock_after - u.stock_before,
-            status_selisih = CASE
+            stock_before_posting = u.stock_before,
+            stock_after_posting  = u.stock_after,
+            difference           = u.stock_after - u.stock_before,
+            status_selisih       = CASE
               WHEN u.stock_after = u.stock_before THEN 'Sesuai'
               WHEN u.stock_after > u.stock_before THEN 'Lebih'
               ELSE 'Kurang'
+            END,
+            remark = CASE
+              WHEN u.net_after <> 0 THEN TRIM(COALESCE(l.remark, '') || ' [Rekonsiliasi mutasi pasca-hitung: ' || CASE WHEN u.net_after > 0 THEN '+' ELSE '' END || u.net_after::text || ' -> saldo ' || u.stock_after::text || ']')
+              ELSE l.remark
             END,
             process_status = 'POSTED',
             posted_by      = ${user.nama_karyawan},
@@ -240,25 +332,42 @@ export async function PATCH(req: NextRequest) {
           FROM upd_part u
           WHERE l.audit_id = u.audit_id
             AND l.process_status = 'DRAFT'
-          RETURNING l.audit_id, l.difference::float8 AS difference
+          RETURNING l.audit_id, l.difference::float8 AS difference, u.net_after::float8 AS net_after
         )
         SELECT
-          COUNT(*)::int AS posted_count,
-          COUNT(*) FILTER (WHERE difference <> 0)::int AS adjusted_count
-        FROM upd_log
+          (SELECT COUNT(*)::int FROM upd_log) AS posted_count,
+          (SELECT COUNT(*) FILTER (WHERE difference <> 0)::int FROM upd_log) AS adjusted_count,
+          (SELECT COUNT(*) FILTER (WHERE net_after <> 0)::int FROM upd_log) AS reconciled_count,
+          (SELECT COUNT(*)::int FROM reconciled WHERE target_stock < 0) AS skipped_negative_count
       `;
 
       const postedCount = Number(bulkPosted[0]?.posted_count ?? 0);
       const adjustedCount = Number(bulkPosted[0]?.adjusted_count ?? 0);
+      const reconciledCount = Number(bulkPosted[0]?.reconciled_count ?? 0);
+      const skippedNegative = Number(bulkPosted[0]?.skipped_negative_count ?? 0);
+
+      if (postedCount === 0 && skippedNegative > 0) {
+        return NextResponse.json(
+          {
+            error: `${skippedNegative} draf ditahan karena mutasi susulan pasca-hitung menghasilkan saldo negatif. Mohon cek fisik & rekonsiliasi manual.`,
+          },
+          { status: 409 }
+        );
+      }
       if (postedCount === 0) {
-        return NextResponse.json({ error: 'Tidak ada draf Stock Opname (DRAFT) yang bisa diposting.' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'Tidak ada draf Stock Opname (DRAFT) yang bisa diposting.' },
+          { status: 400 }
+        );
       }
 
       return NextResponse.json({
         success: true,
         postedCount,
         adjustedCount,
-        message: `${postedCount} draf Stock Opname berhasil diposting sekaligus (${adjustedCount} item disesuaikan saldonya & dicatat jurnal OPNAME_ADJ).`,
+        reconciledCount,
+        skippedNegativeCount: skippedNegative,
+        message: `${postedCount} draf Stock Opname diposting (${adjustedCount} item disesuaikan${reconciledCount > 0 ? `, ${reconciledCount} item direkonsiliasi dengan mutasi susulan` : ''}${skippedNegative > 0 ? `, ${skippedNegative} item ditahan karena saldo terhitung negatif` : ''}).`,
       });
     }
 
@@ -321,7 +430,11 @@ export async function PATCH(req: NextRequest) {
       }
 
       const opRows = await sql`
-        SELECT audit_id, opname_date, item_id, actual_stock::float8 AS actual_stock, process_status, remark
+        SELECT
+          audit_id, opname_date, item_id,
+          actual_stock::float8 AS actual_stock,
+          process_status, remark,
+          COALESCE(captured_at, created_at) AS captured_ts
         FROM stock_opname_logs
         WHERE audit_id = ${auditId}
         LIMIT 1
@@ -336,17 +449,43 @@ export async function PATCH(req: NextRequest) {
 
       const posted = await sql`
         WITH prev AS (
-          SELECT item_id, current_stock, unit, kode_equipment, equipment, location
-          FROM master_parts
-          WHERE item_id = ${op.item_id}
-          FOR UPDATE
+          SELECT
+            mp.item_id, mp.current_stock, mp.unit, mp.kode_equipment, mp.equipment, mp.location,
+            COALESCE((
+              SELECT SUM(
+                CASE
+                  WHEN t.tx_type = 'IN' THEN t.qty
+                  WHEN t.tx_type = 'OUT' THEN -t.qty
+                  WHEN t.tx_type = 'OPNAME_ADJ' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
+                  ELSE 0
+                END
+              )
+              FROM part_transactions t
+              WHERE t.item_id = mp.item_id
+                AND t.created_at > ${op.captured_ts}::timestamptz
+            ), 0) AS net_after
+          FROM master_parts mp
+          WHERE mp.item_id = ${op.item_id}
+          FOR UPDATE OF mp
+        ),
+        calc AS (
+          SELECT
+            *,
+            (${actualStock}::numeric + net_after) AS target_stock
+          FROM prev
         ),
         upd_part AS (
           UPDATE master_parts mp
-          SET current_stock = ${actualStock}::numeric, updated_at = NOW()
-          FROM prev p
-          WHERE mp.item_id = p.item_id
-          RETURNING mp.item_id, p.current_stock AS stock_before, mp.current_stock AS stock_after, p.unit, p.kode_equipment, p.equipment, p.location
+          SET current_stock = c.target_stock, updated_at = NOW()
+          FROM calc c
+          WHERE mp.item_id = c.item_id
+            AND c.target_stock >= 0
+          RETURNING
+            mp.item_id,
+            c.current_stock AS stock_before,
+            mp.current_stock AS stock_after,
+            c.net_after,
+            c.unit, c.kode_equipment, c.equipment, c.location
         ),
         ins_tx AS (
           INSERT INTO part_transactions (
@@ -368,7 +507,13 @@ export async function PATCH(req: NextRequest) {
             'Completed',
             ${user.nama_karyawan},
             u.location,
-            COALESCE(${op.remark || null}::text, 'Posting Stock Opname ' || ${auditId}),
+            TRIM(
+              COALESCE(${op.remark || null}::text, 'Posting Stock Opname ' || ${auditId}) ||
+              CASE
+                WHEN u.net_after <> 0 THEN ' [Mutasi pasca-hitung: ' || CASE WHEN u.net_after > 0 THEN '+' ELSE '' END || u.net_after::text || ']'
+                ELSE ''
+              END
+            ),
             ${user.nama_karyawan}
           FROM upd_part u
           WHERE u.stock_after <> u.stock_before
@@ -378,12 +523,17 @@ export async function PATCH(req: NextRequest) {
         upd_log AS (
           UPDATE stock_opname_logs l
           SET
-            system_stock   = u.stock_before,
-            difference     = u.stock_after - u.stock_before,
-            status_selisih = CASE
+            stock_before_posting = u.stock_before,
+            stock_after_posting  = u.stock_after,
+            difference           = u.stock_after - u.stock_before,
+            status_selisih       = CASE
               WHEN u.stock_after = u.stock_before THEN 'Sesuai'
               WHEN u.stock_after > u.stock_before THEN 'Lebih'
               ELSE 'Kurang'
+            END,
+            remark = CASE
+              WHEN u.net_after <> 0 THEN TRIM(COALESCE(l.remark, '') || ' [Rekonsiliasi mutasi pasca-hitung: ' || CASE WHEN u.net_after > 0 THEN '+' ELSE '' END || u.net_after::text || ' -> saldo ' || u.stock_after::text || ']')
+              ELSE l.remark
             END,
             process_status = 'POSTED',
             posted_by      = ${user.nama_karyawan},
@@ -391,19 +541,55 @@ export async function PATCH(req: NextRequest) {
           FROM upd_part u
           WHERE l.audit_id = ${auditId}
             AND l.process_status = 'DRAFT'
-          RETURNING l.audit_id, l.item_id, l.system_stock::float8 AS system_stock, l.actual_stock::float8 AS actual_stock, l.difference::float8 AS difference
+          RETURNING
+            l.audit_id, l.item_id,
+            l.system_stock::float8 AS system_stock,
+            l.actual_stock::float8 AS actual_stock,
+            l.stock_before_posting::float8 AS stock_before_posting,
+            l.stock_after_posting::float8 AS stock_after_posting,
+            l.difference::float8 AS difference,
+            u.net_after::float8 AS net_after
         )
         SELECT * FROM upd_log
       `;
 
       if (!posted[0]) {
+        const negCheck = await sql`
+          SELECT COALESCE(SUM(
+            CASE
+              WHEN tx_type = 'IN' THEN qty
+              WHEN tx_type = 'OUT' THEN -qty
+              WHEN tx_type = 'OPNAME_ADJ' THEN (COALESCE(stock_after, 0) - COALESCE(stock_before, 0))
+              ELSE 0
+            END
+          ), 0)::float8 AS net_after
+          FROM part_transactions
+          WHERE item_id = ${op.item_id}
+            AND created_at > ${op.captured_ts}::timestamptz
+        `;
+        const netAfter = Number(negCheck[0]?.net_after ?? 0);
+        if (actualStock + netAfter < 0) {
+          return NextResponse.json(
+            {
+              error: `Posting ditolak untuk rekonsiliasi: fisik saat hitung (${actualStock}) + mutasi pasca-hitung (${netAfter}) = ${actualStock + netAfter} (negatif). Mohon cek fisik ulang.`,
+            },
+            { status: 409 }
+          );
+        }
         return NextResponse.json({ error: 'Gagal memposting Stock Opname.' }, { status: 500 });
       }
 
+      const p = posted[0];
+      const net = Number(p.net_after ?? 0);
+      const reconNote =
+        net !== 0
+          ? ` (memperhitungkan mutasi pasca-hitung ${net > 0 ? `+${net}` : net})`
+          : '';
+
       return NextResponse.json({
         success: true,
-        opname: posted[0],
-        message: `Stock Opname ${posted[0].item_id} berhasil diposting. Saldo disesuaikan dari ${posted[0].system_stock} menjadi ${posted[0].actual_stock}.`,
+        opname: p,
+        message: `Stock Opname ${p.item_id} berhasil diposting${reconNote}. Saldo akhir disesuaikan dari ${p.stock_before_posting} menjadi ${p.stock_after_posting}.`,
       });
     }
 

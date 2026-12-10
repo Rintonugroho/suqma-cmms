@@ -152,111 +152,293 @@ export async function POST(req: NextRequest) {
     await ensurePrExtraCols();
     const user = await getSessionUser();
     if (!user || !canCreatePp(user.role_akses)) {
-      return NextResponse.json({ error: 'Akun Anda tidak memiliki akses membuat Purchase Request (PP).' }, { status: 403 });
+      return NextResponse.json(
+        { error: 'Akun Anda tidak memiliki akses membuat Purchase Request (PP).' },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
-    const rawItems: PrLineInput[] = Array.isArray(body.items) && body.items.length > 0
-      ? body.items
-      : [body];
+    const rawItems: PrLineInput[] =
+      Array.isArray(body.items) && body.items.length > 0 ? body.items : [body];
 
-    const ppNo = body.pp_no ? String(body.pp_no).trim() : await generateNextPpNo();
-    const ppDate = body.pp_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.pp_date))
-      ? String(body.pp_date)
-      : getWibDateString();
-    const noSpk = body.no_spk && /^\d+$/.test(String(body.no_spk).trim()) ? Number(body.no_spk) : null;
+    if (rawItems.length === 0) {
+      return NextResponse.json({ error: 'Minimal 1 item wajib diisi pada pengajuan PP.' }, { status: 400 });
+    }
 
-    // Cari nomor baris terakhir jika menambahkan ke PP existing
-    const lineRows = await sql`
-      SELECT COALESCE(MAX(line_no), 0)::int AS max_line
-      FROM purchase_requests
-      WHERE pp_no = ${ppNo}
-    `;
-    let nextLine = Number(lineRows[0]?.max_line ?? 0);
-
-    const inserted: unknown[] = [];
-
-    for (const line of rawItems) {
-      const itemId = String(line.item_id || '').trim();
-      const qty = toPositiveNumber(line.qty);
+    // 1. Validasi bentuk input seluruh baris terlebih dahulu sebelum menyentuh database
+    const parsedLines: Array<{
+      lineIndex: number;
+      itemId: string;
+      qty: number;
+      line: PrLineInput;
+    }> = [];
+    for (let i = 0; i < rawItems.length; i++) {
+      const line = rawItems[i];
+      const itemId = String(line?.item_id || '').trim();
+      const qty = toPositiveNumber(line?.qty);
       if (!itemId || !qty) {
-        return NextResponse.json({ error: 'Setiap baris PP wajib memiliki Item ID dan Qty > 0.' }, { status: 400 });
+        return NextResponse.json(
+          { error: `Baris #${i + 1} tidak valid: setiap baris PP wajib memiliki Item ID dan Qty > 0.` },
+          { status: 400 }
+        );
       }
+      parsedLines.push({ lineIndex: i + 1, itemId, qty, line });
+    }
 
-      const partRows = await sql`
-        SELECT item_id, descriptions, current_stock::float8 AS current_stock, kode_equipment, equipment, sub_equipment, unit, local_import
-        FROM master_parts
-        WHERE item_id = ${itemId}
-        LIMIT 1
-      `;
-      const part = partRows[0];
-      if (!part) {
-        return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog master_parts.` }, { status: 404 });
-      }
+    // 2. Ambil & validasi seluruh master_parts sekaligus (anti tersimpan sebagian)
+    const uniqueIds = Array.from(new Set(parsedLines.map((p) => p.itemId)));
+    const dbParts = await sql`
+      SELECT
+        item_id, descriptions, aktif,
+        current_stock::float8 AS current_stock,
+        kode_equipment, equipment, sub_equipment, unit, local_import
+      FROM master_parts
+      WHERE item_id = ANY(${uniqueIds}::text[])
+    `;
+    const partMap = new Map<string, Record<string, unknown>>();
+    for (const p of dbParts) {
+      partMap.set(String(p.item_id), p as Record<string, unknown>);
+    }
 
-      nextLine += 1;
-      const reqDate = line.required_date && /^\d{4}-\d{2}-\d{2}$/.test(String(line.required_date))
-        ? String(line.required_date)
-        : (body.required_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.required_date)) ? String(body.required_date) : null);
+    const missingIds = uniqueIds.filter((id) => !partMap.has(id));
+    if (missingIds.length > 0) {
+      return NextResponse.json(
+        { error: `Item tidak ditemukan di katalog master_parts: ${missingIds.join(', ')}. Pengajuan PP dibatalkan seluruhnya.` },
+        { status: 404 }
+      );
+    }
+    const inactiveIds = uniqueIds.filter((id) => partMap.get(id)?.aktif === false);
+    if (inactiveIds.length > 0) {
+      return NextResponse.json(
+        { error: `Item berstatus nonaktif tidak dapat diajukan PP: ${inactiveIds.join(', ')}.` },
+        { status: 400 }
+      );
+    }
+
+    const manualPpNo = body.pp_no ? String(body.pp_no).trim() || null : null;
+    const ppDate =
+      body.pp_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.pp_date))
+        ? String(body.pp_date)
+        : getWibDateString();
+    const noSpk =
+      body.no_spk && /^\d+$/.test(String(body.no_spk).trim()) ? Number(body.no_spk) : null;
+
+    const todayWib = getWibDateString();
+    const [yearStr, monthStr] = todayWib.split('-');
+    const PR_ROMAN_MONTHS = [
+      'I', 'II', 'III', 'IV', 'V', 'VI',
+      'VII', 'VIII', 'IX', 'X', 'XI', 'XII',
+    ];
+    const roman = PR_ROMAN_MONTHS[Math.max(0, Math.min(11, Number(monthStr) - 1))];
+    const suffixPattern = `013/%/SMP/%/${yearStr}`;
+    const lockScope = manualPpNo ? `PR_MANUAL:${manualPpNo}` : `PR_AUTO:${yearStr}`;
+
+    const lineOffsets: number[] = [];
+    const kodeEqs: string[] = [];
+    const eqs: string[] = [];
+    const kodeSubEqs: string[] = [];
+    const subEqs: string[] = [];
+    const units: string[] = [];
+    const itemIds: string[] = [];
+    const descriptions: string[] = [];
+    const qtys: number[] = [];
+    const stocks: number[] = [];
+    const purposes: string[] = [];
+    const urgencies: string[] = [];
+    const localImports: string[] = [];
+    const reqDates: string[] = [];
+    const kategoris: string[] = [];
+    const remarks: string[] = [];
+
+    for (const entry of parsedLines) {
+      const { lineIndex, qty, line } = entry;
+      const part = partMap.get(entry.itemId)!;
+
+      const reqDate =
+        line.required_date && /^\d{4}-\d{2}-\d{2}$/.test(String(line.required_date))
+          ? String(line.required_date)
+          : body.required_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.required_date))
+            ? String(body.required_date)
+            : '';
 
       const reqKodeEq = line.kode_equipment
         ? String(line.kode_equipment).trim()
-        : (body.kode_equipment ? String(body.kode_equipment).trim() : (part.kode_equipment || null));
+        : body.kode_equipment
+          ? String(body.kode_equipment).trim()
+          : String(part.kode_equipment || '');
       const reqEq = line.equipment
         ? String(line.equipment).trim()
-        : (body.equipment ? String(body.equipment).trim() : (part.equipment || 'GENERAL'));
+        : body.equipment
+          ? String(body.equipment).trim()
+          : String(part.equipment || 'GENERAL');
       const reqKodeSubEq = line.kode_sub_equipment
         ? String(line.kode_sub_equipment).trim()
-        : (body.kode_sub_equipment ? String(body.kode_sub_equipment).trim() : null);
-      const reqSubEq = line.sub_equipment !== undefined
-        ? (String(line.sub_equipment || '').trim() || null)
-        : (body.sub_equipment
-          ? String(body.sub_equipment).trim()
-          : (line.equipment ? null : (part.sub_equipment ? String(part.sub_equipment).trim() : null)));
-      const reqUnit = line.unit && String(line.unit).trim()
-        ? String(line.unit).trim()
-        : (part.unit ? String(part.unit).trim() : 'pcs');
+        : body.kode_sub_equipment
+          ? String(body.kode_sub_equipment).trim()
+          : '';
+      const reqSubEq =
+        line.sub_equipment !== undefined
+          ? String(line.sub_equipment || '').trim()
+          : body.sub_equipment
+            ? String(body.sub_equipment).trim()
+            : line.equipment
+              ? ''
+              : String(part.sub_equipment || '').trim();
+      const reqUnit =
+        line.unit && String(line.unit).trim()
+          ? String(line.unit).trim()
+          : String(part.unit || 'pcs').trim();
 
-      const saved = await sql`
-        INSERT INTO purchase_requests (
-          pp_no, line_no, pp_date, no_spk, kode_equipment, equipment, kode_sub_equipment, sub_equipment, unit,
-          item_id, description, qty, stock_at_request,
-          purpose, urgency, local_import, required_date, kategori_pembelian,
-          remark, approval_status, created_by
-        ) VALUES (
-          ${ppNo},
-          ${nextLine},
-          ${ppDate}::date,
-          ${noSpk}::int,
-          ${reqKodeEq},
-          ${reqEq},
-          ${reqKodeSubEq},
-          ${reqSubEq},
-          ${reqUnit},
-          ${part.item_id},
-          ${part.descriptions},
-          ${qty}::numeric,
-          ${Number(part.current_stock ?? 0)}::numeric,
-          ${String(line.purpose || body.purpose || (noSpk ? 'Breakdown' : 'Stock Replenishment')).trim()},
-          ${String(line.urgency || body.urgency || (noSpk ? 'Urgent' : 'Normal')).trim()},
-          ${String(line.local_import || body.local_import || part.local_import || 'Local').trim()},
-          ${reqDate}::date,
-          ${String(line.kategori_pembelian || body.kategori_pembelian || 'Spare Part').trim()},
-          ${line.remark ? String(line.remark).trim() : (body.remark ? String(body.remark).trim() : null)},
-          'MENUNGGU_CHECK_MGR',
-          ${user.nama_karyawan}
-        )
-        RETURNING *
-      `;
-      inserted.push(saved[0]);
+      lineOffsets.push(lineIndex);
+      kodeEqs.push(reqKodeEq);
+      eqs.push(reqEq);
+      kodeSubEqs.push(reqKodeSubEq);
+      subEqs.push(reqSubEq);
+      units.push(reqUnit);
+      itemIds.push(String(part.item_id));
+      descriptions.push(String(part.descriptions || part.item_id));
+      qtys.push(qty);
+      stocks.push(Number(part.current_stock ?? 0));
+      purposes.push(
+        String(line.purpose || body.purpose || (noSpk ? 'Breakdown' : 'Stock Replenishment')).trim()
+      );
+      urgencies.push(String(line.urgency || body.urgency || (noSpk ? 'Urgent' : 'Normal')).trim());
+      localImports.push(
+        String(line.local_import || body.local_import || part.local_import || 'Local').trim()
+      );
+      reqDates.push(reqDate);
+      kategoris.push(
+        String(line.kategori_pembelian || body.kategori_pembelian || 'Spare Part').trim()
+      );
+      remarks.push(
+        line.remark
+          ? String(line.remark).trim()
+          : body.remark
+            ? String(body.remark).trim()
+            : ''
+      );
     }
 
-    return NextResponse.json({
-      success: true,
-      pp_no: ppNo,
-      items: inserted,
-      message: `PP ${ppNo} (${inserted.length} item) berhasil diajukan dan menunggu pemeriksaan Manager Maintenance.`,
-    }, { status: 201 });
+    // 3. Kunci alokasi nomor PP (pg_advisory_xact_lock) & simpan seluruh baris dalam 1 transaksi atomik
+    const inserted = await sql`
+      WITH tx_lock AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock(hashtext(${lockScope})) AS locked, 1 AS ok
+      ),
+      next_seq_cte AS (
+        SELECT
+          tl.ok,
+          COALESCE(
+            (
+              SELECT MAX(
+                CASE
+                  WHEN SPLIT_PART(pr.pp_no, '/', 2) ~ '^[0-9]+$'
+                  THEN SPLIT_PART(pr.pp_no, '/', 2)::int
+                  ELSE 0
+                END
+              )
+              FROM purchase_requests pr
+              WHERE pr.pp_no LIKE ${suffixPattern}
+                AND tl.ok = 1
+            ),
+            0
+          )::int + 1 AS next_seq
+        FROM tx_lock tl
+      ),
+      resolved_pp AS (
+        SELECT
+          ns.ok,
+          CASE
+            WHEN ${manualPpNo}::text IS NOT NULL THEN ${manualPpNo}::text
+            ELSE '013/' ||
+              CASE WHEN ns.next_seq < 10 THEN '0' || ns.next_seq::text ELSE ns.next_seq::text END ||
+              '/SMP/' || ${roman} || '/' || ${yearStr}
+          END AS pp_no
+        FROM next_seq_cte ns
+      ),
+      base_line AS (
+        SELECT
+          rp.pp_no,
+          COALESCE(
+            (
+              SELECT MAX(pr.line_no)
+              FROM purchase_requests pr
+              WHERE pr.pp_no = rp.pp_no
+                AND rp.ok = 1
+            ),
+            0
+          )::int AS max_line
+        FROM resolved_pp rp
+      ),
+      input_rows AS (
+        SELECT *
+        FROM UNNEST(
+          ${lineOffsets}::int[],
+          ${kodeEqs}::text[],
+          ${eqs}::text[],
+          ${kodeSubEqs}::text[],
+          ${subEqs}::text[],
+          ${units}::text[],
+          ${itemIds}::text[],
+          ${descriptions}::text[],
+          ${qtys}::numeric[],
+          ${stocks}::numeric[],
+          ${purposes}::text[],
+          ${urgencies}::text[],
+          ${localImports}::text[],
+          ${reqDates}::text[],
+          ${kategoris}::text[],
+          ${remarks}::text[]
+        ) AS u(
+          line_offset, kode_equipment, equipment, kode_sub_equipment, sub_equipment, unit,
+          item_id, description, qty, stock_at_request,
+          purpose, urgency, local_import, required_date, kategori_pembelian, remark
+        )
+      )
+      INSERT INTO purchase_requests (
+        pp_no, line_no, pp_date, no_spk, kode_equipment, equipment, kode_sub_equipment, sub_equipment, unit,
+        item_id, description, qty, stock_at_request,
+        purpose, urgency, local_import, required_date, kategori_pembelian,
+        remark, approval_status, created_by
+      )
+      SELECT
+        bl.pp_no,
+        bl.max_line + ir.line_offset,
+        ${ppDate}::date,
+        ${noSpk}::int,
+        NULLIF(ir.kode_equipment, ''),
+        ir.equipment,
+        NULLIF(ir.kode_sub_equipment, ''),
+        NULLIF(ir.sub_equipment, ''),
+        ir.unit,
+        ir.item_id,
+        ir.description,
+        ir.qty,
+        ir.stock_at_request,
+        ir.purpose,
+        ir.urgency,
+        ir.local_import,
+        NULLIF(ir.required_date, '')::date,
+        ir.kategori_pembelian,
+        NULLIF(ir.remark, ''),
+        'MENUNGGU_CHECK_MGR',
+        ${user.nama_karyawan}
+      FROM base_line bl
+      CROSS JOIN input_rows ir
+      ORDER BY ir.line_offset ASC
+      RETURNING *
+    `;
+
+    const savedPpNo = String(inserted[0]?.pp_no || manualPpNo || '');
+    return NextResponse.json(
+      {
+        success: true,
+        pp_no: savedPpNo,
+        items: inserted,
+        message: `PP ${savedPpNo} (${inserted.length} item) berhasil diajukan dalam satu transaksi dan menunggu pemeriksaan Manager Maintenance.`,
+      },
+      { status: 201 }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal membuat Purchase Request';
     return NextResponse.json({ error: message }, { status: 500 });

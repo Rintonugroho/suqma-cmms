@@ -20,6 +20,12 @@ async function ensureTxInfra(): Promise<void> {
           ADD COLUMN IF NOT EXISTS unit VARCHAR(30)
       `;
       await sql`
+        ALTER TABLE spk_corrective
+          ADD COLUMN IF NOT EXISTS waktu_part_pertama_datang TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS waktu_part_lengkap TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS status_part_spk VARCHAR(30)
+      `;
+      await sql`
         CREATE UNIQUE INDEX IF NOT EXISTS uq_part_transactions_request_id
           ON part_transactions (request_id)
           WHERE request_id IS NOT NULL
@@ -501,12 +507,61 @@ export async function POST(req: NextRequest) {
       }
 
       const savedRow = poReceiveRows[0];
+      let spkPartNote = '';
+      let spkPartSummary: Record<string, unknown> | null = null;
       if (savedRow.no_spk) {
-        await sql`
-          UPDATE spk_corrective
-          SET waktu_datang_part = COALESCE(waktu_datang_part, NOW())
-          WHERE no_spk = ${Number(savedRow.no_spk)}
+        const linkedSpk = Number(savedRow.no_spk);
+        const spkUpd = await sql`
+          WITH spk_parts AS (
+            SELECT
+              COUNT(*) FILTER (
+                WHERE pr.approval_status <> 'REJECTED'
+                  AND COALESCE(m.current_status, '') <> 'Cancelled'
+              )::int AS total_lines,
+              COUNT(*) FILTER (
+                WHERE pr.approval_status <> 'REJECTED'
+                  AND COALESCE(m.current_status, '') <> 'Cancelled'
+                  AND (m.id_monitoring IS NULL OR m.current_status <> 'Delivered' OR COALESCE(m.qty_remaining, 0) > 0)
+              )::int AS remaining_lines,
+              COUNT(*) FILTER (WHERE COALESCE(m.qty_received, 0) > 0)::int AS received_lines
+            FROM purchase_requests pr
+            LEFT JOIN purchase_orders_monitoring m ON m.pp_id = pr.id_pp
+            WHERE pr.no_spk = ${linkedSpk}
+          )
+          UPDATE spk_corrective s
+          SET
+            waktu_part_pertama_datang = COALESCE(s.waktu_part_pertama_datang, NOW()),
+            waktu_part_lengkap = CASE
+              WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_part_lengkap, NOW())
+              ELSE NULL
+            END,
+            status_part_spk = CASE
+              WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN 'LENGKAP'
+              WHEN sp.received_lines > 0 THEN 'PARSIAL'
+              ELSE s.status_part_spk
+            END,
+            waktu_datang_part = CASE
+              WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_datang_part, NOW())
+              ELSE s.waktu_datang_part
+            END
+          FROM spk_parts sp
+          WHERE s.no_spk = ${linkedSpk}
+          RETURNING
+            s.no_spk,
+            s.status_part_spk,
+            s.waktu_part_pertama_datang,
+            s.waktu_part_lengkap,
+            sp.total_lines,
+            sp.remaining_lines
         `;
+        if (spkUpd[0]) {
+          spkPartSummary = spkUpd[0] as Record<string, unknown>;
+          const remLines = Number(spkUpd[0].remaining_lines ?? 0);
+          spkPartNote =
+            remLines === 0
+              ? ` • SPK #${linkedSpk}: seluruh part PO sudah LENGKAP.`
+              : ` • SPK #${linkedSpk}: part tiba sebagian (masih menunggu ${remLines} item lagi).`;
+        }
       }
 
       return NextResponse.json(
@@ -521,7 +576,8 @@ export async function POST(req: NextRequest) {
             current_status: String(savedRow.po_current_status),
             version: Number(savedRow.po_version),
           },
-          message: `Penerimaan PO ${itemId} (+${qty} ${savedRow.unit || ''}) tercatat (${savedRow.tx_code}). Saldo: ${savedRow.stock_after}, Sisa PO: ${savedRow.po_qty_remaining} (${savedRow.po_current_status}).`,
+          ...(spkPartSummary ? { spk_parts: spkPartSummary } : {}),
+          message: `Penerimaan PO ${itemId} (+${qty} ${savedRow.unit || ''}) tercatat (${savedRow.tx_code}). Saldo: ${savedRow.stock_after}, Sisa PO: ${savedRow.po_qty_remaining} (${savedRow.po_current_status}).${spkPartNote}`,
         },
         { status: 201 }
       );
