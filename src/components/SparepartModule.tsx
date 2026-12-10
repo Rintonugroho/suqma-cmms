@@ -3867,29 +3867,29 @@ export default function SparepartModule({
             <div className="space-y-2">
               {poList.map((po) => (
                 <div key={po.id_monitoring} className="rounded-xl border border-slate-200 bg-slate-50/40 p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="w-full min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
+                        <span className="whitespace-nowrap rounded bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
                           {po.pp_no}
                         </span>
-                        <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                        <span className="whitespace-nowrap rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
                           {po.item_id}
                         </span>
-                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${poStatusCls(po.current_status)}`}>
+                        <span className={`whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-bold ${poStatusCls(po.current_status)}`}>
                           {po.current_status}
                         </span>
                         {po.no_spk && (
-                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                          <span className="whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
                             SPK #{po.no_spk}
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-xs font-semibold text-slate-900">{po.description}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-600">
+                      <p className="mt-1.5 text-xs font-semibold leading-snug text-slate-900">{po.description}</p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
                         Order: <strong>{po.qty_ordered} {po.unit}</strong> • Diterima: <strong>{po.qty_received}</strong> • Sisa: <strong>{po.qty_remaining}</strong> • Mesin: {po.equipment || 'GENERAL'}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-slate-600">
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
                         PO: <strong>{po.po_no || '-'}</strong> • Supplier: <strong>{po.supplier || '-'}</strong> • Tgl PO: {fmtDate(po.po_date)} • ETA: {fmtDate(po.eta_date)}
                         {po.pic_purchasing ? ` • PIC: ${po.pic_purchasing}` : ''}
                       </p>
@@ -3900,25 +3900,27 @@ export default function SparepartModule({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex w-full flex-wrap items-center gap-2 border-t border-slate-200/80 pt-2.5 sm:w-auto sm:shrink-0 sm:justify-end sm:border-t-0 sm:pt-0">
                       {allowManagePo && (
                         <button
                           type="button"
                           onClick={() => openEditPo(po)}
-                          className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
+                          className="rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
                         >
                           Update PO
                         </button>
                       )}
-                      {allowInv && po.qty_remaining > 0 && po.current_status !== 'Cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() => quickReceiveFromPo(po)}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                        >
-                          Terima Barang (IN)
-                        </button>
-                      )}
+                      {allowInv &&
+                        po.qty_remaining > 0 &&
+                        (po.current_status === 'In Order' || po.current_status === 'Partial Received') && (
+                          <button
+                            type="button"
+                            onClick={() => quickReceiveFromPo(po)}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          >
+                            Terima Barang (IN)
+                          </button>
+                        )}
                     </div>
                   </div>
                 </div>
