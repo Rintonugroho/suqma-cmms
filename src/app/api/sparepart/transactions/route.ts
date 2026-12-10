@@ -5,8 +5,28 @@ import { getSessionUser } from '@/lib/auth';
 import { canExecuteMaintenance, canManageInventory } from '@/lib/roles';
 import { getWibDateString, toPositiveNumber } from '@/lib/sparepart';
 
+
+let txSubColsReadyPromise: Promise<void> | null = null;
+
+async function ensureTxSubEquipCols(): Promise<void> {
+  if (!txSubColsReadyPromise) {
+    txSubColsReadyPromise = (async () => {
+      await sql`
+        ALTER TABLE part_transactions
+          ADD COLUMN IF NOT EXISTS kode_sub_equipment VARCHAR(40),
+          ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200)
+      `;
+    })().catch((err) => {
+      txSubColsReadyPromise = null;
+      throw err;
+    });
+  }
+  return txSubColsReadyPromise;
+}
+
 export async function GET(req: NextRequest) {
   try {
+    await ensureTxSubEquipCols();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -32,7 +52,7 @@ export async function GET(req: NextRequest) {
           t.stock_before::float8 AS stock_before,
           t.stock_after::float8 AS stock_after,
           COALESCE(t.unit, p.unit, 'pcs') AS unit,
-          t.no_spk, t.id_jadwal_pm, t.kode_equipment, t.equipment,
+          t.no_spk, t.id_jadwal_pm, t.kode_equipment, t.equipment, t.kode_sub_equipment, t.sub_equipment,
           t.technician_name, t.purpose, t.po_no, t.pp_no, t.supplier,
           t.condition_status, t.checked_by, t.location, t.remark,
           t.created_by, t.created_at
@@ -46,6 +66,7 @@ export async function GET(req: NextRequest) {
             OR t.item_id ILIKE ${qPattern}
             OR COALESCE(p.descriptions, '') ILIKE ${qPattern}
             OR COALESCE(t.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(t.sub_equipment, '') ILIKE ${qPattern}
             OR COALESCE(t.technician_name, '') ILIKE ${qPattern}
             OR COALESCE(t.po_no, '') ILIKE ${qPattern}
             OR COALESCE(t.pp_no, '') ILIKE ${qPattern}
@@ -68,6 +89,7 @@ export async function GET(req: NextRequest) {
             OR t.item_id ILIKE ${qPattern}
             OR COALESCE(p.descriptions, '') ILIKE ${qPattern}
             OR COALESCE(t.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(t.sub_equipment, '') ILIKE ${qPattern}
             OR COALESCE(t.technician_name, '') ILIKE ${qPattern}
             OR COALESCE(t.po_no, '') ILIKE ${qPattern}
             OR COALESCE(t.pp_no, '') ILIKE ${qPattern}
@@ -95,6 +117,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureTxSubEquipCols();
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
@@ -144,6 +167,10 @@ export async function POST(req: NextRequest) {
     const noSpk = body.no_spk && /^\d+$/.test(String(body.no_spk).trim()) ? Number(body.no_spk) : null;
     const idJadwalPm = body.id_jadwal_pm && /^\d+$/.test(String(body.id_jadwal_pm).trim()) ? Number(body.id_jadwal_pm) : null;
     const idMonitoring = body.id_monitoring && /^\d+$/.test(String(body.id_monitoring).trim()) ? Number(body.id_monitoring) : null;
+    const reqKodeEq = body.kode_equipment ? String(body.kode_equipment).trim() : null;
+    const reqEq = body.equipment ? String(body.equipment).trim() : null;
+    const reqKodeSubEq = body.kode_sub_equipment ? String(body.kode_sub_equipment).trim() : null;
+    const reqSubEq = body.sub_equipment ? String(body.sub_equipment).trim() : null;
 
     if (txType === 'OUT') {
       const result = await sql`
@@ -158,6 +185,7 @@ export async function POST(req: NextRequest) {
             unit,
             kode_equipment,
             equipment,
+            sub_equipment,
             (current_stock + ${qty}::numeric) AS stock_before,
             current_stock AS stock_after
         ),
@@ -165,7 +193,7 @@ export async function POST(req: NextRequest) {
           INSERT INTO part_transactions (
             tx_code, request_id, tx_type, tx_date, item_id, qty,
             stock_before, stock_after, unit, no_spk, id_jadwal_pm,
-            kode_equipment, equipment, technician_name, purpose,
+            kode_equipment, equipment, kode_sub_equipment, sub_equipment, technician_name, purpose,
             condition_status, remark, created_by
           )
           SELECT
@@ -181,7 +209,9 @@ export async function POST(req: NextRequest) {
             ${noSpk}::int,
             ${idJadwalPm}::bigint,
             COALESCE(${body.kode_equipment ? String(body.kode_equipment).trim() : null}::text, u.kode_equipment),
-            COALESCE(${body.equipment ? String(body.equipment).trim() : null}::text, u.equipment),
+            COALESCE(${reqEq}::text, u.equipment),
+            ${reqKodeSubEq}::text,
+            CASE WHEN ${reqEq}::text IS NOT NULL THEN ${reqSubEq}::text ELSE COALESCE(${reqSubEq}::text, u.sub_equipment) END,
             ${String(body.technician_name || user.nama_karyawan).trim()},
             ${String(body.purpose || (noSpk ? 'Breakdown' : 'Repair')).trim()},
             'Completed',
@@ -268,6 +298,7 @@ export async function POST(req: NextRequest) {
           unit,
           kode_equipment,
           equipment,
+          sub_equipment,
           location,
           (current_stock - ${qty}::numeric) AS stock_before,
           current_stock AS stock_after
@@ -276,7 +307,7 @@ export async function POST(req: NextRequest) {
         INSERT INTO part_transactions (
           tx_code, request_id, tx_type, tx_date, item_id, qty,
           stock_before, stock_after, unit, no_spk,
-          kode_equipment, equipment, purpose,
+          kode_equipment, equipment, kode_sub_equipment, sub_equipment, purpose,
           po_no, pp_no, supplier, condition_status, checked_by, location, remark, created_by
         )
         SELECT
@@ -292,6 +323,8 @@ export async function POST(req: NextRequest) {
           ${linkedNoSpk}::int,
           u.kode_equipment,
           u.equipment,
+          ${reqKodeSubEq}::text,
+          COALESCE(${reqSubEq}::text, u.sub_equipment),
           'Stock Replenishment',
           ${linkedPoNo},
           ${linkedPpNo},

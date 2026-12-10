@@ -91,6 +91,9 @@ interface TxRow {
   unit: string;
   no_spk: number | null;
   equipment: string | null;
+  kode_equipment?: string | null;
+  kode_sub_equipment?: string | null;
+  sub_equipment?: string | null;
   technician_name: string | null;
   purpose: string | null;
   po_no: string | null;
@@ -353,8 +356,10 @@ export default function SparepartModule({
     item_label: '',
     qty: '1',
     no_spk: '',
-    equipment: '',
-    kode_equipment: '',
+    equipment: 'GENERAL',
+    kode_equipment: 'SMP-GEN',
+    kode_sub_equipment: '',
+    sub_equipment: '',
     technician_name: userName,
     purpose: 'Repair',
     po_no: '',
@@ -366,6 +371,7 @@ export default function SparepartModule({
   });
   const [txSearchPart, setTxSearchPart] = useState('');
   const [txPartSuggestions, setTxPartSuggestions] = useState<PartRow[]>([]);
+  const [txPartUsages, setTxPartUsages] = useState<PartUsage[]>([]);
 
   // 3. PR state
   const [prList, setPrList] = useState<PrRow[]>([]);
@@ -629,23 +635,155 @@ export default function SparepartModule({
   }
 
   // Aksi cepat dari Katalog -> Transaksi IN/OUT atau Ajukan PP
-  function quickStartTx(part: PartRow, txType: 'IN' | 'OUT') {
+  const filteredTxSubEquipments = useMemo(() => {
+    const kode = txForm.kode_equipment.trim().toUpperCase();
+    const eqName = txForm.equipment.trim().toUpperCase();
+    if ((!kode || kode === 'SMP-GEN') && (!eqName || eqName === 'GENERAL')) return [];
+    return subEquipOptions.filter(
+      (s) =>
+        (kode && kode !== 'SMP-GEN' && s.kode_equipment.trim().toUpperCase() === kode) ||
+        (eqName && eqName !== 'GENERAL' && s.equipment.trim().toUpperCase() === eqName)
+    );
+  }, [subEquipOptions, txForm.kode_equipment, txForm.equipment]);
+
+  function resolvePartEquipmentDefaults(part: PartRow): {
+    kode_equipment: string;
+    equipment: string;
+    kode_sub_equipment: string;
+    sub_equipment: string;
+    usages: PartUsage[];
+  } {
+    const findSubCode = (
+      kodeEq: string,
+      eqName: string,
+      subName: string | null | undefined,
+      subCode?: string | null
+    ) => {
+      if (subCode && subCode.trim()) return subCode.trim();
+      const targetSub = String(subName || '').trim().toUpperCase();
+      if (!targetSub) return '';
+      const k = kodeEq.trim().toUpperCase();
+      const n = eqName.trim().toUpperCase();
+      const hit = subEquipOptions.find(
+        (s) =>
+          ((k && s.kode_equipment.trim().toUpperCase() === k) ||
+            (n && s.equipment.trim().toUpperCase() === n)) &&
+          (s.sub_equipment.trim().toUpperCase() === targetSub ||
+            s.kode_sub_equipment.trim().toUpperCase() === targetSub)
+      );
+      return hit ? hit.kode_sub_equipment : '';
+    };
+
+    const findEquipCode = (kodeEq: string | null | undefined, eqName: string | null | undefined) => {
+      const k = String(kodeEq || '').trim();
+      const n = String(eqName || '').trim();
+      if (k && !['SMP-GEN', 'MULTI'].includes(k.toUpperCase())) {
+        const hitByCode = equipOptions.find((eq) => eq.kode_equipment.trim().toUpperCase() === k.toUpperCase());
+        return {
+          kode: hitByCode ? hitByCode.kode_equipment : k,
+          name: hitByCode ? hitByCode.equipment : (n || k),
+        };
+      }
+      if (n && n.toUpperCase() !== 'GENERAL') {
+        const hitByName = equipOptions.find((eq) => eq.equipment.trim().toUpperCase() === n.toUpperCase());
+        if (hitByName) return { kode: hitByName.kode_equipment, name: hitByName.equipment };
+      }
+      return { kode: 'SMP-GEN', name: 'GENERAL' };
+    };
+
+    const rawUsages = Array.isArray(part.usages)
+      ? part.usages.filter(
+          (u) =>
+            u &&
+            u.kode_equipment &&
+            u.kode_equipment.trim().toUpperCase() !== 'SMP-GEN' &&
+            u.equipment &&
+            u.equipment.trim().toUpperCase() !== 'GENERAL'
+        )
+      : [];
+
+    if (rawUsages.length > 0) {
+      const normalizedUsages: PartUsage[] = rawUsages.map((u) => {
+        const eq = findEquipCode(u.kode_equipment, u.equipment);
+        const subName = u.sub_equipment ? u.sub_equipment.trim() : null;
+        const subCode = findSubCode(eq.kode, eq.name, subName, u.kode_sub_equipment) || null;
+        return {
+          kode_equipment: eq.kode,
+          equipment: eq.name,
+          kode_sub_equipment: subCode,
+          sub_equipment: subName,
+        };
+      });
+      const first = normalizedUsages[0];
+      return {
+        kode_equipment: first.kode_equipment,
+        equipment: first.equipment,
+        kode_sub_equipment: first.kode_sub_equipment || '',
+        sub_equipment: first.sub_equipment || '',
+        usages: normalizedUsages,
+      };
+    }
+
+    const eq = findEquipCode(part.kode_equipment, part.equipment);
+    if (eq.kode !== 'SMP-GEN') {
+      const subName = part.sub_equipment ? part.sub_equipment.trim() : '';
+      const subCode = findSubCode(eq.kode, eq.name, subName, null);
+      return {
+        kode_equipment: eq.kode,
+        equipment: eq.name,
+        kode_sub_equipment: subCode,
+        sub_equipment: subName,
+        usages: [
+          {
+            kode_equipment: eq.kode,
+            equipment: eq.name,
+            kode_sub_equipment: subCode || null,
+            sub_equipment: subName || null,
+          },
+        ],
+      };
+    }
+
+    return {
+      kode_equipment: 'SMP-GEN',
+      equipment: 'GENERAL',
+      kode_sub_equipment: '',
+      sub_equipment: '',
+      usages: [],
+    };
+  }
+
+  function selectPartForTx(part: PartRow, forcedType?: 'IN' | 'OUT') {
+    const resolved = resolvePartEquipmentDefaults(part);
+    setTxPartUsages(resolved.usages);
     setTxForm((prev) => ({
       ...prev,
-      tx_type: txType,
+      tx_type: forcedType || prev.tx_type,
       item_id: part.item_id,
       item_label: `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
-      qty: '1',
-      equipment: part.equipment || 'GENERAL',
-      kode_equipment: part.kode_equipment || '',
-      location: part.location || '',
-      po_no: '',
-      pp_no: '',
-      supplier: part.default_supplier || '',
-      id_monitoring: '',
+      qty: forcedType ? '1' : prev.qty,
+      equipment: resolved.equipment,
+      kode_equipment: resolved.kode_equipment,
+      kode_sub_equipment: resolved.kode_sub_equipment,
+      sub_equipment: resolved.sub_equipment,
+      location: part.location || prev.location,
+      ...(forcedType
+        ? {
+            po_no: '',
+            pp_no: '',
+            supplier: part.default_supplier || '',
+            id_monitoring: '',
+          }
+        : {
+            supplier: prev.supplier || part.default_supplier || '',
+          }),
     }));
     setTxSearchPart('');
     setTxPartSuggestions([]);
+  }
+
+  function quickStartTx(part: PartRow, txType: 'IN' | 'OUT') {
+    selectPartForTx(part, txType);
     onChangeTab('TRANSAKSI');
   }
 
@@ -684,7 +822,9 @@ export default function SparepartModule({
       qty: String(po.qty_remaining > 0 ? po.qty_remaining : po.qty_ordered),
       no_spk: po.no_spk ? String(po.no_spk) : '',
       equipment: po.equipment || 'GENERAL',
-      kode_equipment: po.kode_equipment || '',
+      kode_equipment: po.kode_equipment || 'SMP-GEN',
+      kode_sub_equipment: '',
+      sub_equipment: '',
       technician_name: userName,
       purpose: 'Stock Replenishment',
       po_no: po.po_no || '',
@@ -694,6 +834,7 @@ export default function SparepartModule({
       remark: `Penerimaan PO ${po.po_no || po.pp_no}`,
       id_monitoring: String(po.id_monitoring),
     });
+    setTxPartUsages([]);
     onChangeTab('TRANSAKSI');
   }
 
@@ -883,6 +1024,10 @@ export default function SparepartModule({
         ...prev,
         item_id: '',
         item_label: '',
+        equipment: 'GENERAL',
+        kode_equipment: 'SMP-GEN',
+        kode_sub_equipment: '',
+        sub_equipment: '',
         qty: '1',
         no_spk: '',
         po_no: '',
@@ -891,6 +1036,7 @@ export default function SparepartModule({
         remark: '',
         id_monitoring: '',
       }));
+      setTxPartUsages([]);
       await Promise.all([loadTransactions(), loadParts(false)]);
     } finally {
       setBusy(false);
@@ -1923,18 +2069,7 @@ export default function SparepartModule({
                       <button
                         key={s.item_id}
                         type="button"
-                        onClick={() => {
-                          setTxForm((f) => ({
-                            ...f,
-                            item_id: s.item_id,
-                            item_label: `${s.item_id} — ${s.descriptions} (Stok: ${s.current_stock} ${s.unit})`,
-                            equipment: f.equipment || s.equipment || 'GENERAL',
-                            kode_equipment: f.kode_equipment || s.kode_equipment || '',
-                            location: f.location || s.location || '',
-                          }));
-                          setTxSearchPart('');
-                          setTxPartSuggestions([]);
-                        }}
+                        onClick={() => selectPartForTx(s)}
                         className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
                       >
                         <span className="truncate">
@@ -1994,15 +2129,126 @@ export default function SparepartModule({
                         <option value="Others">Others</option>
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700">Mesin / Area</label>
-                      <input
-                        value={txForm.equipment}
-                        onChange={(e) => setTxForm({ ...txForm, equipment: e.target.value })}
-                        placeholder="Nama mesin / GENERAL"
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                      />
+                    <div className="col-span-full rounded-xl border border-sky-200 bg-sky-50/40 p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold text-slate-800">
+                      Tujuan Mesin &amp; Sub-Mesin
+                    </span>
+                    <span className="text-[10px] font-medium text-slate-600">
+                      {!txForm.item_id
+                        ? 'Pilih sparepart untuk mengisi otomatis dari Master'
+                        : txPartUsages.length > 1
+                          ? `Dipakai di ${txPartUsages.length} mesin di Master — klik pilihan di bawah atau ubah manual`
+                          : txPartUsages.length === 1
+                            ? 'Otomatis terisi dari Master (tetap bisa diubah jika dipasang di mesin lain)'
+                            : 'Belum dipetakan di Master — silakan pilih Mesin & Sub-Mesin'}
+                    </span>
+                  </div>
+
+                  {txPartUsages.length > 1 && (
+                    <div className="mb-2.5 flex flex-wrap gap-1.5">
+                      {txPartUsages.map((u, idx) => {
+                        const isSelected =
+                          txForm.kode_equipment.trim().toUpperCase() === u.kode_equipment.trim().toUpperCase() &&
+                          (txForm.sub_equipment || '').trim().toUpperCase() === (u.sub_equipment || '').trim().toUpperCase();
+                        return (
+                          <button
+                            key={`tx-u-${u.kode_equipment}-${u.kode_sub_equipment || idx}`}
+                            type="button"
+                            onClick={() =>
+                              setTxForm((prev) => ({
+                                ...prev,
+                                kode_equipment: u.kode_equipment,
+                                equipment: u.equipment,
+                                kode_sub_equipment: u.kode_sub_equipment || '',
+                                sub_equipment: u.sub_equipment || '',
+                              }))
+                            }
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                              isSelected
+                                ? 'border-sky-600 bg-sky-600 text-white'
+                                : 'border-sky-300 bg-white text-sky-900 hover:bg-sky-100'
+                            }`}
+                          >
+                            {u.equipment}
+                            {u.sub_equipment ? ` → ${u.sub_equipment}` : ''}
+                          </button>
+                        );
+                      })}
                     </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Mesin / Equipment</label>
+                      <select
+                        value={txForm.kode_equipment || 'SMP-GEN'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const found = equipOptions.find((eq) => eq.kode_equipment.trim() === val.trim());
+                          setTxForm((prev) => ({
+                            ...prev,
+                            kode_equipment: val,
+                            equipment: found ? found.equipment : 'GENERAL',
+                            kode_sub_equipment: '',
+                            sub_equipment: '',
+                          }));
+                        }}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="SMP-GEN">GENERAL (Umum / Tanpa Mesin Spesifik)</option>
+                        {equipOptions.map((eq) => (
+                          <option key={eq.kode_equipment} value={eq.kode_equipment}>
+                            {eq.equipment} ({eq.kode_equipment})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Sub Mesin / Sub-Equipment</label>
+                      <select
+                        disabled={!txForm.kode_equipment || txForm.kode_equipment === 'SMP-GEN'}
+                        value={
+                          txForm.kode_sub_equipment
+                            ? txForm.kode_sub_equipment
+                            : txForm.sub_equipment
+                              ? '__MASTER_TEXT__'
+                              : ''
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__MASTER_TEXT__') return;
+                          const found = filteredTxSubEquipments.find((s) => s.kode_sub_equipment === val);
+                          setTxForm((prev) => ({
+                            ...prev,
+                            kode_sub_equipment: val,
+                            sub_equipment: found ? found.sub_equipment : '',
+                          }));
+                        }}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
+                      >
+                        <option value="">
+                          {!txForm.kode_equipment || txForm.kode_equipment === 'SMP-GEN'
+                            ? '-- Pilih mesin terlebih dahulu --'
+                            : filteredTxSubEquipments.length === 0
+                              ? '-- Tidak ada sub-mesin terdaftar --'
+                              : '-- Umum / Seluruh Bagian Mesin Ini --'}
+                        </option>
+                        {!txForm.kode_sub_equipment && txForm.sub_equipment && (
+                          <option value="__MASTER_TEXT__">
+                            {txForm.sub_equipment} (dari Master)
+                          </option>
+                        )}
+                        {filteredTxSubEquipments.map((sub) => (
+                          <option key={sub.kode_sub_equipment} value={sub.kode_sub_equipment}>
+                            {sub.sub_equipment} ({sub.kode_sub_equipment})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700">Teknisi Pengambil</label>
                       <input
@@ -2138,7 +2384,7 @@ export default function SparepartModule({
                         <p className="mt-0.5 text-[11px] text-slate-600">
                           {tx.tx_type === 'IN'
                             ? `PO: ${tx.po_no || '-'} • PP: ${tx.pp_no || '-'} • Supplier: ${tx.supplier || '-'}`
-                            : `Mesin: ${tx.equipment || 'GENERAL'} • Teknisi: ${tx.technician_name || '-'} • ${tx.purpose || '-'}`}
+                            : `Mesin: ${tx.equipment || 'GENERAL'}${tx.sub_equipment ? ' → ' + tx.sub_equipment : ''} • Teknisi: ${tx.technician_name || '-'} • ${tx.purpose || '-'}`}
                           {tx.remark ? ` • ${tx.remark}` : ''}
                         </p>
                       </div>
