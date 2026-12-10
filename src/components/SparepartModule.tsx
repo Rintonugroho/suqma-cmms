@@ -59,6 +59,25 @@ interface SummaryData {
   dalam_proses_po?: number;
 }
 
+interface TeknisiOption {
+  id_teknisi: number;
+  nama_karyawan: string;
+  nama_panggilan: string;
+  jabatan_role?: string | null;
+}
+
+interface SpkOption {
+  no_spk: number;
+  jenis_spk: string;
+  status: string;
+  tanggal: string | null;
+  equipment: string | null;
+  sub_equipment: string | null;
+  kode_sub_equipment: string | null;
+  teknisi: string | null;
+  masalah: string | null;
+}
+
 interface EquipOption {
   kode_equipment: string;
   equipment: string;
@@ -372,6 +391,11 @@ export default function SparepartModule({
   const [txSearchPart, setTxSearchPart] = useState('');
   const [txPartSuggestions, setTxPartSuggestions] = useState<PartRow[]>([]);
   const [txPartUsages, setTxPartUsages] = useState<PartUsage[]>([]);
+  const [teknisiOptions, setTeknisiOptions] = useState<TeknisiOption[]>([]);
+  const [spkOptions, setSpkOptions] = useState<SpkOption[]>([]);
+  const [spkSearch, setSpkSearch] = useState('');
+  const [spkDropdownOpen, setSpkDropdownOpen] = useState(false);
+  const [selectedSpkInfo, setSelectedSpkInfo] = useState<SpkOption | null>(null);
 
   // 3. PR state
   const [prList, setPrList] = useState<PrRow[]>([]);
@@ -564,6 +588,17 @@ export default function SparepartModule({
         const res = await fetch('/api/master', { cache: 'no-store' });
         if (!res.ok) return;
         const d = await res.json();
+        if (active && Array.isArray(d.teknisi)) {
+          const techList: TeknisiOption[] = d.teknisi
+            .map((t: Record<string, unknown>) => ({
+              id_teknisi: Number(t.id_teknisi),
+              nama_karyawan: String(t.nama_karyawan || '').trim(),
+              nama_panggilan: String(t.nama_panggilan || '').trim(),
+              jabatan_role: t.jabatan_role ? String(t.jabatan_role).trim() : null,
+            }))
+            .filter((t: TeknisiOption) => Boolean(t.nama_karyawan));
+          setTeknisiOptions(techList);
+        }
         const rows: Array<Record<string, unknown>> = Array.isArray(d.equipmentSub) ? d.equipmentSub : [];
         if (!active || rows.length === 0) return;
 
@@ -635,6 +670,103 @@ export default function SparepartModule({
   }
 
   // Aksi cepat dari Katalog -> Transaksi IN/OUT atau Ajukan PP
+  // Muat daftar SPK (Corrective & Preventive) saat tab Transaksi aktif
+  useEffect(() => {
+    if (activeTab !== 'TRANSAKSI') return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const qs = spkSearch.trim()
+          ? `?limit=60&q=${encodeURIComponent(spkSearch.trim())}`
+          : '?limit=60';
+        const res = await fetch(`/api/sparepart/spk-options${qs}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (active && Array.isArray(d.data)) {
+          setSpkOptions(d.data);
+        }
+      } catch {
+        // Abaikan gangguan jaringan sementara
+      }
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [activeTab, spkSearch]);
+
+  function handleSelectSpkOption(spk: SpkOption) {
+    setSelectedSpkInfo(spk);
+    setSpkSearch('');
+    setSpkDropdownOpen(false);
+
+    const isPm = String(spk.jenis_spk || '').toUpperCase() === 'PREVENTIVE';
+    const spkEqName = String(spk.equipment || '').trim();
+    const matchedEq = spkEqName
+      ? equipOptions.find((eq) => eq.equipment.trim().toUpperCase() === spkEqName.toUpperCase())
+      : undefined;
+
+    let matchedSubCode = '';
+    let matchedSubName = '';
+    if (matchedEq) {
+      const spkSubCode = String(spk.kode_sub_equipment || '').trim().toUpperCase();
+      const spkSubName = String(spk.sub_equipment || '').trim().toUpperCase();
+      const hitSub = subEquipOptions.find(
+        (s) =>
+          s.kode_equipment.trim().toUpperCase() === matchedEq.kode_equipment.trim().toUpperCase() &&
+          ((spkSubCode && s.kode_sub_equipment.trim().toUpperCase() === spkSubCode) ||
+            (spkSubName && s.sub_equipment.trim().toUpperCase() === spkSubName))
+      );
+      if (hitSub) {
+        matchedSubCode = hitSub.kode_sub_equipment;
+        matchedSubName = hitSub.sub_equipment;
+      }
+    }
+
+    let matchedTechName = '';
+    if (spk.teknisi) {
+      const tokens = spk.teknisi
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      for (const tok of tokens) {
+        const hitTech = teknisiOptions.find(
+          (t) =>
+            t.nama_panggilan.toLowerCase() === tok ||
+            t.nama_karyawan.toLowerCase() === tok
+        );
+        if (hitTech) {
+          matchedTechName = hitTech.nama_karyawan;
+          break;
+        }
+      }
+    }
+
+    setTxForm((prev) => {
+      const stillGeneral = !prev.kode_equipment || prev.kode_equipment === 'SMP-GEN';
+      return {
+        ...prev,
+        no_spk: String(spk.no_spk),
+        purpose: isPm ? 'Preventive maintenance' : prev.purpose,
+        ...(stillGeneral && matchedEq
+          ? {
+              kode_equipment: matchedEq.kode_equipment,
+              equipment: matchedEq.equipment,
+              kode_sub_equipment: matchedSubCode,
+              sub_equipment: matchedSubName,
+            }
+          : {}),
+        ...(matchedTechName ? { technician_name: matchedTechName } : {}),
+      };
+    });
+  }
+
+  function handleClearSpkOption() {
+    setSelectedSpkInfo(null);
+    setSpkSearch('');
+    setTxForm((prev) => ({ ...prev, no_spk: '' }));
+  }
+
   const filteredTxSubEquipments = useMemo(() => {
     const kode = txForm.kode_equipment.trim().toUpperCase();
     const eqName = txForm.equipment.trim().toUpperCase();
@@ -2105,16 +2237,120 @@ export default function SparepartModule({
 
                 {txForm.tx_type === 'OUT' ? (
                   <>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700">No. SPK (Opsional)</label>
-                      <input
-                        type="number"
-                        value={txForm.no_spk}
-                        onChange={(e) => setTxForm({ ...txForm, no_spk: e.target.value })}
-                        placeholder="Contoh: 257"
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                      />
+                    <div className="relative">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    No. SPK — Corrective / Preventive (Opsional)
+                  </label>
+                  {txForm.no_spk ? (
+                    <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs">
+                      <div className="min-w-0 truncate">
+                        <span className="font-mono font-bold text-slate-900">#{txForm.no_spk}</span>
+                        {selectedSpkInfo && (
+                          <>
+                            <span
+                              className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                String(selectedSpkInfo.jenis_spk).toUpperCase() === 'PREVENTIVE'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {String(selectedSpkInfo.jenis_spk).toUpperCase() === 'PREVENTIVE' ? 'PM' : 'CM'}
+                            </span>
+                            <span className="ml-1.5 text-[11px] text-slate-700">
+                              {selectedSpkInfo.equipment || '-'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleClearSpkOption}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                        title="Hapus pilihan SPK"
+                      >
+                        ✕
+                      </button>
                     </div>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={spkSearch}
+                        onFocus={() => setSpkDropdownOpen(true)}
+                        onBlur={() => setTimeout(() => setSpkDropdownOpen(false), 180)}
+                        onChange={(e) => {
+                          setSpkSearch(e.target.value);
+                          setSpkDropdownOpen(true);
+                        }}
+                        placeholder="Pilih / cari No. SPK, mesin, atau PM..."
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      {spkDropdownOpen && (
+                        <div className="absolute left-0 right-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-xl border border-slate-300 bg-white shadow-lg">
+                          {spkOptions.length === 0 ? (
+                            <p className="px-3 py-2 text-[11px] text-slate-500">
+                              Tidak ada SPK yang cocok.
+                            </p>
+                          ) : (
+                            spkOptions.map((spk) => {
+                              const isPm = String(spk.jenis_spk || '').toUpperCase() === 'PREVENTIVE';
+                              const st = String(spk.status || 'OPEN').toUpperCase();
+                              return (
+                                <button
+                                  key={spk.no_spk}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectSpkOption(spk);
+                                  }}
+                                  className="block w-full border-b border-slate-100 px-3 py-2 text-left hover:bg-sky-50 last:border-b-0"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-xs font-bold text-slate-900">
+                                      #{spk.no_spk}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                        isPm
+                                          ? 'bg-indigo-100 text-indigo-800'
+                                          : 'bg-amber-100 text-amber-900'
+                                      }`}
+                                    >
+                                      {isPm ? 'PREVENTIVE' : 'CORRECTIVE'}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        st === 'CLOSED'
+                                          ? 'bg-slate-200 text-slate-600'
+                                          : 'bg-emerald-100 text-emerald-800'
+                                      }`}
+                                    >
+                                      {st}
+                                    </span>
+                                    {spk.tanggal && (
+                                      <span className="text-[10px] text-slate-400">
+                                        {spk.tanggal.slice(0, 10)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-800">
+                                    {spk.equipment || 'GENERAL'}
+                                    {spk.sub_equipment ? ` → ${spk.sub_equipment}` : ''}
+                                  </p>
+                                  {spk.masalah && (
+                                    <p className="truncate text-[10px] text-slate-500">
+                                      {spk.masalah}
+                                    </p>
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700">Keperluan</label>
                       <select
@@ -2250,13 +2486,29 @@ export default function SparepartModule({
                   </div>
                 </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700">Teknisi Pengambil</label>
-                      <input
-                        value={txForm.technician_name}
-                        onChange={(e) => setTxForm({ ...txForm, technician_name: e.target.value })}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
+                  <label className="block text-[11px] font-semibold text-slate-700">Teknisi Pengambil</label>
+                  <select
+                    value={txForm.technician_name}
+                    onChange={(e) => setTxForm((prev) => ({ ...prev, technician_name: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">-- Pilih Teknisi (Master Teknisi) --</option>
+                    {txForm.technician_name &&
+                      !teknisiOptions.some(
+                        (t) =>
+                          t.nama_karyawan.toLowerCase() === txForm.technician_name.trim().toLowerCase()
+                      ) && (
+                        <option value={txForm.technician_name}>
+                          {txForm.technician_name}
+                        </option>
+                      )}
+                    {teknisiOptions.map((t) => (
+                      <option key={t.id_teknisi} value={t.nama_karyawan}>
+                        {t.nama_karyawan} ({t.nama_panggilan})
+                      </option>
+                    ))}
+                  </select>
+                </div>
                   </>
                 ) : (
                   <>
