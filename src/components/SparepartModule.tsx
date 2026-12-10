@@ -32,6 +32,8 @@ interface PartRow {
   unit: string;
   kode_equipment: string | null;
   equipment: string | null;
+  sub_equipment?: string | null;
+  usages?: PartUsage[];
   location: string | null;
   min_stock: number;
   max_stock: number | null;
@@ -60,6 +62,20 @@ interface SummaryData {
 interface EquipOption {
   kode_equipment: string;
   equipment: string;
+}
+
+interface SubEquipOption {
+  kode_equipment: string;
+  equipment: string;
+  kode_sub_equipment: string;
+  sub_equipment: string;
+}
+
+interface PartUsage {
+  kode_equipment: string;
+  equipment: string;
+  kode_sub_equipment?: string | null;
+  sub_equipment?: string | null;
 }
 
 interface TxRow {
@@ -271,6 +287,8 @@ export default function SparepartModule({
   // Summary & meta
   const [summary, setSummary] = useState<SummaryData>({});
   const [equipOptions, setEquipOptions] = useState<EquipOption[]>([]);
+  const [subEquipOptions, setSubEquipOptions] = useState<SubEquipOption[]>([]);
+  const [newPartUsages, setNewPartUsages] = useState<PartUsage[]>([]);
 
   // 1. Katalog state
   const [parts, setParts] = useState<PartRow[]>([]);
@@ -291,6 +309,8 @@ export default function SparepartModule({
     type_name: '',
     equipment: 'GENERAL',
     kode_equipment: 'SMP-GEN',
+    kode_sub_equipment: '',
+    sub_equipment: '',
     location: '',
     min_stock: '1',
     current_stock: '0',
@@ -609,6 +629,41 @@ export default function SparepartModule({
     }
   }
 
+  const filteredSubEquipments = useMemo(() => {
+    const kode = newPartForm.kode_equipment.trim().toUpperCase();
+    if (!kode || kode === 'SMP-GEN') return [];
+    return subEquipOptions.filter((s) => s.kode_equipment.trim().toUpperCase() === kode);
+  }, [subEquipOptions, newPartForm.kode_equipment]);
+
+  function handleAddPartUsage() {
+    if (!newPartForm.kode_equipment || newPartForm.kode_equipment === 'SMP-GEN') {
+      setNotice({ type: 'err', text: 'Pilih mesin spesifik terlebih dahulu sebelum menekan + Tambah.' });
+      return;
+    }
+    const nextItem: PartUsage = {
+      kode_equipment: newPartForm.kode_equipment.trim(),
+      equipment: newPartForm.equipment.trim(),
+      kode_sub_equipment: newPartForm.kode_sub_equipment ? newPartForm.kode_sub_equipment.trim() : null,
+      sub_equipment: newPartForm.sub_equipment ? newPartForm.sub_equipment.trim() : null,
+    };
+    setNewPartUsages((prev) => {
+      const exists = prev.some(
+        (u) =>
+          u.kode_equipment === nextItem.kode_equipment &&
+          (u.kode_sub_equipment || '') === (nextItem.kode_sub_equipment || '') &&
+          (u.sub_equipment || '') === (nextItem.sub_equipment || '')
+      );
+      return exists ? prev : [...prev, nextItem];
+    });
+    setNewPartForm((prev) => ({
+      ...prev,
+      kode_equipment: 'SMP-GEN',
+      equipment: 'GENERAL',
+      kode_sub_equipment: '',
+      sub_equipment: '',
+    }));
+  }
+
   async function handleSaveNewPart(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -617,7 +672,29 @@ export default function SparepartModule({
       const res = await fetch('/api/sparepart/parts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newPartForm, auto_generated: true }),
+        body: JSON.stringify({
+          ...newPartForm,
+          auto_generated: true,
+          usages: (() => {
+            const list = [...newPartUsages];
+            if (newPartForm.kode_equipment && newPartForm.kode_equipment !== 'SMP-GEN') {
+              const cur: PartUsage = {
+                kode_equipment: newPartForm.kode_equipment,
+                equipment: newPartForm.equipment,
+                kode_sub_equipment: newPartForm.kode_sub_equipment || null,
+                sub_equipment: newPartForm.sub_equipment || null,
+              };
+              const dup = list.some(
+                (u) =>
+                  u.kode_equipment === cur.kode_equipment &&
+                  (u.kode_sub_equipment || '') === (cur.kode_sub_equipment || '') &&
+                  (u.sub_equipment || '') === (cur.sub_equipment || '')
+              );
+              if (!dup) list.push(cur);
+            }
+            return list;
+          })(),
+        }),
       });
       const d = await res.json();
       if (!res.ok) {
@@ -626,6 +703,7 @@ export default function SparepartModule({
       }
       setNotice({ type: 'ok', text: `Item ${d.part?.item_id} berhasil ditambahkan ke katalog.` });
       setShowNewPart(false);
+      setNewPartUsages([]);
       setNewPartForm({
         item_id: '',
         category: 'MECHANICAL',
@@ -634,6 +712,8 @@ export default function SparepartModule({
         type_name: '',
         equipment: 'GENERAL',
         kode_equipment: 'SMP-GEN',
+        kode_sub_equipment: '',
+        sub_equipment: '',
         location: '',
         min_stock: '1',
         current_stock: '0',
@@ -1240,6 +1320,107 @@ export default function SparepartModule({
                   placeholder="Contoh: Bearing SKF 6207-2Z/C3"
                 />
               </div>
+              <div className="sm:col-span-3 rounded-xl border border-sky-200 bg-white/90 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-slate-800">
+                    Pemakaian Mesin &amp; Sub-Mesin (Mendukung Multi-Mesin)
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    Kosongkan untuk GENERAL • Klik &ldquo;+ Tambah&rdquo; jika dipakai lebih dari 1 mesin
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-semibold text-slate-700">Mesin / Equipment</label>
+                    <select
+                      value={newPartForm.kode_equipment}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const found = equipOptions.find((eq) => eq.kode_equipment.trim() === val.trim());
+                        setNewPartForm({
+                          ...newPartForm,
+                          kode_equipment: val,
+                          equipment: found ? found.equipment : 'GENERAL',
+                          kode_sub_equipment: '',
+                          sub_equipment: '',
+                        });
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="SMP-GEN">GENERAL (Semua Mesin / Umum)</option>
+                      {equipOptions.map((eq) => (
+                        <option key={eq.kode_equipment} value={eq.kode_equipment}>
+                          {eq.equipment} ({eq.kode_equipment})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-semibold text-slate-700">Sub Mesin / Sub-Equipment</label>
+                    <select
+                      disabled={newPartForm.kode_equipment === 'SMP-GEN'}
+                      value={newPartForm.kode_sub_equipment}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const found = filteredSubEquipments.find((s) => s.kode_sub_equipment === val);
+                        setNewPartForm({
+                          ...newPartForm,
+                          kode_sub_equipment: val,
+                          sub_equipment: found ? found.sub_equipment : '',
+                        });
+                      }}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      <option value="">
+                        {newPartForm.kode_equipment === 'SMP-GEN'
+                          ? '-- Pilih mesin terlebih dahulu --'
+                          : filteredSubEquipments.length === 0
+                            ? '-- Tidak ada sub-mesin terdaftar --'
+                            : '-- Umum / Seluruh Bagian Mesin Ini --'}
+                      </option>
+                      {filteredSubEquipments.map((sub) => (
+                        <option key={sub.kode_sub_equipment} value={sub.kode_sub_equipment}>
+                          {sub.sub_equipment} ({sub.kode_sub_equipment})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-end sm:col-span-2">
+                    <button
+                      type="button"
+                      disabled={newPartForm.kode_equipment === 'SMP-GEN'}
+                      onClick={handleAddPartUsage}
+                      className="w-full rounded-lg border border-sky-300 bg-sky-100 px-2.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-200 disabled:opacity-40"
+                    >
+                      + Tambah
+                    </button>
+                  </div>
+                </div>
+
+                {newPartUsages.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2">
+                    {newPartUsages.map((u, idx) => (
+                      <span
+                        key={`${u.kode_equipment}-${u.kode_sub_equipment || 'all'}-${idx}`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900"
+                      >
+                        <span>
+                          {u.equipment}
+                          {u.sub_equipment ? ` → ${u.sub_equipment}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setNewPartUsages((prev) => prev.filter((_, i) => i !== idx))}
+                          className="rounded-full px-1 text-rose-600 hover:bg-rose-100"
+                          title="Hapus dari daftar"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">Satuan</label>
                 <input
@@ -1248,29 +1429,7 @@ export default function SparepartModule({
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Mesin / Area</label>
-                <select
-                  value={newPartForm.kode_equipment}
-                  onChange={(e) => {
-                    const found = equipOptions.find((eq) => eq.kode_equipment === e.target.value);
-                    setNewPartForm({
-                      ...newPartForm,
-                      kode_equipment: e.target.value,
-                      equipment: found ? found.equipment : 'GENERAL',
-                    });
-                  }}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="SMP-GEN">GENERAL</option>
-                  {equipOptions.map((eq) => (
-                    <option key={eq.kode_equipment} value={eq.kode_equipment}>
-                      {eq.equipment} ({eq.kode_equipment})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-700">Lokasi Rak</label>
                 <input
                   value={newPartForm.location}
@@ -1363,9 +1522,22 @@ export default function SparepartModule({
                         <p className="mt-1 text-sm font-semibold text-slate-900">{p.descriptions}</p>
                         <p className="mt-0.5 text-[11px] text-slate-600">
                           Mesin: <strong>{p.equipment || 'GENERAL'}</strong>
+                          {p.sub_equipment && (!p.usages || p.usages.length <= 1) ? ` → ${p.sub_equipment}` : ''}
                           {p.location ? ` • Rak: ${p.location}` : ''}
                           {p.sub_category ? ` • ${p.sub_category}` : ''}
                         </p>
+                        {p.usages && p.usages.length > 1 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {p.usages.map((u, uIdx) => (
+                              <span
+                                key={`${p.item_id}-${u.kode_equipment}-${u.kode_sub_equipment || uIdx}`}
+                                className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900"
+                              >
+                                {u.equipment}{u.sub_equipment ? ` • ${u.sub_equipment}` : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-col items-end gap-1.5">

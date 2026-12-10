@@ -11,6 +11,41 @@ interface UsageInput {
   sub_equipment: string | null;
 }
 
+let usagesTableReadyPromise: Promise<void> | null = null;
+
+async function ensurePartUsagesTable(): Promise<void> {
+  if (!usagesTableReadyPromise) {
+    usagesTableReadyPromise = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS part_equipment_usages (
+          id_usage BIGSERIAL PRIMARY KEY,
+          item_id VARCHAR(30) NOT NULL REFERENCES master_parts(item_id) ON DELETE CASCADE,
+          kode_equipment VARCHAR(30) NOT NULL,
+          equipment VARCHAR(150) NOT NULL,
+          kode_sub_equipment VARCHAR(40),
+          sub_equipment VARCHAR(200),
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_part_equip_usage
+          ON part_equipment_usages (
+            item_id,
+            kode_equipment,
+            COALESCE(kode_sub_equipment, ''),
+            COALESCE(sub_equipment, '')
+          )
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS idx_part_equip_usage_item ON part_equipment_usages(item_id)`;
+      await sql`CREATE INDEX IF NOT EXISTS idx_part_equip_usage_eq ON part_equipment_usages(kode_equipment)`;
+    })().catch((err) => {
+      usagesTableReadyPromise = null;
+      throw err;
+    });
+  }
+  return usagesTableReadyPromise;
+}
+
 function truncateText(val: string, maxLen: number): string {
   const s = val.trim();
   if (s.length <= maxLen) return s;
@@ -115,6 +150,8 @@ export async function GET(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
     }
+
+    await ensurePartUsagesTable();
 
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get('q') || '').trim();
@@ -268,13 +305,17 @@ export async function GET(req: NextRequest) {
           ORDER BY category, sub_category
         `,
         sql`
-          SELECT DISTINCT kode_equipment, equipment
+          SELECT DISTINCT TRIM(kode_equipment) AS kode_equipment, TRIM(equipment) AS equipment
           FROM master_equipment_sub
           WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
-          ORDER BY equipment ASC
+          ORDER BY 2 ASC
         `,
         sql`
-          SELECT kode_equipment, equipment, kode_sub_equipment, sub_equipment
+          SELECT
+            TRIM(kode_equipment) AS kode_equipment,
+            TRIM(equipment) AS equipment,
+            COALESCE(NULLIF(TRIM(kode_sub_equipment), ''), TRIM(sub_equipment)) AS kode_sub_equipment,
+            TRIM(sub_equipment) AS sub_equipment
           FROM master_equipment_sub
           WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
             AND NULLIF(TRIM(sub_equipment), '') IS NOT NULL
@@ -312,6 +353,8 @@ export async function POST(req: NextRequest) {
     if (!user || !canManageInventory(user.role_akses)) {
       return NextResponse.json({ error: 'Akses ditolak. Hanya Staff/Supervisor atau Manager Maintenance.' }, { status: 403 });
     }
+
+    await ensurePartUsagesTable();
 
     const body = (await req.json()) as Record<string, unknown>;
     const category = String(body.category || '').trim().toUpperCase();
@@ -422,6 +465,8 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     }
 
+    await ensurePartUsagesTable();
+
     const body = (await req.json()) as Record<string, unknown>;
     const itemId = String(body.item_id || '').trim();
     if (!itemId) {
@@ -448,7 +493,10 @@ export async function PATCH(req: NextRequest) {
         unit             = COALESCE(${body.unit ? String(body.unit).trim() : null}::text, unit),
         kode_equipment   = COALESCE(${eqSummary ? eqSummary.kode_equipment : (body.kode_equipment !== undefined ? (body.kode_equipment ? String(body.kode_equipment).trim() : null) : null)}::text, kode_equipment),
         equipment        = COALESCE(${eqSummary ? eqSummary.equipment : (body.equipment !== undefined ? (body.equipment ? String(body.equipment).trim() : null) : null)}::text, equipment),
-        sub_equipment    = ${eqSummary ? eqSummary.sub_equipment : null}::text,
+        sub_equipment    = CASE
+          WHEN ${hasUsagesUpdate} THEN ${eqSummary ? eqSummary.sub_equipment : null}::text
+          ELSE COALESCE(${body.sub_equipment !== undefined ? (body.sub_equipment ? String(body.sub_equipment).trim() : null) : null}::text, sub_equipment)
+        END,
         location         = COALESCE(${body.location !== undefined ? (body.location ? String(body.location).trim() : null) : null}::text, location),
         min_stock        = COALESCE(${minStock}::numeric, min_stock),
         max_stock        = COALESCE(${maxStock}::numeric, max_stock),
