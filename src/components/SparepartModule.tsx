@@ -1,8 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  canApprovePp,
+import { canApprovePp,
   canCheckPp,
   canCreatePp,
   canExecuteMaintenance,
@@ -11,12 +10,13 @@ import {
   canPostOpname,
   getRoleLabel,
   normalizeRole,
-  type UserRole,
-} from '@/lib/roles';
+  type UserRole, canRegisterMasterPart, canEditMasterPart } from '@/lib/roles';
+import PartEditModal from '@/components/PartEditModal';
 
 export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'OPNAME';
 
 interface SparepartModuleProps {
+  isSystemAdmin?: boolean;
   activeTab: SparepartSubTab;
   onChangeTab: (tab: SparepartSubTab) => void;
   userRole: UserRole;
@@ -282,6 +282,7 @@ function poStatusCls(status: string): string {
 }
 
 export default function SparepartModule({
+  isSystemAdmin = false,
   activeTab,
   onChangeTab,
   userRole,
@@ -289,6 +290,8 @@ export default function SparepartModule({
 }: SparepartModuleProps) {
   const role = normalizeRole(userRole);
   const allowInv = canManageInventory(role);
+  const allowRegisterPart = canRegisterMasterPart(userRole, isSystemAdmin);
+  const allowEditPart = canEditMasterPart(userRole, isSystemAdmin);
   const allowOut = canExecuteMaintenance(role);
   const allowCreatePr = canCreatePp(role);
   const allowCheckPr = canCheckPp(role);
@@ -315,6 +318,8 @@ export default function SparepartModule({
   const [partTotalPages, setPartTotalPages] = useState(1);
   const [partTotal, setPartTotal] = useState(0);
   const [showNewPart, setShowNewPart] = useState(false);
+  const [editingPart, setEditingPart] = useState<PartRow | null>(null);
+  const [showInactive, setShowInactive] = useState(false);
   const [generatingId, setGeneratingId] = useState(false);
   const [newPartForm, setNewPartForm] = useState({
     item_id: '',
@@ -441,10 +446,10 @@ export default function SparepartModule({
         ...(partQuery.trim() ? { q: partQuery.trim() } : {}),
         ...(withMeta ? { meta: '1' } : {}),
       });
-      const res = await fetch(`/api/sparepart/parts?${qs.toString()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/sparepart/parts?${qs.toString()}${showInactive && allowEditPart ? '&includeInactive=1' : ''}`, { cache: 'no-store' });
       const d = await res.json();
       if (res.ok) {
-        setParts(d.data || []);
+        setParts(d.data || [showInactive, allowEditPart]);
         setSummary(d.summary || {});
         setPartTotal(d.pagination?.total ?? 0);
         setPartTotalPages(d.pagination?.totalPages ?? 1);
@@ -753,6 +758,32 @@ export default function SparepartModule({
       kode_sub_equipment: '',
       sub_equipment: '',
     }));
+  }
+
+  async function handleTogglePartActive(part: PartRow) {
+    const nextAktif = part.aktif === false;
+    const msg = nextAktif
+      ? `Aktifkan kembali item ${part.item_id} (${part.descriptions})?`
+      : `Nonaktifkan item ${part.item_id} (${part.descriptions})? Item tidak dihapus agar histori transaksi tetap terjaga.`;
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/parts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item_id: part.item_id, mode: 'TOGGLE_ACTIVE', aktif: nextAktif }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal memperbarui status item.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Status item diperbarui.' });
+      await loadParts(false);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleSaveNewPart(e: React.FormEvent) {
@@ -1352,7 +1383,20 @@ export default function SparepartModule({
                 <option value="OUT">Stok Habis (0)</option>
               </select>
             </div>
-            {allowInv && (
+            {allowEditPart && (
+                <label className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={showInactive}
+                    onChange={(e) => {
+                      setShowInactive(e.target.checked);
+                      setPartPage(1);
+                    }}
+                  />
+                  Nonaktif
+                </label>
+              )}
+              {allowRegisterPart && (
               <button
                 type="button"
                 onClick={() => {
@@ -1641,16 +1685,19 @@ export default function SparepartModule({
             <div className="space-y-2">
               {parts.map((p) => {
                 const isService = p.category.toUpperCase() === 'SERVICE';
-                const isLow = !isService && p.min_stock > 0 && p.current_stock <= p.min_stock;
+                const isInactive = p.aktif === false;
+                const isLow = !isService && !isInactive && p.min_stock > 0 && p.current_stock <= p.min_stock;
                 return (
                   <div
                     key={p.item_id}
                     className={`rounded-xl border p-3 ${
-                      isService
-                        ? 'border-indigo-200 bg-indigo-50/30'
-                        : isLow
-                          ? 'border-amber-300 bg-amber-50/40'
-                          : 'border-slate-200 bg-slate-50/40'
+                      isInactive
+                        ? 'border-slate-300 bg-slate-100/80 opacity-75'
+                        : isService
+                          ? 'border-indigo-200 bg-indigo-50/30'
+                          : isLow
+                            ? 'border-amber-300 bg-amber-50/40'
+                            : 'border-slate-200 bg-slate-50/40'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1668,6 +1715,11 @@ export default function SparepartModule({
                           >
                             {isService ? 'JASA / SERVICE' : p.category}
                           </span>
+                          {isInactive && (
+                            <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              NONAKTIF
+                            </span>
+                          )}
                           {!isService && p.is_critical && (
                             <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
                               KRITIS ({p.lead_time_days}h • {p.local_import})
@@ -1728,7 +1780,30 @@ export default function SparepartModule({
                           </div>
                         )}
                         <div className="flex flex-wrap justify-end gap-1">
-                          {!isService && allowOut && (
+                          {allowEditPart && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingPart(p)}
+                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {allowEditPart && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleTogglePartActive(p)}
+                              className={`rounded-md px-2 py-1 text-[11px] font-bold ${
+                                isInactive
+                                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                  : 'bg-slate-200 text-slate-700 hover:bg-rose-100 hover:text-rose-800'
+                              }`}
+                            >
+                              {isInactive ? 'Aktifkan' : 'Nonaktifkan'}
+                            </button>
+                          )}
+                          {!isInactive && !isService && allowOut && (
                             <button
                               type="button"
                               onClick={() => quickStartTx(p, 'OUT')}
@@ -1737,7 +1812,7 @@ export default function SparepartModule({
                               Keluar
                             </button>
                           )}
-                          {!isService && allowInv && (
+                          {!isInactive && !isService && allowInv && (
                             <button
                               type="button"
                               onClick={() => quickStartTx(p, 'IN')}
@@ -1746,7 +1821,7 @@ export default function SparepartModule({
                               Masuk
                             </button>
                           )}
-                          {allowCreatePr && (
+                          {!isInactive && allowCreatePr && (
                             <button
                               type="button"
                               onClick={() => quickStartPr(p)}
@@ -2955,6 +3030,18 @@ export default function SparepartModule({
           </div>
         </div>
       )}
+    
+      <PartEditModal
+        part={editingPart}
+        equipOptions={equipOptions}
+        subEquipOptions={subEquipOptions}
+        onClose={() => setEditingPart(null)}
+        onSaved={(msg) => {
+          setEditingPart(null);
+          setNotice({ type: 'ok', text: msg });
+          void loadParts(false);
+        }}
+      />
     </div>
   );
 }

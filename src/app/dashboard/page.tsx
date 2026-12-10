@@ -1155,6 +1155,7 @@ export default function DashboardPage() {
 
         {activeSection === 'sparepart' && (
           <SparepartModule
+              isSystemAdmin={Boolean(currentUser.is_system_admin)}
             activeTab={sparepartSubTab}
             onChangeTab={(sub) => setSparepartSubTab(sub)}
             userRole={currentUser.role_akses}
