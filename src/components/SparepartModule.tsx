@@ -1428,9 +1428,27 @@ export default function SparepartModule({
   }
 
   function printApprovedPp(ppNo: string) {
-    const items = prList.filter((r) => r.pp_no === ppNo);
-    if (items.length === 0) return;
+    const allItems = prList.filter((r) => r.pp_no === ppNo);
+    if (allItems.length === 0) return;
+    const activeItems = allItems.filter((r) => r.approval_status !== 'REJECTED');
+    const items = activeItems.length > 0 ? activeItems : allItems;
     const first = items[0];
+
+    const checkedItem = items.find((r) => Boolean(r.checked_by));
+    const approvedItem = items.find((r) => Boolean(r.approved_by));
+    const checkedBy = checkedItem?.checked_by || null;
+    const checkedAt = checkedItem?.checked_at || null;
+    const approvedBy = approvedItem?.approved_by || null;
+    const approvedAt = approvedItem?.approved_at || null;
+    const isFullyApproved = items.every((r) => r.approval_status === 'APPROVED_PLANT_MGR');
+
+    const docStatusLabel = isFullyApproved
+      ? 'APPROVED DIGITAL'
+      : checkedBy
+        ? 'MENUNGGU APPROVE PLANT MGR (OPSIONAL TTD BASAH)'
+        : 'MENUNGGU CHECK MANAGER (OPSIONAL TTD BASAH)';
+    const docStatusCls = isFullyApproved ? 'ok' : 'wait';
+
     const rowsHtml = items
       .map(
         (it, idx) => `
@@ -1447,6 +1465,32 @@ export default function SparepartModule({
       )
       .join('');
 
+    const mgrStampHtml = checkedBy
+      ? `
+      <div class="badge ok">CHECKED DIGITAL</div>
+      <div><strong>${escapeHtml(checkedBy)}</strong></div>
+      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(checkedAt))}</div>`
+      : `
+      <div class="badge wait">TTD BASAH / BELUM CHECK</div>
+      <div class="sign-space"></div>
+      <div class="sign-line">Nama: _______________________</div>
+      <div class="sign-date">Tgl : ____ / ____ / ________</div>`;
+
+    const pmStampHtml = approvedBy
+      ? `
+      <div class="badge ok">APPROVED DIGITAL</div>
+      <div><strong>${escapeHtml(approvedBy)}</strong></div>
+      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(approvedAt))}</div>`
+      : `
+      <div class="badge wait">TTD BASAH / BELUM APPROVE</div>
+      <div class="sign-space"></div>
+      <div class="sign-line">Nama: _______________________</div>
+      <div class="sign-date">Tgl : ____ / ____ / ________</div>`;
+
+    const footerNote = isFullyApproved
+      ? 'Dokumen ini diterbitkan dan disetujui secara elektronik oleh SUQMA CMMS sebagai lampiran resmi pengajuan PO ke Direksi.'
+      : 'Lembar PP ini dicetak sebagai opsi pemeriksaan / persetujuan tanda tangan basah (fisik). Setelah disetujui fisik, pastikan status PP tetap dikonfirmasi di SUQMA CMMS agar otomatis masuk ke antrean Monitoring PO Purchasing.';
+
     const html = `<!doctype html>
 <html lang="id">
 <head>
@@ -1461,10 +1505,13 @@ export default function SparepartModule({
     table.items th, table.items td { border: 1px solid #cbd5e1; padding: 6px 8px; }
     table.items th { background: #f1f5f9; text-align: left; }
     .stamps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 28px; }
-    .stamp { border: 1px solid #94a3b8; border-radius: 8px; padding: 10px; min-height: 92px; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin: 6px 0; }
+    .stamp { border: 1px solid #94a3b8; border-radius: 8px; padding: 10px; min-height: 118px; display: flex; flex-direction: column; }
+    .badge { display: inline-block; width: fit-content; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: bold; margin: 6px 0; }
     .ok { background: #dcfce7; color: #166534; }
     .wait { background: #fef3c7; color: #92400e; }
+    .sign-space { height: 48px; }
+    .sign-line { font-size: 11px; color: #334155; }
+    .sign-date { font-size: 10px; color: #64748b; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -1472,6 +1519,7 @@ export default function SparepartModule({
     <div>
       <h1>PERMINTAAN PEMBELIAN (PURCHASE REQUEST)</h1>
       <div style="color:#475569;margin-top:2px;">PT Summa Makmur Persada — SUQMA CMMS</div>
+      <div class="badge ${docStatusCls}" style="margin-top:6px;">${docStatusLabel}</div>
     </div>
     <div style="text-align:right;">
       <div style="font-weight:bold;font-size:14px;">No. PP: ${escapeHtml(ppNo)}</div>
@@ -1502,18 +1550,14 @@ export default function SparepartModule({
     </div>
     <div class="stamp">
       <div style="font-weight:bold;">2. Diperiksa (Manager Maintenance)</div>
-      <div class="badge ${first.checked_by ? 'ok' : 'wait'}">${first.checked_by ? 'CHECKED DIGITAL' : 'PENDING'}</div>
-      <div><strong>${escapeHtml(first.checked_by || '-')}</strong></div>
-      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(first.checked_at))}</div>
+      ${mgrStampHtml}
     </div>
     <div class="stamp">
       <div style="font-weight:bold;">3. Disetujui (Plant Manager)</div>
-      <div class="badge ${first.approved_by ? 'ok' : 'wait'}">${first.approved_by ? 'APPROVED DIGITAL' : 'PENDING'}</div>
-      <div><strong>${escapeHtml(first.approved_by || '-')}</strong></div>
-      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(first.approved_at))}</div>
+      ${pmStampHtml}
     </div>
   </div>
-  <p style="margin-top:18px;font-size:10px;color:#64748b;">Dokumen ini diterbitkan secara elektronik oleh SUQMA CMMS sebagai lampiran resmi pengajuan PO ke Direksi.</p>
+  <p style="margin-top:18px;font-size:10px;color:#64748b;">${footerNote}</p>
   <script>window.onload = function(){ window.print(); };</script>
 </body>
 </html>`;
@@ -3646,10 +3690,15 @@ export default function SparepartModule({
                             ✓ Approve Semua (Plant Mgr)
                           </button>
                         )}
-                        {hasApproved && (
+                        {items.some((it) => it.approval_status !== 'REJECTED') && (
                           <button
                             type="button"
                             onClick={() => printApprovedPp(ppNo)}
+                            title={
+                              hasApproved
+                                ? 'Cetak Lembar PP (stempel digital)'
+                                : 'Cetak Lembar PP untuk opsi persetujuan tanda tangan basah'
+                            }
                             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
                           >
                             Cetak Lembar PP
