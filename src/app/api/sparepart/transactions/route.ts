@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { sendRolePushNotification } from '@/lib/notify';
 import { canExecuteMaintenance, canManageInventory } from '@/lib/roles';
 import { getWibDateString, toPositiveNumber } from '@/lib/sparepart';
 
@@ -548,6 +549,9 @@ export async function POST(req: NextRequest) {
           WHERE s.no_spk = ${linkedSpk}
           RETURNING
             s.no_spk,
+            s.status,
+            s.equipment,
+            s.teknisi,
             s.status_part_spk,
             s.waktu_part_pertama_datang,
             s.waktu_part_lengkap,
@@ -561,6 +565,19 @@ export async function POST(req: NextRequest) {
             remLines === 0
               ? ` • SPK #${linkedSpk}: seluruh part PO sudah LENGKAP.`
               : ` • SPK #${linkedSpk}: part tiba sebagian (masih menunggu ${remLines} item lagi).`;
+          if (remLines === 0) {
+            const techNames = String(spkUpd[0].teknisi || '')
+              .split(',')
+              .map((n) => n.trim())
+              .filter(Boolean);
+            await sendRolePushNotification({
+              roles: ['STAFF_SUPERVISOR', 'MGR_MAINTENANCE'],
+              targetNames: techNames,
+              title: `Part SPK #${linkedSpk} Sudah Lengkap`,
+              body: `Seluruh sparepart PO untuk ${String(spkUpd[0].equipment || 'mesin')} telah diterima Gudang. Perbaikan dapat dilanjutkan.`,
+              tag: `spk-part-ready-${linkedSpk}`,
+            }).catch(() => {});
+          }
         }
       }
 

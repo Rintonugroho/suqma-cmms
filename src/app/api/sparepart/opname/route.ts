@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { sendRolePushNotification } from '@/lib/notify';
 import { canManageInventory, canPostOpname } from '@/lib/roles';
 import { getWibDateString, toNonNegativeNumber } from '@/lib/sparepart';
 
@@ -186,6 +187,13 @@ export async function POST(req: NextRequest) {
       )
       RETURNING *
     `;
+
+    await sendRolePushNotification({
+      roles: ['MGR_MAINTENANCE', 'PLANT_MANAGER'],
+      title: `Draf Stock Opname Baru — ${part.item_id}`,
+      body: `Sistem: ${systemStockAtCapture}, Fisik: ${actualStock} (Selisih: ${diff}). Menunggu posting Manager.`,
+      tag: `opname-${auditId}`,
+    }).catch(() => {});
 
     return NextResponse.json(
       {

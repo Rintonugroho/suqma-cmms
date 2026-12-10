@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { sendRolePushNotification } from '@/lib/notify';
 import { canApprovePp, canCheckPp, canCreatePp, normalizeRole } from '@/lib/roles';
 import { generateNextPpNo, getWibDateString, toPositiveNumber } from '@/lib/sparepart';
 
@@ -430,12 +431,66 @@ export async function POST(req: NextRequest) {
     `;
 
     const savedPpNo = String(inserted[0]?.pp_no || manualPpNo || '');
+    const initialStatusForActor = normalizeRole(user.role_akses);
+    let finalItems = inserted;
+
+    if (initialStatusForActor === 'MGR_MAINTENANCE' && savedPpNo) {
+      const checkedRows = await sql`
+        UPDATE purchase_requests
+        SET approval_status = 'MENUNGGU_APPROVE_PM', checked_by = ${user.nama_karyawan}, checked_at = NOW()
+        WHERE pp_no = ${savedPpNo} AND approval_status = 'MENUNGGU_CHECK_MGR'
+        RETURNING *
+      `;
+      if (checkedRows.length > 0) finalItems = checkedRows;
+    } else if (initialStatusForActor === 'PLANT_MANAGER' && savedPpNo) {
+      const approvedRows = await sql`
+        UPDATE purchase_requests
+        SET
+          approval_status = 'APPROVED_PLANT_MGR',
+          checked_by = COALESCE(checked_by, ${user.nama_karyawan}),
+          checked_at = COALESCE(checked_at, NOW()),
+          approved_by = ${user.nama_karyawan},
+          approved_at = NOW()
+        WHERE pp_no = ${savedPpNo} AND approval_status = 'MENUNGGU_CHECK_MGR'
+        RETURNING *
+      `;
+      if (approvedRows.length > 0) finalItems = approvedRows;
+    }
+
+    if (initialStatusForActor === 'PLANT_MANAGER') {
+      await sendRolePushNotification({
+        roles: ['PURCHASING'],
+        title: `PP Disetujui (Siap PO) — ${savedPpNo}`,
+        body: `${finalItems.length} item disetujui ${user.nama_karyawan} dan masuk antrean Monitoring PO.`,
+        tag: `pp-po-${savedPpNo}`,
+      }).catch(() => {});
+    } else if (initialStatusForActor === 'MGR_MAINTENANCE') {
+      await sendRolePushNotification({
+        roles: ['PLANT_MANAGER'],
+        title: `PP Menunggu Approve — ${savedPpNo}`,
+        body: `${finalItems.length} item diajukan & diperiksa ${user.nama_karyawan}.`,
+        tag: `pp-pm-${savedPpNo}`,
+      }).catch(() => {});
+    } else {
+      await sendRolePushNotification({
+        roles: ['MGR_MAINTENANCE', 'ADMIN'],
+        title: `PP Baru Menunggu Check — ${savedPpNo}`,
+        body: `${finalItems.length} item diajukan oleh ${user.nama_karyawan}.`,
+        tag: `pp-mgr-${savedPpNo}`,
+      }).catch(() => {});
+    }
+
     return NextResponse.json(
       {
         success: true,
         pp_no: savedPpNo,
-        items: inserted,
-        message: `PP ${savedPpNo} (${inserted.length} item) berhasil diajukan dalam satu transaksi dan menunggu pemeriksaan Manager Maintenance.`,
+        items: finalItems,
+        message:
+          initialStatusForActor === 'PLANT_MANAGER'
+            ? `PP ${savedPpNo} (${finalItems.length} item) berhasil dibuat, disetujui Plant Manager, dan otomatis masuk ke antrean Purchasing.`
+            : initialStatusForActor === 'MGR_MAINTENANCE'
+              ? `PP ${savedPpNo} (${finalItems.length} item) berhasil diajukan (auto-check Manager Maintenance) dan langsung diteruskan ke Plant Manager.`
+              : `PP ${savedPpNo} (${finalItems.length} item) berhasil diajukan dalam satu transaksi dan menunggu pemeriksaan Manager Maintenance.`,
       },
       { status: 201 }
     );
@@ -499,6 +554,12 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Tidak ada baris PP berstatus Menunggu Check Manager.' }, { status: 400 });
       }
 
+      await sendRolePushNotification({
+        roles: ['PLANT_MANAGER'],
+        title: `PP Menunggu Approve — ${updated[0]?.pp_no || ppNo || ''}`,
+        body: `${updated.length} item telah diperiksa ${user.nama_karyawan} dan menunggu persetujuan Plant Manager.`,
+        tag: `pp-pm-${updated[0]?.pp_no || ppNo || 'batch'}`,
+      }).catch(() => {});
       return NextResponse.json({
         success: true,
         updatedCount: updated.length,
@@ -541,6 +602,12 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
+      await sendRolePushNotification({
+        roles: ['PURCHASING'],
+        title: `PP Disetujui (Siap Dibuat PO) — ${updated[0]?.pp_no || ppNo || ''}`,
+        body: `${updated.length} item disetujui Plant Manager (${user.nama_karyawan}) dan siap dibuatkan PO.`,
+        tag: `pp-po-${updated[0]?.pp_no || ppNo || 'batch'}`,
+      }).catch(() => {});
       return NextResponse.json({
         success: true,
         updatedCount: updated.length,
@@ -591,6 +658,12 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Baris PP tidak dapat ditolak pada status saat ini.' }, { status: 400 });
       }
 
+      await sendRolePushNotification({
+        roles: ['STAFF_SUPERVISOR', 'MGR_MAINTENANCE'],
+        title: `PP Perlu Revisi — ${updated[0]?.pp_no || ppNo || ''}`,
+        body: `${updated.length} item ditolak oleh ${user.nama_karyawan}${reason ? ': ' + reason : ''}.`,
+        tag: `pp-rej-${updated[0]?.pp_no || ppNo || 'batch'}`,
+      }).catch(() => {});
       return NextResponse.json({
         success: true,
         updatedCount: updated.length,
@@ -624,6 +697,12 @@ export async function PATCH(req: NextRequest) {
       if (!updated[0]) {
         return NextResponse.json({ error: 'Hanya PP berstatus REJECTED yang dapat diajukan ulang.' }, { status: 400 });
       }
+      await sendRolePushNotification({
+        roles: ['MGR_MAINTENANCE', 'ADMIN'],
+        title: `PP Diajukan Ulang — ${updated[0]?.pp_no || ppNo || ''}`,
+        body: `Revisi PP diajukan ulang oleh ${user.nama_karyawan} dan menunggu Check Manager.`,
+        tag: `pp-resub-${updated[0]?.pp_no || ppNo || 'batch'}`,
+      }).catch(() => {});
       return NextResponse.json({
         success: true,
         message: 'PP berhasil diajukan ulang ke Manager Maintenance.',

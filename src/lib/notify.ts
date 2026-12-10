@@ -17,6 +17,15 @@ export interface SpkNotifyPayload {
   masalah?: string | null;
 }
 
+export interface RolePushOptions {
+  roles?: string[];
+  targetNames?: string[];
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+}
+
 const DISPATCHER_ROLES = new Set(['STAFF_SUPERVISOR', 'SUPERVISOR', 'MGR_MAINTENANCE', 'ADMIN']);
 
 function getFirebaseMessaging() {
@@ -30,6 +39,102 @@ function getFirebaseMessaging() {
     });
   }
   return getMessaging();
+}
+
+export async function sendRolePushNotification(opts: RolePushOptions): Promise<boolean> {
+  try {
+    const messaging = getFirebaseMessaging();
+    if (!messaging) return false;
+
+    const roleSet = new Set<string>();
+    for (const r of opts.roles || []) {
+      const norm = String(r || '').trim().toUpperCase();
+      if (!norm) continue;
+      roleSet.add(norm);
+      if (norm === 'STAFF_SUPERVISOR') roleSet.add('SUPERVISOR');
+      if (norm === 'SUPERVISOR') roleSet.add('STAFF_SUPERVISOR');
+    }
+    const roleList = Array.from(roleSet);
+    const nameList = Array.from(
+      new Set(
+        (opts.targetNames || [])
+          .map((n) => String(n || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+
+    if (roleList.length === 0 && nameList.length === 0) return false;
+
+    const tokenRows = await sql`
+      SELECT DISTINCT d.fcm_token
+      FROM device_push_tokens d
+      JOIN master_teknisi m ON m.id_teknisi = d.id_teknisi
+      WHERE m.status_akun = 'ACTIVE'
+        AND (
+          (cardinality(${roleList}::text[]) > 0
+            AND UPPER(TRIM(COALESCE(m.role_akses, ''))) = ANY(${roleList}::text[]))
+          OR (cardinality(${nameList}::text[]) > 0
+            AND (
+              LOWER(TRIM(COALESCE(m.nama_panggilan, ''))) = ANY(${nameList}::text[])
+              OR LOWER(TRIM(COALESCE(m.nama_karyawan, ''))) = ANY(${nameList}::text[])
+            ))
+        )
+    `;
+    const tokens = tokenRows.map((r) => String(r.fcm_token)).filter(Boolean);
+    if (tokens.length === 0) return false;
+
+    const title = String(opts.title || 'Notifikasi SUQMA CMMS').slice(0, 120);
+    const body = String(opts.body || '').slice(0, 200);
+    const url = opts.url || '/dashboard';
+
+    let sent = 0;
+    const staleTokens: string[] = [];
+
+    for (let start = 0; start < tokens.length; start += 500) {
+      const chunk = tokens.slice(start, start + 500);
+      const response = await messaging.sendEachForMulticast({
+        tokens: chunk,
+        notification: { title, body },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'spk_urgent',
+            sound: 'default',
+            defaultVibrateTimings: true,
+            visibility: 'public',
+            ...(opts.tag ? { tag: opts.tag } : {}),
+          },
+        },
+        data: {
+          type: 'procurement_alert',
+          title,
+          detail: body,
+          url,
+        },
+      });
+      sent += response.successCount;
+      response.responses.forEach((resp: SendResponse, idx: number) => {
+        if (!resp.success && resp.error) {
+          const code = resp.error.code;
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token'
+          ) {
+            staleTokens.push(chunk[idx]);
+          }
+        }
+      });
+    }
+
+    if (staleTokens.length > 0) {
+      await sql`DELETE FROM device_push_tokens WHERE fcm_token = ANY(${staleTokens}::text[])`;
+    }
+
+    return sent > 0;
+  } catch (err) {
+    console.error('Gagal kirim role push notification:', err);
+    return false;
+  }
 }
 
 async function sendEmailWebhook(spk: SpkNotifyPayload): Promise<boolean> {
@@ -79,7 +184,6 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
     const kondisi = String(spk.kondisi_mesin_saat_lapor || '');
     const isBreakdown = kondisi.toUpperCase().includes('BREAKDOWN');
 
-    // Pola A: SPK baru non-breakdown hanya ke Supervisor/Manager; Breakdown ikut ke Teknisi
     const tokenRows = await sql`
       SELECT d.fcm_token
       FROM device_push_tokens d

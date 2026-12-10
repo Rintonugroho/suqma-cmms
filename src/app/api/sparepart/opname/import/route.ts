@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { sendRolePushNotification } from '@/lib/notify';
 import { canManageInventory } from '@/lib/roles';
 import { getWibDateString } from '@/lib/sparepart';
 
@@ -329,6 +330,13 @@ export async function POST(req: NextRequest) {
         physical_condition, remark
       )
     `;
+
+    await sendRolePushNotification({
+      roles: ['MGR_MAINTENANCE', 'PLANT_MANAGER'],
+      title: `Impor Stock Opname Massal (${batchId})`,
+      body: `${itemIds.length} item masuk draf (${diffCount} item berselisih) oleh ${checkedBy}. Menunggu posting.`,
+      tag: `opname-${batchId}`,
+    }).catch(() => {});
 
     return NextResponse.json(
       {
