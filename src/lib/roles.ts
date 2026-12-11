@@ -106,6 +106,12 @@ export function canEditMasterPart(role?: string | null, isSystemAdmin?: boolean)
   return normalizeRole(role) === 'ADMIN';
 }
 
+/** Akses hapus SPK khusus Admin Sistem CMMS (is_system_admin = true) */
+export function canDeleteSpk(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (typeof isSystemAdmin === 'boolean') return isSystemAdmin;
+  return normalizeRole(role) === 'ADMIN';
+}
+
 /** Akses eksekusi SPK & checklist PM di lapangan */
 export function canExecuteMaintenance(role?: string | null): boolean {
   const r = normalizeRole(role);

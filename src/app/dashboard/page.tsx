@@ -1,5 +1,5 @@
 'use client';
-import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
@@ -1181,6 +1181,7 @@ export default function DashboardPage() {
 
   const userRoleNorm = normalizeRole(currentUser.role_akses);
   const canAssignSpk = isCmmsAdmin(currentUser.role_akses);
+  const allowDeleteSpk = canDeleteSpk(currentUser.role_akses, currentUser.is_system_admin);
   const canExecSpk = canExecuteMaintenance(currentUser.role_akses);
   const activeBadge = badge?.userId === currentUser.id_teknisi ? badge : null;
   const spkActionBadge = activeBadge?.open ?? 0;
@@ -1676,7 +1677,7 @@ export default function DashboardPage() {
                             Update / Eksekusi
                           </button>
                         )}
-                        {canAssignSpk && (
+                        {allowDeleteSpk && (
                           <button
                             type="button"
                             onClick={() => setDeletingSpk(s)}

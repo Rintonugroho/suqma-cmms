@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { syncSpkBadges } from '@/lib/notify';
 import { getSessionUser } from '@/lib/auth';
-import { canExecuteMaintenance, isCmmsAdmin } from '@/lib/roles';
+import { canExecuteMaintenance, isCmmsAdmin, canDeleteSpk } from '@/lib/roles';
 import { prepareSpkTimes } from '@/lib/spk-update-time';
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -162,11 +162,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   try {
     const user = await getSessionUser();
     if (!user) return fail('Silakan login ulang.', 401);
-    if (!isCmmsAdmin(user.role_akses)) {
-      return fail(
-        'Hanya Staff/Supervisor, Manager Maintenance, atau Plant Manager yang dapat menghapus SPK.',
-        403
-      );
+    if (!canDeleteSpk(user.role_akses, user.is_system_admin)) {
+      return fail('Hanya Admin Sistem CMMS yang dapat menghapus SPK.', 403);
     }
 
     const id = Number((await params).id);
