@@ -258,7 +258,7 @@ export async function PATCH(req: NextRequest) {
 
       const spkRes = await sql`
         WITH next_num AS (
-          SELECT COALESCE(MAX(no_spk), 0) + 1 AS next_no FROM spk_corrective
+          SELECT nextval('spk_corrective_no_spk_seq')::int AS next_no
         )
         INSERT INTO spk_corrective (
           no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
