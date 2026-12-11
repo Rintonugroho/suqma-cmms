@@ -2,6 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { hashPassword, signSession, SESSION_COOKIE } from '@/lib/auth';
 
+function defaultJabatanFromSeksi(seksi: string): string {
+  const s = seksi.trim().toUpperCase();
+  if (s.includes('PURCHASING')) return 'Staff Purchasing';
+  if (s.includes('PLANT MANAGER')) return 'Plant Manager';
+  if (s.includes('MANAGER MAINTENANCE')) return 'Manager Maintenance';
+  if (s.includes('AUDIT') || s.includes('VIEWER')) return 'Auditor / Viewer';
+  if (s === 'MAINTENANCE' || s.includes('STAFF') || s.includes('SUPERVISOR')) {
+    return 'Staff / Supervisor Maintenance';
+  }
+  if (s.includes('ELEKTRIK')) return 'Teknisi Elektrik';
+  if (s.includes('UTILITY')) return 'Teknisi Utility';
+  if (s.includes('MEKANIK')) return 'Teknisi Mekanik';
+  return 'Staff / Lainnya';
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -137,7 +152,7 @@ export async function POST(req: NextRequest) {
       VALUES (
         ${cleanNama},
         ${cleanPanggilan},
-        ${String(jabatan_role || 'Teknisi Maintenance').trim()},
+        ${(!String(jabatan_role || '').trim() || String(jabatan_role || '').trim() === 'Teknisi Maintenance' ? defaultJabatanFromSeksi(String(seksi_line || 'Maintenance')) : String(jabatan_role).trim())},
         ${String(seksi_line || 'Maintenance').trim()},
         ${cleanUsername},
         ${passwordHash},

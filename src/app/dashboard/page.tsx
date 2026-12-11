@@ -840,7 +840,7 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleApproveReg(reg: PendingRegRow, role: 'TEKNISI' | 'ADMIN') {
+  async function handleApproveReg(reg: PendingRegRow, role: UserRole) {
     const linkTarget = linkChoices[reg.id_reg] || 'NEW';
     const res = await fetch('/api/admin/users', {
       method: 'PATCH',
@@ -925,7 +925,7 @@ export default function DashboardPage() {
           <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
             PT Summa Makmur Persada
           </p>
-          <h1 className="mt-1 text-xl font-bold">PORTAL MAINTENANCE</h1>
+          <h1 className="mt-1 text-xl font-bold">PORTAL SUQMA CMMS</h1>
 
           {!hasAdmin ? (
             <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
@@ -1079,16 +1079,25 @@ export default function DashboardPage() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300">Seksi / Line *</label>
+                      <label className="block text-xs font-semibold text-slate-300">Bagian / Departemen *</label>
                       <select
                         value={regSeksi}
                         onChange={(e) => setRegSeksi(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
                       >
-                        <option value="Mekanik">Mekanik</option>
-                        <option value="Elektrik">Elektrik</option>
-                        <option value="Utility & Power">Utility &amp; Power</option>
-                        <option value="Maintenance">Maintenance (Staff)</option>
+                        <optgroup label="Maintenance">
+                          <option value="Mekanik">Mekanik</option>
+                          <option value="Elektrik">Elektrik</option>
+                          <option value="Utility & Power">Utility &amp; Power</option>
+                          <option value="Maintenance">Maintenance (Staff / Supervisor)</option>
+                          <option value="Manager Maintenance">Manager Maintenance</option>
+                        </optgroup>
+                        <optgroup label="Purchasing &amp; Manajemen">
+                          <option value="Purchasing">Purchasing</option>
+                          <option value="Plant Manager">Plant Manager</option>
+                          <option value="Audit / Viewer">Auditor / Viewer</option>
+                          <option value="Lainnya">Departemen Lainnya</option>
+                        </optgroup>
                       </select>
                     </div>
                   </div>
