@@ -156,3 +156,75 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return fail('Gagal menyimpan perubahan SPK.', 500);
   }
 }
+
+export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
+  try {
+    const user = await getSessionUser();
+    if (!user) return fail('Silakan login ulang.', 401);
+    if (!isCmmsAdmin(user.role_akses)) {
+      return fail(
+        'Hanya Staff/Supervisor, Manager Maintenance, atau Plant Manager yang dapat menghapus SPK.',
+        403
+      );
+    }
+
+    const id = Number((await params).id);
+    if (!Number.isSafeInteger(id)) return fail('ID SPK tidak valid.', 400);
+
+    const [old] = await sql`
+      SELECT id_spk, no_spk, equipment, sub_equipment, requester, status
+      FROM spk_corrective
+      WHERE id_spk = ${id}
+      LIMIT 1
+    `;
+    if (!old) return fail('SPK tidak ditemukan atau sudah dihapus.', 404);
+
+    // Pengaman: cegah hapus jika SPK sudah dipakai di transaksi sparepart, PP, atau PO
+    const [txRef, prRef, poRef] = await Promise.all([
+      sql`SELECT COUNT(*)::int AS cnt FROM part_transactions WHERE no_spk = ${old.no_spk}`.catch(() => [{ cnt: 0 }]),
+      sql`SELECT COUNT(*)::int AS cnt FROM purchase_requests WHERE no_spk = ${old.no_spk}`.catch(() => [{ cnt: 0 }]),
+      sql`SELECT COUNT(*)::int AS cnt FROM purchase_orders_monitoring WHERE no_spk = ${old.no_spk}`.catch(() => [{ cnt: 0 }]),
+    ]);
+
+    const txCnt = Number(txRef[0]?.cnt ?? 0);
+    const prCnt = Number(prRef[0]?.cnt ?? 0);
+    const poCnt = Number(poRef[0]?.cnt ?? 0);
+    if (txCnt > 0 || prCnt > 0 || poCnt > 0) {
+      const refs = [
+        txCnt > 0 ? `${txCnt} transaksi sparepart` : '',
+        prCnt > 0 ? `${prCnt} item PP` : '',
+        poCnt > 0 ? `${poCnt} item PO` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return fail(
+        `SPK #${old.no_spk} tidak dapat dihapus karena sudah terhubung ke ${refs}.`,
+        409
+      );
+    }
+
+    // Hapus riwayat koreksi waktu (jika tabel ada) agar tidak terhalang FK
+    await sql`DELETE FROM spk_time_corrections WHERE id_spk = ${id}`.catch((err: unknown) => {
+      if ((err as { code?: string })?.code !== '42P01') throw err;
+    });
+
+    const deleted = await sql`
+      DELETE FROM spk_corrective
+      WHERE id_spk = ${id}
+      RETURNING id_spk, no_spk, equipment
+    `;
+    if (!deleted.length) return fail('SPK gagal dihapus.', 404);
+
+    await syncSpkBadges().catch((e) => console.error('Sinkronisasi badge SPK tertunda', e));
+
+    return NextResponse.json({
+      success: true,
+      deleted: deleted[0],
+      message: `SPK #${old.no_spk} (${old.equipment}) berhasil dihapus.`,
+    });
+  } catch (e) {
+    console.error('Gagal menghapus SPK', e);
+    return fail('Gagal menghapus SPK.', 500);
+  }
+}

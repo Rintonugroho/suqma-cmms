@@ -13,6 +13,19 @@ interface EquipRow {
   kode_sub_equipment: string;
 }
 
+interface SubmittedSpkSummary {
+  no_spk: number | string;
+  equipment: string;
+  sub_equipment: string;
+  requester: string;
+  departemen: string;
+  shift: string;
+  tanggal: string;
+  jam_kejadian: string;
+  kondisi: string;
+  masalah: string;
+}
+
 function SpkFormContent() {
   const searchParams = useSearchParams();
   const qrEquipCode = searchParams.get('eq')?.toUpperCase() || '';
@@ -23,6 +36,7 @@ function SpkFormContent() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [submittedSpk, setSubmittedSpk] = useState<SubmittedSpkSummary | null>(null);
 
   const [departemen, setDepartemen] = useState('');
   const [defaultWib] = useState(() => wibInput());
@@ -103,11 +117,25 @@ function SpkFormContent() {
     setSubmitting(false);
 
     if (res.ok && data.success) {
+      const saved = data.spk || {};
       setResultMsg({
         type: 'ok',
-        text: `SPK #${data.spk.no_spk} diterima Maintenance pada ${labelWib(data.spk.timestamp_input)}.`,
+        text: `SPK #${saved.no_spk} berhasil dikirim ke tim Maintenance!`,
+      });
+      setSubmittedSpk({
+        no_spk: saved.no_spk ?? '-',
+        equipment: saved.equipment || eqObj?.nama || kodeEquip,
+        sub_equipment: saved.sub_equipment || subObj?.sub_equipment || 'UMUM / SELURUH MESIN',
+        requester: saved.requester || requester,
+        departemen: saved.departemen || departemen,
+        shift: saved.shift || shift,
+        tanggal: String(saved.tanggal || tanggal).slice(0, 10),
+        jam_kejadian: String(saved.jam_kejadian || jam).slice(0, 5),
+        kondisi: saved.kondisi_mesin_saat_lapor || kondisi,
+        masalah: saved.masalah || masalah,
       });
       setMasalah('');
+      setKodeSub('');
     } else {
       setResultMsg({ type: 'err', text: data.error || 'Gagal mengirim SPK.' });
     }
@@ -297,13 +325,84 @@ function SpkFormContent() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || Boolean(submittedSpk)}
             className="w-full rounded-lg bg-sky-700 py-3 text-sm font-bold text-white hover:bg-sky-800 disabled:bg-slate-400"
           >
             {submitting ? 'MENGIRIM...' : 'KIRIM REQUEST SPK'}
           </button>
         </form>
       </div>
+
+      {submittedSpk && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="spk-sent-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4"
+        >
+          <div className="w-full max-w-lg rounded-2xl border-2 border-emerald-500 bg-white p-6 text-center shadow-2xl sm:p-8">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 shadow-inner">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" className="h-11 w-11" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="m5 13 4 4L19 7" />
+              </svg>
+            </div>
+
+            <h2 id="spk-sent-title" className="mt-4 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+              SPK BERHASIL TERKIRIM!
+            </h2>
+
+            <div className="mt-3 inline-block rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Nomor Tiket SPK</p>
+              <p className="text-3xl font-black text-emerald-700">SPK #{submittedSpk.no_spk}</p>
+            </div>
+
+            <div className="mt-4 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left text-xs text-slate-700 sm:text-sm">
+              <p>
+                <span className="text-slate-500">Mesin:</span>{' '}
+                <strong className="text-slate-900">{submittedSpk.equipment}</strong>
+                {submittedSpk.sub_equipment ? ` → ${submittedSpk.sub_equipment}` : ''}
+              </p>
+              <p>
+                <span className="text-slate-500">Pelapor:</span>{' '}
+                <strong className="text-slate-900">{submittedSpk.requester}</strong> ({submittedSpk.departemen} • Shift {submittedSpk.shift})
+              </p>
+              <p>
+                <span className="text-slate-500">Waktu Lapor:</span>{' '}
+                <strong className="text-slate-900">{submittedSpk.tanggal} {submittedSpk.jam_kejadian} WIB</strong>
+              </p>
+              <p>
+                <span className="text-slate-500">Kondisi:</span>{' '}
+                <strong className="text-slate-900">{submittedSpk.kondisi}</strong>
+              </p>
+              <p className="mt-1 rounded-lg bg-white p-2.5 text-xs text-slate-800">
+                {submittedSpk.masalah}
+              </p>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 sm:text-sm">
+              Laporan Anda sudah masuk ke tim Maintenance. Anda <strong>TIDAK PERLU</strong> mengirim ulang laporan yang sama.
+            </div>
+
+            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setSubmittedSpk(null)}
+                className="w-full rounded-xl bg-emerald-600 px-5 py-3.5 text-sm font-extrabold text-white shadow-sm hover:bg-emerald-700"
+              >
+                OK, Selesai
+              </button>
+              {fromDashboard && (
+                <Link
+                  href="/dashboard"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-center text-sm font-bold text-slate-800 hover:bg-slate-50"
+                >
+                  Kembali ke Dashboard
+                </Link>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

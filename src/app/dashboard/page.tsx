@@ -192,6 +192,8 @@ export default function DashboardPage() {
   const [assigningSpk, setAssigningSpk] = useState<SpkItem | null>(null);
   const [assignTeknisiList, setAssignTeknisiList] = useState<string[]>([]);
   const [assignBusy, setAssignBusy] = useState(false);
+  const [deletingSpk, setDeletingSpk] = useState<SpkItem | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [formAction, setFormAction] = useState('');
   const [formPart, setFormPart] = useState('');
   const [stopWib,setStopWib]=useState('');
@@ -602,6 +604,27 @@ export default function DashboardPage() {
         .catch(() => {});
     } finally {
       setAssignBusy(false);
+    }
+  }
+
+  async function confirmDeleteSpk() {
+    if (!deletingSpk) return;
+    setDeleteBusy(true);
+    try {
+      const res = await fetch(`/api/spk/${deletingSpk.id_spk}`, {
+        method: 'DELETE',
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        alert(d.error || 'Gagal menghapus SPK.');
+        return;
+      }
+      setBanner(d.message || `SPK #${deletingSpk.no_spk} berhasil dihapus.`);
+      setDeletingSpk(null);
+      loadSpk();
+      window.dispatchEvent(new Event('suqma:refresh-badge'));
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -1644,6 +1667,15 @@ export default function DashboardPage() {
                             Update / Eksekusi
                           </button>
                         )}
+                        {canAssignSpk && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingSpk(s)}
+                            className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          >
+                            Hapus
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -2017,6 +2049,61 @@ export default function DashboardPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {deletingSpk && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-700">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6" />
+                </svg>
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Hapus SPK #{deletingSpk.no_spk}?
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Data SPK akan dihapus permanen. Gunakan untuk menghapus laporan duplikat atau salah kirim.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              <p className="font-bold text-slate-900">
+                {deletingSpk.equipment} → {deletingSpk.sub_equipment}
+              </p>
+              <p>
+                Pelapor: <strong>{deletingSpk.requester}</strong> ({deletingSpk.departemen} • Shift {deletingSpk.shift})
+              </p>
+              <p>
+                Kejadian: {String(deletingSpk.tanggal).slice(0, 10)} {deletingSpk.jam_kejadian} · Status:{' '}
+                <strong>{deletingSpk.status}</strong>
+              </p>
+              <p className="mt-1 rounded bg-white p-2 text-slate-800">{deletingSpk.masalah}</p>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeletingSpk(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void confirmDeleteSpk()}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteBusy ? 'Menghapus...' : 'Ya, Hapus SPK'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
