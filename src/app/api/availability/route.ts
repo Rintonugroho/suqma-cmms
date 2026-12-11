@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { report, productionDay } from '@/lib/availability';
+import { isIncludedInAvailability, normalizeAssetStatus } from '@/lib/assetLifecycle';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
 type ScopeKey = 'PRODUCTION' | 'UTILITY' | 'ALL';
 
@@ -24,10 +26,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Silakan login.' }, { status: 401 });
   }
 
+  await ensureAssetLifecycleColumns();
+
   const q = req.nextUrl.searchParams;
   const days = Number(q.get('days') || 1);
   const shift = Number(q.get('shift') || 0);
   const scope = normalizeScope(q.get('scope'));
+  const includeCommissioning =
+    q.get('includeCommissioning') === '1' || q.get('includeCommissioning') === 'true';
 
   if (![1, 7, 30].includes(days) || ![0, 1, 2, 3].includes(shift) || !scope) {
     return NextResponse.json({ error: 'Filter tidak valid.' }, { status: 400 });
@@ -40,11 +46,14 @@ export async function GET(req: NextRequest) {
 
   const [masterRows, rows, tracking, missing] = await Promise.all([
     sql`
-      SELECT DISTINCT
+      SELECT
         upper(trim(equipment)) AS machine,
-        coalesce(nullif(trim(grup_equipment), ''), '') AS grup_equipment
+        max(coalesce(nullif(trim(grup_equipment), ''), '')) AS grup_equipment,
+        max(coalesce(nullif(trim(status_aset), ''), 'ACTIVE')) AS status_aset,
+        max(active_since)::text AS active_since
       FROM master_equipment_sub
       WHERE nullif(trim(equipment), '') IS NOT NULL
+      GROUP BY upper(trim(equipment))
       ORDER BY 1
     `,
     sql`
@@ -76,14 +85,42 @@ export async function GET(req: NextRequest) {
   ]);
 
   const allMachines = masterRows.map((r) => String(r.machine));
-  const scopedMachines = masterRows
-    .filter((r) => {
-      const grp = String(r.grup_equipment || '');
-      if (scope === 'UTILITY') return isUtilityGroup(grp);
-      if (scope === 'PRODUCTION') return !isUtilityGroup(grp);
-      return true;
-    })
-    .map((r) => String(r.machine));
+  const scopeRows = masterRows.filter((r) => {
+    const grp = String(r.grup_equipment || '');
+    if (scope === 'UTILITY') return isUtilityGroup(grp);
+    if (scope === 'PRODUCTION') return !isUtilityGroup(grp);
+    return true;
+  });
+
+  const lifecycleCounts = {
+    active: 0,
+    commissioning: 0,
+    onOrder: 0,
+    inactive: 0,
+  };
+  for (const r of scopeRows) {
+    const st = normalizeAssetStatus(r.status_aset);
+    if (st === 'ACTIVE') lifecycleCounts.active += 1;
+    else if (st === 'COMMISSIONING') lifecycleCounts.commissioning += 1;
+    else if (st === 'ON_ORDER') lifecycleCounts.onOrder += 1;
+    else lifecycleCounts.inactive += 1;
+  }
+
+  const eligibleRows = scopeRows.filter((r) =>
+    isIncludedInAvailability(r.status_aset, includeCommissioning)
+  );
+  const scopedMachines = eligibleRows.map((r) => String(r.machine));
+
+  const machineSince: Record<string, number> = {};
+  for (const r of eligibleRows) {
+    if (r.active_since) {
+      const ymd = String(r.active_since).slice(0, 10);
+      const ms = Date.parse(`${ymd}T08:00:00+07:00`);
+      if (Number.isFinite(ms)) {
+        machineSince[String(r.machine)] = ms;
+      }
+    }
+  }
 
   const machine = (q.get('machine') || '').trim().toUpperCase();
   if (machine && !allMachines.includes(machine)) {
@@ -108,12 +145,14 @@ export async function GET(req: NextRequest) {
     }));
 
   const startedAtMs = tracking[0]?.started_at ? new Date(tracking[0].started_at).getTime() : now;
-  const result = report(targetMachines, events, days, now, startedAtMs, shift);
+  const result = report(targetMachines, events, days, now, startedAtMs, shift, machineSince);
 
   return NextResponse.json(
     {
       ...result,
       scope,
+      includeCommissioning,
+      lifecycleCounts,
       machines: scopedMachines,
       missing: missing
         .filter((r) => allowedSet.has(String(r.machine)))

@@ -6,6 +6,13 @@ import type { report } from '@/lib/availability';
 
 type AvailabilityPayload = ReturnType<typeof report> & {
   scope?: 'PRODUCTION' | 'UTILITY' | 'ALL';
+  includeCommissioning?: boolean;
+  lifecycleCounts?: {
+    active: number;
+    commissioning: number;
+    onOrder: number;
+    inactive: number;
+  };
   machines: string[];
   missing: number;
 };
@@ -52,6 +59,7 @@ export default function AnalisisMaintenance({
   const [scope, setScope] = useState<'PRODUCTION' | 'UTILITY' | 'ALL'>('ALL');
   const [machine, setMachine] = useState('');
   const [shift, setShift] = useState('0');
+  const [includeCommissioning, setIncludeCommissioning] = useState(false);
   const [data, setData] = useState<AvailabilityPayload | null>(null);
   const [error, setError] = useState('');
   const [choices, setChoices] = useState<string[]>([]);
@@ -65,7 +73,7 @@ export default function AnalisisMaintenance({
       if (busy) return;
       busy = true;
       try {
-        const params = new URLSearchParams({ days, scope, machine, shift });
+        const params = new URLSearchParams({ days, scope, machine, shift, includeCommissioning: includeCommissioning ? '1' : '0' });
         const response = await fetch('/api/availability?' + params.toString(), {
           signal: controller.signal,
           cache: 'no-store',
@@ -100,7 +108,7 @@ export default function AnalisisMaintenance({
       controller.abort();
       clearInterval(timer);
     };
-  }, [days, scope, machine, shift, subTab]);
+  }, [days, scope, machine, shift, includeCommissioning, subTab]);
 
   const series = data?.trend ?? [];
   const hasTrackingData = data ? data.percent !== null || data.down > 0 : false;
@@ -230,7 +238,43 @@ export default function AnalisisMaintenance({
                   </span>
                   <span>· Basis 24 jam/mesin · Hari produksi mulai 08.00 WIB</span>
                 </div>
-                <span>Pelacakan sejak {timeWib(data.since)} WIB</span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={includeCommissioning}
+                      onChange={(e) => {
+                        setIncludeCommissioning(e.target.checked);
+                        setMachine('');
+                      }}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600"
+                    />
+                    <span>
+                      Sertakan Commissioning
+                      {data.lifecycleCounts && data.lifecycleCounts.commissioning > 0
+                        ? ` (${data.lifecycleCounts.commissioning})`
+                        : ''}
+                    </span>
+                  </label>
+                  {data.lifecycleCounts &&
+                    (data.lifecycleCounts.onOrder > 0 ||
+                      data.lifecycleCounts.inactive > 0 ||
+                      (!includeCommissioning && data.lifecycleCounts.commissioning > 0)) && (
+                      <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                        Dikecualikan:{' '}
+                        {[
+                          data.lifecycleCounts.onOrder > 0 ? `${data.lifecycleCounts.onOrder} On Order` : '',
+                          !includeCommissioning && data.lifecycleCounts.commissioning > 0
+                            ? `${data.lifecycleCounts.commissioning} Commissioning`
+                            : '',
+                          data.lifecycleCounts.inactive > 0 ? `${data.lifecycleCounts.inactive} Nonaktif` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    )}
+                  <span>Pelacakan sejak {timeWib(data.since)} WIB</span>
+                </div>
               </div>
 
               {data.missing > 0 && (

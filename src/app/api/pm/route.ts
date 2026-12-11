@@ -4,6 +4,7 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { notifyNewSpk } from '@/lib/notify';
 import { evaluatePdmValue, formatThresholdLabel } from '@/lib/pdm';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
 function getTodayWib(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
     const requestedPic = searchParams.get('pic') || 'ALL';
     const freq = searchParams.get('freq') || 'NON_HARIAN';
 
+    await ensureAssetLifecycleColumns();
     const effectivePic = canViewAllCmms(user.role_akses) ? requestedPic : user.nama_panggilan;
 
     const rows = await sql`
@@ -47,6 +49,11 @@ export async function GET(req: NextRequest) {
       WHERE j.date >= ${date}::date
         AND j.date <= (${date}::date + ${endOffset}::int)
         AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
+        AND NOT EXISTS (
+          SELECT 1 FROM master_equipment_sub me
+          WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
+            AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+        )
         AND (
           ${freq} = 'ALL'
           OR (${freq} = 'SMART_UPCOMING' AND (j.date = ${date}::date OR LOWER(j.frequency) <> 'harian'))
@@ -73,12 +80,22 @@ export async function GET(req: NextRequest) {
           FROM jadwal_pm
           WHERE date > (${date}::date + ${endOffset}::int)
             AND (${effectivePic} = 'ALL' OR responsible_party = ${effectivePic})
+            AND NOT EXISTS (
+              SELECT 1 FROM master_equipment_sub me
+              WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
+                AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+            )
         `,
         sql`
           SELECT MAX(date)::text AS d
           FROM jadwal_pm
           WHERE date < ${date}::date
             AND (${effectivePic} = 'ALL' OR responsible_party = ${effectivePic})
+            AND NOT EXISTS (
+              SELECT 1 FROM master_equipment_sub me
+              WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
+                AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+            )
         `,
       ]);
       nearestDate =

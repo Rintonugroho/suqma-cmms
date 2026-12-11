@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
+import { isEligibleForPm, normalizeAssetStatus } from '@/lib/assetLifecycle';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
 function isUtilityGroup(groupName: string): boolean {
   const g = groupName.trim().toUpperCase();
@@ -14,9 +16,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Silakan login.' }, { status: 401 });
     }
 
+    await ensureAssetLifecycleColumns();
+
     const q = req.nextUrl.searchParams;
     const scope = (q.get('scope') || 'ALL').trim().toUpperCase();
     const filter = (q.get('filter') || 'ALL').trim().toUpperCase();
+    const statusFilter = (q.get('status') || 'ALL').trim().toUpperCase();
     const search = (q.get('q') || '').trim().toLowerCase();
 
     const [machines, activeStops, openSpks, nextPms] = await Promise.all([
@@ -26,6 +31,11 @@ export async function GET(req: NextRequest) {
           MAX(equipment) AS equipment,
           MAX(COALESCE(NULLIF(TRIM(grup_equipment), ''), 'LAINNYA')) AS grup_equipment,
           MAX(COALESCE(NULLIF(TRIM(plant), ''), 'SUMMA MAKMUR PERSADA')) AS plant,
+          MAX(COALESCE(NULLIF(TRIM(status_aset), ''), 'ACTIVE')) AS status_aset,
+          MAX(active_since)::text AS active_since,
+          MAX(lifecycle_note) AS lifecycle_note,
+          MAX(lifecycle_updated_at) AS lifecycle_updated_at,
+          MAX(lifecycle_updated_by) AS lifecycle_updated_by,
           COUNT(*)::int AS sub_count
         FROM master_equipment_sub
         WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
@@ -90,6 +100,7 @@ export async function GET(req: NextRequest) {
       const kode = String(m.kode_equipment).trim();
       const nama = String(m.equipment).trim();
       const grup = String(m.grup_equipment).trim();
+      const statusAset = normalizeAssetStatus(m.status_aset);
       const key = nama.toUpperCase();
       const stop = stopMap.get(key);
       return {
@@ -98,12 +109,17 @@ export async function GET(req: NextRequest) {
         grup_equipment: grup,
         plant: String(m.plant),
         kategori_aset: isUtilityGroup(grup) ? 'UTILITY' : 'PRODUCTION',
+        status_aset: statusAset,
+        active_since: m.active_since ? String(m.active_since).slice(0, 10) : null,
+        lifecycle_note: m.lifecycle_note ? String(m.lifecycle_note) : null,
+        lifecycle_updated_at: m.lifecycle_updated_at ? new Date(m.lifecycle_updated_at).toISOString() : null,
+        lifecycle_updated_by: m.lifecycle_updated_by ? String(m.lifecycle_updated_by) : null,
         sub_count: Number(m.sub_count || 0),
         is_stopped: Boolean(stop),
         stop_since: stop?.stop_since || null,
         stop_tickets: stop?.stop_tickets || [],
         open_spk_count: openSpkMap.get(key) || 0,
-        next_pm_date: nextPmMap.get(kode.toUpperCase()) || null,
+        next_pm_date: isEligibleForPm(statusAset) ? nextPmMap.get(kode.toUpperCase()) || null : null,
       };
     });
 
@@ -111,8 +127,9 @@ export async function GET(req: NextRequest) {
       if (scope === 'PRODUCTION' && m.kategori_aset !== 'PRODUCTION') return false;
       if (scope === 'UTILITY' && m.kategori_aset !== 'UTILITY') return false;
       if (filter === 'STOP' && !m.is_stopped) return false;
+      if (statusFilter !== 'ALL' && m.status_aset !== statusFilter) return false;
       if (search) {
-        const hay = `${m.kode_equipment} ${m.equipment} ${m.grup_equipment}`.toLowerCase();
+        const hay = `${m.kode_equipment} ${m.equipment} ${m.grup_equipment} ${m.status_aset}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -125,6 +142,10 @@ export async function GET(req: NextRequest) {
           productionMachines: mapped.filter((m) => m.kategori_aset === 'PRODUCTION').length,
           utilityMachines: mapped.filter((m) => m.kategori_aset === 'UTILITY').length,
           stoppedNow: mapped.filter((m) => m.is_stopped).length,
+          activeMachines: mapped.filter((m) => m.status_aset === 'ACTIVE').length,
+          commissioningMachines: mapped.filter((m) => m.status_aset === 'COMMISSIONING').length,
+          onOrderMachines: mapped.filter((m) => m.status_aset === 'ON_ORDER').length,
+          inactiveMachines: mapped.filter((m) => m.status_aset === 'INACTIVE').length,
         },
         data: filtered,
       },

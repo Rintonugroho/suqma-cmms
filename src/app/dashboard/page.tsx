@@ -1432,7 +1432,7 @@ export default function DashboardPage() {
         )}
 
         {activeSection === 'mesin' && (
-          <DataMesinView onOpenSpk={handleOpenSpkByNo} />
+          <DataMesinView onOpenSpk={handleOpenSpkByNo} canEditLifecycle={canAssignSpk} />
         )}
 
         {activeSection === 'master' && (

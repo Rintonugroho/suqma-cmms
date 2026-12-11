@@ -37,7 +37,7 @@ function SpkFormContent() {
   const [masalah, setMasalah] = useState('');
 
   useEffect(() => {
-    fetch('/api/master')
+    fetch('/api/master?for=spk')
       .then((r) => r.json())
       .then((d) => {
         setDepartemenList(d.departemen || []);

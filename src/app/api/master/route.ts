@@ -1,8 +1,13 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    await ensureAssetLifecycleColumns();
+    const target = (req.nextUrl.searchParams.get('for') || '').trim().toLowerCase();
+    const onlyOperational = target === 'spk';
+
     const [departemen, teknisi, equipmentSub] = await Promise.all([
       sql`SELECT id_departemen, nama_departemen FROM master_departemen ORDER BY id_departemen ASC`,
       sql`
@@ -13,11 +18,28 @@ export async function GET() {
           AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
         ORDER BY id_teknisi ASC
       `,
-      sql`
-        SELECT no_urut, grup_equipment, equipment, kode_equipment, sub_equipment, kode_sub_equipment
-        FROM master_equipment_sub
-        ORDER BY no_urut ASC
-      `,
+      onlyOperational
+        ? sql`
+            SELECT
+              no_urut, grup_equipment, equipment, kode_equipment,
+              sub_equipment, kode_sub_equipment,
+              COALESCE(NULLIF(TRIM(status_aset), ''), 'ACTIVE') AS status_aset,
+              active_since::text AS active_since,
+              lifecycle_note
+            FROM master_equipment_sub
+            WHERE COALESCE(NULLIF(TRIM(status_aset), ''), 'ACTIVE') IN ('ACTIVE', 'COMMISSIONING')
+            ORDER BY no_urut ASC
+          `
+        : sql`
+            SELECT
+              no_urut, grup_equipment, equipment, kode_equipment,
+              sub_equipment, kode_sub_equipment,
+              COALESCE(NULLIF(TRIM(status_aset), ''), 'ACTIVE') AS status_aset,
+              active_since::text AS active_since,
+              lifecycle_note
+            FROM master_equipment_sub
+            ORDER BY no_urut ASC
+          `,
     ]);
 
     return NextResponse.json({ departemen, teknisi, equipmentSub });

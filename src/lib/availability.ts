@@ -32,6 +32,7 @@ export function report(
   now: number,
   since: number,
   shift: number,
+  machineSince?: Record<string, number>,
 ) {
   const today = productionDay(now);
   machines = [...new Set(machines)];
@@ -49,11 +50,13 @@ export function report(
     let possible = 0,
       loss = 0;
     for (const [a, b] of ranges) {
-      const from = Math.max(day + a * HOUR, since),
-        to = Math.min(day + b * HOUR, now);
-      if (to <= from) continue;
-      possible += (to - from) * machines.length;
+      const rangeStart = day + a * HOUR;
+      const to = Math.min(day + b * HOUR, now);
       for (const [machine, stops] of groups) {
+        const mSince = Math.max(since, machineSince?.[machine] ?? since);
+        const from = Math.max(rangeStart, mSince);
+        if (to <= from) continue;
+        possible += to - from;
         const duration = mergedDuration(stops, from, to);
         loss += duration;
         if (i < days) ranking.set(machine, ranking.get(machine)! + duration);
@@ -69,6 +72,8 @@ export function report(
     });
   }
   const runningStops = [...groups].flatMap(([machine, stops]) => {
+    const mSince = Math.max(since, machineSince?.[machine] ?? since);
+    if (now < mSince) return [];
     const current = stops.filter((e) => (e.end === null || e.end > now) && e.start <= now);
     return current.length
       ? [
@@ -89,7 +94,11 @@ export function report(
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5),
     runningStops,
-    active: events.filter((e) => groups.has(e.machine) && e.start <= now && e.active).length,
+    active: events.filter((e) => {
+      if (!groups.has(e.machine)) return false;
+      const mSince = Math.max(since, machineSince?.[e.machine] ?? since);
+      return now >= mSince && e.start <= now && e.active;
+    }).length,
     now,
     since,
   };
