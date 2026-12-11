@@ -1473,6 +1473,11 @@ export default function DashboardPage() {
             isAdmin={isCmmsAdmin(currentUser.role_akses)}
             canEditPartCategories={canEditMasterPart(currentUser.role_akses, currentUser.is_system_admin)}
             canAddPartSubCategories={canRegisterMasterPart(currentUser.role_akses, currentUser.is_system_admin)}
+            canAddPersonnel={canManageUsers(currentUser.role_akses, currentUser.is_system_admin)}
+            onPersonnelAdded={() => {
+              loadMaster();
+              loadAdminUsers();
+            }}
             onOpenSettings={() => handleSelectSection('pengaturan')}
           />
         )}

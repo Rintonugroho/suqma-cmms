@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import AddPersonnelModal from '@/components/AddPersonnelModal';
 import MasterPartCategoryManager from '@/components/MasterPartCategoryManager';
 
 interface MasterDataPayload {
@@ -48,15 +49,22 @@ export default function MasterDataView({
   isAdmin,
   canEditPartCategories = false,
   canAddPartSubCategories = false,
+  canAddPersonnel = false,
+  onPersonnelAdded,
   onOpenSettings,
 }: {
   isAdmin: boolean;
   canEditPartCategories?: boolean;
   canAddPartSubCategories?: boolean;
+  canAddPersonnel?: boolean;
+  onPersonnelAdded?: () => void;
   onOpenSettings: () => void;
 }) {
   const [subTab, setSubTab] = useState<'ASET' | 'DEPT' | 'TEKNISI' | 'TEMPLATE' | 'SPAREPART_CAT'>('ASET');
   const [master, setMaster] = useState<MasterDataPayload | null>(null);
+  const [masterReloadKey, setMasterReloadKey] = useState(0);
+  const [showAddPersonnel, setShowAddPersonnel] = useState(false);
+  const [personnelNotice, setPersonnelNotice] = useState<string | null>(null);
   const [assetSearch, setAssetSearch] = useState('');
 
   const [tplSearch, setTplSearch] = useState('');
@@ -73,7 +81,7 @@ export default function MasterDataView({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [masterReloadKey]);
 
   useEffect(() => {
     if (subTab !== 'TEMPLATE') return;
@@ -196,12 +204,31 @@ export default function MasterDataView({
         <div className={cardCls}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">Master Teknisi Aktif ({master?.teknisi.length ?? 0})</h2>
-            {isAdmin && (
-              <button type="button" onClick={onOpenSettings} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700">
-                Kelola Akun &amp; Peran di Pengaturan
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {canAddPersonnel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPersonnelNotice(null);
+                    setShowAddPersonnel(true);
+                  }}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  + Tambah Personel
+                </button>
+              )}
+              {isAdmin && (
+                <button type="button" onClick={onOpenSettings} className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700">
+                  Kelola Akun &amp; Peran di Pengaturan
+                </button>
+              )}
+            </div>
           </div>
+          {personnelNotice && (
+            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              {personnelNotice}
+            </div>
+          )}
           <div className="mt-3 divide-y divide-slate-100">
             {(master?.teknisi ?? []).map((t) => (
               <div key={t.id_teknisi} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs sm:text-sm">
@@ -277,6 +304,17 @@ export default function MasterDataView({
         <MasterPartCategoryManager
           canEdit={canEditPartCategories}
           canAddSub={canAddPartSubCategories}
+        />
+      )}
+          {showAddPersonnel && canAddPersonnel && (
+        <AddPersonnelModal
+          onClose={() => setShowAddPersonnel(false)}
+          onCreated={(msg) => {
+            setShowAddPersonnel(false);
+            setPersonnelNotice(msg);
+            setMasterReloadKey((k) => k + 1);
+            onPersonnelAdded?.();
+          }}
         />
       )}
     </section>
