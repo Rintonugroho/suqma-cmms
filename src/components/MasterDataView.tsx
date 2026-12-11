@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import MasterPartCategoryManager from '@/components/MasterPartCategoryManager';
 
 interface MasterDataPayload {
   departemen: Array<{ id_departemen: number; nama_departemen: string }>;
@@ -45,12 +46,16 @@ const cardCls = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-
 
 export default function MasterDataView({
   isAdmin,
+  canEditPartCategories = false,
+  canAddPartSubCategories = false,
   onOpenSettings,
 }: {
   isAdmin: boolean;
+  canEditPartCategories?: boolean;
+  canAddPartSubCategories?: boolean;
   onOpenSettings: () => void;
 }) {
-  const [subTab, setSubTab] = useState<'ASET' | 'DEPT' | 'TEKNISI' | 'TEMPLATE'>('ASET');
+  const [subTab, setSubTab] = useState<'ASET' | 'DEPT' | 'TEKNISI' | 'TEMPLATE' | 'SPAREPART_CAT'>('ASET');
   const [master, setMaster] = useState<MasterDataPayload | null>(null);
   const [assetSearch, setAssetSearch] = useState('');
 
@@ -117,6 +122,7 @@ export default function MasterDataView({
               ['DEPT', 'Departemen'],
               ['TEKNISI', 'Teknisi'],
               ['TEMPLATE', 'Template PM'],
+              ['SPAREPART_CAT', 'Kategori Sparepart'],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -266,6 +272,12 @@ export default function MasterDataView({
             </div>
           </div>
         </div>
+      )}
+          {subTab === 'SPAREPART_CAT' && (
+        <MasterPartCategoryManager
+          canEdit={canEditPartCategories}
+          canAddSub={canAddPartSubCategories}
+        />
       )}
     </section>
   );

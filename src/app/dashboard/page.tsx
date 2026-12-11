@@ -1,5 +1,5 @@
 'use client';
-import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
@@ -1471,6 +1471,8 @@ export default function DashboardPage() {
         {activeSection === 'master' && (
           <MasterDataView
             isAdmin={isCmmsAdmin(currentUser.role_akses)}
+            canEditPartCategories={canEditMasterPart(currentUser.role_akses, currentUser.is_system_admin)}
+            canAddPartSubCategories={canRegisterMasterPart(currentUser.role_akses, currentUser.is_system_admin)}
             onOpenSettings={() => handleSelectSection('pengaturan')}
           />
         )}

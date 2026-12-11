@@ -1,5 +1,7 @@
 'use client';
 
+import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
+
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { canApprovePp,
   canCheckPp,
@@ -1087,6 +1089,36 @@ export default function SparepartModule({
     }
   }
 
+  const handlePartCategoryCreated = useCallback((item: CreatedPartCategory) => {
+    setPartCategories((prev) => {
+      const exists = prev.some(
+        (c) =>
+          (item.sub_cat_code && c.sub_cat_code === item.sub_cat_code) ||
+          (String(c.category || '').trim().toUpperCase() === item.category.trim().toUpperCase() &&
+            String(c.sub_category || '').trim().toLowerCase() === item.sub_category.trim().toLowerCase())
+      );
+      if (exists) return prev;
+      return [...prev, item];
+    });
+  }, []);
+
+  useEffect(() => {
+    const onRefreshCategories = async () => {
+      try {
+        const res = await fetch('/api/sparepart/categories', { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (Array.isArray(d.data)) {
+          setPartCategories(d.data);
+        }
+      } catch {
+        // abaikan jika sedang offline
+      }
+    };
+    window.addEventListener('suqma:refresh-part-categories', onRefreshCategories);
+    return () => window.removeEventListener('suqma:refresh-part-categories', onRefreshCategories);
+  }, []);
+
   const selectedNewPartUnit = useMemo(() => findMasterUnit(newPartForm.unit), [newPartForm.unit]);
 
   const newPartCategoryRows = useMemo(() => {
@@ -2094,65 +2126,24 @@ export default function SparepartModule({
                 </div>
               )}
               {newPartForm.category !== 'SERVICE' && (
-                <div className="sm:col-span-3 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-white/90 p-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700">
-                      Kelompok Barang *{' '}
-                      <span className="font-normal text-slate-400">
-                        ({newPartCategoryTypes.length} kelompok)
-                      </span>
-                    </label>
-                    <select
-                      required
-                      value={newPartForm.type_name}
-                      onChange={(e) =>
-                        setNewPartForm({
-                          ...newPartForm,
-                          type_name: e.target.value,
-                          sub_category: '',
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="">-- Pilih Kelompok Barang --</option>
-                      {newPartCategoryTypes.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700">
-                      Jenis / Sub-Kategori *{' '}
-                      {newPartForm.type_name && (
-                        <span className="font-normal text-slate-400">
-                          ({newPartSubCategories.length} jenis)
-                        </span>
-                      )}
-                    </label>
-                    <select
-                      required
-                      disabled={!newPartForm.type_name}
-                      value={newPartForm.sub_category}
-                      onChange={(e) =>
-                        setNewPartForm({ ...newPartForm, sub_category: e.target.value })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
-                    >
-                      <option value="">
-                        {newPartForm.type_name
-                          ? '-- Pilih Jenis / Sub-Kategori --'
-                          : '-- Pilih Kelompok Barang terlebih dahulu --'}
-                      </option>
-                      {newPartSubCategories.map((sc) => (
-                        <option key={sc} value={sc}>
-                          {sc}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                <PartCategoryPicker
+                  category={newPartForm.category}
+                  typeName={newPartForm.type_name}
+                  subCategory={newPartForm.sub_category}
+                  categories={partCategories}
+                  canAddSub={allowRegisterPart}
+                  canAddFamily={allowEditPart}
+                  required
+                  className="sm:col-span-3 rounded-xl border border-slate-200 bg-white/90 p-3"
+                  onChange={(nextType, nextSub) =>
+                    setNewPartForm((prev) => ({
+                      ...prev,
+                      type_name: nextType,
+                      sub_category: nextSub,
+                    }))
+                  }
+                  onCategoryCreated={handlePartCategoryCreated}
+                />
               )}
               <div className="sm:col-span-3">
                 <label className="block text-[11px] font-semibold text-slate-700">
@@ -4531,6 +4522,9 @@ export default function SparepartModule({
         equipOptions={equipOptions}
         subEquipOptions={subEquipOptions}
         partCategories={partCategories}
+        canAddSub={allowRegisterPart}
+        canAddFamily={allowEditPart}
+        onCategoryCreated={handlePartCategoryCreated}
         onClose={() => setEditingPart(null)}
         onSaved={(msg) => {
           setEditingPart(null);

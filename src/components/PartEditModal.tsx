@@ -1,5 +1,7 @@
 'use client';
 
+import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
+
 import { useEffect, useMemo, useState } from 'react';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
@@ -57,6 +59,9 @@ interface PartEditModalProps {
   equipOptions: EquipOption[];
   subEquipOptions: SubEquipOption[];
   partCategories?: PartCategoryOption[];
+  canAddSub?: boolean;
+  canAddFamily?: boolean;
+  onCategoryCreated?: (item: CreatedPartCategory) => void;
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -81,6 +86,9 @@ export default function PartEditModal({
   equipOptions,
   subEquipOptions,
   partCategories = [],
+  canAddSub = false,
+  canAddFamily = false,
+  onCategoryCreated,
   onClose,
   onSaved,
 }: PartEditModalProps) {
@@ -390,67 +398,20 @@ export default function PartEditModal({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700">
-                  Kelompok Barang{' '}
-                  <span className="font-normal text-slate-400">
-                    ({filteredCategoryTypes.length} kelompok)
-                  </span>
-                </label>
-                <select
-                  value={typeName}
-                  onChange={(e) => {
-                    const nextType = e.target.value;
-                    setTypeName(nextType);
-                    setSubCategory('');
-                  }}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">-- Pilih Kelompok Barang --</option>
-                  {typeName.trim() &&
-                    !filteredCategoryTypes.some(
-                      (t) => t.toLowerCase() === typeName.trim().toLowerCase()
-                    ) && <option value={typeName}>{typeName} (Data lama)</option>}
-                  {filteredCategoryTypes.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700">
-                  Jenis / Sub-Kategori{' '}
-                  {typeName && (
-                    <span className="font-normal text-slate-400">
-                      ({filteredSubCategories.length} jenis)
-                    </span>
-                  )}
-                </label>
-                <select
-                  disabled={!typeName && !subCategory}
-                  value={subCategory}
-                  onChange={(e) => setSubCategory(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
-                >
-                  <option value="">
-                    {typeName
-                      ? '-- Pilih Jenis / Sub-Kategori --'
-                      : '-- Pilih Kelompok Barang terlebih dahulu --'}
-                  </option>
-                  {subCategory.trim() &&
-                    !filteredSubCategories.some(
-                      (sc) => sc.toLowerCase() === subCategory.trim().toLowerCase()
-                    ) && <option value={subCategory}>{subCategory} (Data lama)</option>}
-                  {filteredSubCategories.map((sc) => (
-                    <option key={sc} value={sc}>
-                      {sc}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <PartCategoryPicker
+              category={category}
+              typeName={typeName}
+              subCategory={subCategory}
+              categories={partCategories}
+              canAddSub={canAddSub}
+              canAddFamily={canAddFamily}
+              showLegacyFallback
+              onChange={(nextType, nextSub) => {
+                setTypeName(nextType);
+                setSubCategory(nextSub);
+              }}
+              onCategoryCreated={onCategoryCreated}
+            />
           )}
 
           <div>
