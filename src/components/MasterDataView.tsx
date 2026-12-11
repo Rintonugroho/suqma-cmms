@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import MasterSparepartListView from '@/components/MasterSparepartListView';
 import AddPersonnelModal from '@/components/AddPersonnelModal';
 import MasterPartCategoryManager from '@/components/MasterPartCategoryManager';
 
@@ -60,7 +61,7 @@ export default function MasterDataView({
   onPersonnelAdded?: () => void;
   onOpenSettings: () => void;
 }) {
-  const [subTab, setSubTab] = useState<'ASET' | 'DEPT' | 'TEKNISI' | 'TEMPLATE' | 'SPAREPART_CAT'>('ASET');
+  const [subTab, setSubTab] = useState<'ASET' | 'DEPT' | 'TEKNISI' | 'TEMPLATE' | 'SPAREPART_CAT' | 'SPAREPART_LIST'>('ASET');
   const [master, setMaster] = useState<MasterDataPayload | null>(null);
   const [masterReloadKey, setMasterReloadKey] = useState(0);
   const [showAddPersonnel, setShowAddPersonnel] = useState(false);
@@ -130,6 +131,7 @@ export default function MasterDataView({
               ['DEPT', 'Departemen'],
               ['TEKNISI', 'Teknisi'],
               ['TEMPLATE', 'Template PM'],
+              ['SPAREPART_LIST', 'Master Sparepart'],
               ['SPAREPART_CAT', 'Kategori Sparepart'],
             ] as const
           ).map(([k, label]) => (
@@ -317,6 +319,7 @@ export default function MasterDataView({
           }}
         />
       )}
+          {subTab === 'SPAREPART_LIST' && <MasterSparepartListView />}
     </section>
   );
 }
