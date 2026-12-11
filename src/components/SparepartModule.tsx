@@ -2097,9 +2097,13 @@ export default function SparepartModule({
                 <div className="sm:col-span-3 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-white/90 p-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700">
-                      Tipe / Kelompok (Master Category)
+                      Kelompok Barang *{' '}
+                      <span className="font-normal text-slate-400">
+                        ({newPartCategoryTypes.length} kelompok)
+                      </span>
                     </label>
                     <select
+                      required
                       value={newPartForm.type_name}
                       onChange={(e) =>
                         setNewPartForm({
@@ -2110,7 +2114,7 @@ export default function SparepartModule({
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                     >
-                      <option value="">-- Pilih Tipe / Kelompok --</option>
+                      <option value="">-- Pilih Kelompok Barang --</option>
                       {newPartCategoryTypes.map((t) => (
                         <option key={t} value={t}>
                           {t}
@@ -2120,16 +2124,27 @@ export default function SparepartModule({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700">
-                      Sub-Kategori (Master Category)
+                      Jenis / Sub-Kategori *{' '}
+                      {newPartForm.type_name && (
+                        <span className="font-normal text-slate-400">
+                          ({newPartSubCategories.length} jenis)
+                        </span>
+                      )}
                     </label>
                     <select
+                      required
+                      disabled={!newPartForm.type_name}
                       value={newPartForm.sub_category}
                       onChange={(e) =>
                         setNewPartForm({ ...newPartForm, sub_category: e.target.value })
                       }
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                     >
-                      <option value="">-- Pilih Sub-Kategori --</option>
+                      <option value="">
+                        {newPartForm.type_name
+                          ? '-- Pilih Jenis / Sub-Kategori --'
+                          : '-- Pilih Kelompok Barang terlebih dahulu --'}
+                      </option>
                       {newPartSubCategories.map((sc) => (
                         <option key={sc} value={sc}>
                           {sc}

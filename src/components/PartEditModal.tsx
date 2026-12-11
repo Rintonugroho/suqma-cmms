@@ -393,7 +393,10 @@ export default function PartEditModal({
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">
-                  Tipe / Kelompok (Master Category)
+                  Kelompok Barang{' '}
+                  <span className="font-normal text-slate-400">
+                    ({filteredCategoryTypes.length} kelompok)
+                  </span>
                 </label>
                 <select
                   value={typeName}
@@ -404,7 +407,7 @@ export default function PartEditModal({
                   }}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 >
-                  <option value="">-- Pilih Tipe / Kelompok --</option>
+                  <option value="">-- Pilih Kelompok Barang --</option>
                   {typeName.trim() &&
                     !filteredCategoryTypes.some(
                       (t) => t.toLowerCase() === typeName.trim().toLowerCase()
@@ -418,14 +421,24 @@ export default function PartEditModal({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">
-                  Sub-Kategori (Master Category)
+                  Jenis / Sub-Kategori{' '}
+                  {typeName && (
+                    <span className="font-normal text-slate-400">
+                      ({filteredSubCategories.length} jenis)
+                    </span>
+                  )}
                 </label>
                 <select
+                  disabled={!typeName && !subCategory}
                   value={subCategory}
                   onChange={(e) => setSubCategory(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-400"
                 >
-                  <option value="">-- Pilih Sub-Kategori --</option>
+                  <option value="">
+                    {typeName
+                      ? '-- Pilih Jenis / Sub-Kategori --'
+                      : '-- Pilih Kelompok Barang terlebih dahulu --'}
+                  </option>
                   {subCategory.trim() &&
                     !filteredSubCategories.some(
                       (sc) => sc.toLowerCase() === subCategory.trim().toLowerCase()
