@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getRoleLabel } from '@/lib/roles';
 import type { SparepartSubTab } from '@/components/SparepartModule';
 
@@ -22,27 +22,60 @@ export type AnalisisSubTab = 'AVAILABILITY' | 'SPK' | 'PM';
 interface NavItem {
   key: NavSectionKey;
   label: string;
+  shortLabel: string;
+  description: string;
+  tileTone: string;
   analisisSubItems?: Array<{ key: AnalisisSubTab; label: string }>;
   sparepartSubItems?: Array<{ key: SparepartSubTab; label: string }>;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { key: 'beranda', label: 'Beranda' },
+  {
+    key: 'beranda',
+    label: 'Beranda',
+    shortLabel: 'Beranda',
+    description: 'Ringkasan harian & status pabrik',
+    tileTone: 'bg-sky-50 text-sky-700 border-sky-200',
+  },
   {
     key: 'analisis',
     label: 'Analisis Maintenance',
+    shortLabel: 'Analisis',
+    description: 'Availability, tren SPK & kepatuhan PM',
+    tileTone: 'bg-cyan-50 text-cyan-700 border-cyan-200',
     analisisSubItems: [
       { key: 'AVAILABILITY', label: 'Availability' },
       { key: 'SPK', label: 'SPK' },
       { key: 'PM', label: 'PM' },
     ],
   },
-  { key: 'spk', label: 'Manajemen SPK' },
-  { key: 'pm', label: 'Preventive Maintenance' },
-  { key: 'shift', label: 'Jadwal Shift' },
+  {
+    key: 'spk',
+    label: 'Manajemen SPK',
+    shortLabel: 'SPK',
+    description: 'Work Order corrective & eksekusi',
+    tileTone: 'bg-rose-50 text-rose-700 border-rose-200',
+  },
+  {
+    key: 'pm',
+    label: 'Preventive Maintenance',
+    shortLabel: 'PM',
+    description: 'Jadwal berkala & checklist inspeksi',
+    tileTone: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  {
+    key: 'shift',
+    label: 'Jadwal Shift',
+    shortLabel: 'Shift',
+    description: 'Roster mingguan & rencana lembur OT',
+    tileTone: 'bg-blue-50 text-blue-700 border-blue-200',
+  },
   {
     key: 'sparepart',
     label: 'Sparepart & Procurement',
+    shortLabel: 'Sparepart',
+    description: 'Katalog stok, transaksi, PP, PO & opname',
+    tileTone: 'bg-amber-50 text-amber-700 border-amber-200',
     sparepartSubItems: [
       { key: 'KATALOG', label: 'Katalog & Stok' },
       { key: 'TRANSAKSI', label: 'Masuk / Keluar' },
@@ -51,24 +84,64 @@ const NAV_ITEMS: NavItem[] = [
       { key: 'OPNAME', label: 'Stock Opname' },
     ],
   },
-  { key: 'mesin', label: 'Data Mesin' },
-  { key: 'master', label: 'Master Data' },
-  { key: 'laporan', label: 'Laporan' },
-  { key: 'pengaturan', label: 'Pengaturan' },
+  {
+    key: 'mesin',
+    label: 'Data Mesin',
+    shortLabel: 'Mesin',
+    description: 'Hierarki aset & histori mesin',
+    tileTone: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  },
+  {
+    key: 'master',
+    label: 'Master Data',
+    shortLabel: 'Master',
+    description: 'Struktur aset, teknisi & template PM',
+    tileTone: 'bg-violet-50 text-violet-700 border-violet-200',
+  },
+  {
+    key: 'laporan',
+    label: 'Laporan',
+    shortLabel: 'Laporan',
+    description: 'Serah terima shift & ekspor Excel',
+    tileTone: 'bg-teal-50 text-teal-700 border-teal-200',
+  },
+  {
+    key: 'pengaturan',
+    label: 'Pengaturan',
+    shortLabel: 'Pengaturan',
+    description: 'Akun, peran akses & perangkat push',
+    tileTone: 'bg-slate-100 text-slate-700 border-slate-200',
+  },
 ];
 
-function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
-  const cls = `h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-sky-200/80'}`;
+const PRIMARY_DESKTOP_KEYS: NavSectionKey[] = [
+  'beranda',
+  'analisis',
+  'spk',
+  'pm',
+  'shift',
+  'sparepart',
+];
+
+const SECONDARY_DESKTOP_KEYS: NavSectionKey[] = ['mesin', 'master', 'laporan', 'pengaturan'];
+
+function NavIcon({
+  name,
+  className = 'h-4 w-4 shrink-0',
+}: {
+  name: NavSectionKey;
+  className?: string;
+}) {
   switch (name) {
     case 'beranda':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
         </svg>
       );
     case 'analisis':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 19h18M5 15l4.5-5 4 3.5L19 7" />
           <circle cx="5" cy="15" r="1.2" fill="currentColor" />
           <circle cx="9.5" cy="10" r="1.2" fill="currentColor" />
@@ -78,7 +151,7 @@ function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
       );
     case 'spk':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -88,49 +161,49 @@ function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
       );
     case 'pm':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <rect x="3" y="4" width="18" height="17" rx="2" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4" />
         </svg>
       );
     case 'shift':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <circle cx="12" cy="12" r="9" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l3 2" />
         </svg>
       );
     case 'sparepart':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.5 12 3 3 8.5v7L12 21l9-5.5v-7Z" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 8.5 12 14l9-5.5M12 14v7" />
         </svg>
       );
     case 'mesin':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 20V9l6 3V9l6 3V5h6v15H3Z" />
           <path strokeLinecap="round" d="M7 16h2M12 16h2M17 16h1" />
         </svg>
       );
     case 'master':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M12 3 3 8l9 5 9-5-9-5Z" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 13l9 5 9-5M3 18l9 5 9-5" />
         </svg>
       );
     case 'laporan':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M14 3v6h6M8 17v-3M12 17v-5M16 17v-2" />
         </svg>
       );
     case 'pengaturan':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
           <circle cx="12" cy="12" r="3" />
           <path
             strokeLinecap="round"
@@ -170,6 +243,8 @@ interface AppShellProps {
   children: ReactNode;
 }
 
+type OpenMenuKey = null | 'apps' | 'analisis' | 'sparepart' | 'more' | 'notif' | 'user' | 'mobile_menu';
+
 export default function AppShell({
   activeSection,
   analisisSubTab,
@@ -188,205 +263,403 @@ export default function AppShell({
   rightHeaderSlot,
   children,
 }: AppShellProps) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
-  const [analisisExpanded, setAnalisisExpanded] = useState(false);
-  const [sparepartExpanded, setSparepartExpanded] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenuKey>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (openMenu && openMenu !== 'mobile_menu' && headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [openMenu]);
+
+  async function toggleFullscreen() {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Abaikan jika browser / WebView tidak mengizinkan fullscreen API
+    }
+  }
 
   function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
-    if (key === 'analisis') setAnalisisExpanded(true);
-    if (key === 'sparepart') setSparepartExpanded(true);
     onSelectSection(key, subTab);
-    setDrawerOpen(false);
+    setOpenMenu(null);
   }
 
   function chooseSparepartSub(sub: SparepartSubTab) {
-    setSparepartExpanded(true);
     onSelectSection('sparepart');
     onSelectSparepartSubTab?.(sub);
-    setDrawerOpen(false);
+    setOpenMenu(null);
   }
 
-  const sidebarContent = (
-    <nav aria-label="Menu Utama" className="flex flex-col gap-1 px-2.5 py-3 text-sm">
-      {NAV_ITEMS.map((item) => {
-        const isActive = activeSection === item.key;
-        const hasAnalisisSub = Boolean(item.analisisSubItems?.length);
-        const hasSparepartSub = Boolean(item.sparepartSubItems?.length);
-        const hasSub = hasAnalisisSub || hasSparepartSub;
-        const expanded = hasAnalisisSub
-          ? analisisExpanded
-          : hasSparepartSub
-            ? sparepartExpanded
-            : false;
+  const activeNav = NAV_ITEMS.find((i) => i.key === activeSection) || NAV_ITEMS[0];
+  const secondaryActive = SECONDARY_DESKTOP_KEYS.includes(activeSection);
 
-        function toggleSub() {
-          if (hasAnalisisSub) setAnalisisExpanded((prev) => !prev);
-          if (hasSparepartSub) setSparepartExpanded((prev) => !prev);
-        }
+  // Hitung badge lonceng sesuai alarm actionable (danger) agar tidak terkontaminasi info sekunder
+  const bellActionCount = notifications
+    ? notifications.filter((n) => n.tone === 'danger').reduce((acc, n) => acc + n.count, 0)
+    : badgeCount + sparepartBadgeCount;
+  const totalBadgePill = bellActionCount > 0 ? bellActionCount : badgeCount + sparepartBadgeCount;
 
-        return (
-          <div key={item.key}>
-            <div
-              className={`flex w-full items-center rounded-lg transition ${
-                isActive
-                  ? 'bg-sky-600 text-white shadow-sm'
-                  : 'text-sky-100/90 hover:bg-slate-800 hover:text-white'
-              }`}
+  function itemBadge(key: NavSectionKey): number {
+    if (key === 'spk') return badgeCount;
+    if (key === 'sparepart') return sparepartBadgeCount;
+    return 0;
+  }
+
+  const initials = (userName || 'U').trim().slice(0, 1).toUpperCase();
+
+  function renderDesktopNavItem(item: NavItem) {
+    const isActive = activeSection === item.key;
+    const count = itemBadge(item.key);
+    const hasSub = Boolean(item.analisisSubItems?.length || item.sparepartSubItems?.length);
+    const subKey: OpenMenuKey =
+      item.key === 'analisis' ? 'analisis' : item.key === 'sparepart' ? 'sparepart' : null;
+    const isSubOpen = Boolean(subKey && openMenu === subKey);
+
+    return (
+      <div key={item.key} className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            if (hasSub && subKey) {
+              setOpenMenu((prev) => (prev === subKey ? null : subKey));
+            } else {
+              chooseMenu(item.key);
+            }
+          }}
+          className={`relative flex h-12 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13px] transition ${
+            isActive
+              ? 'font-bold text-sky-700 after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2.5px] after:rounded-t-full after:bg-sky-600'
+              : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+          }`}
+        >
+          <span>{item.shortLabel}</span>
+          {count > 0 && (
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+              {count > 99 ? '99+' : count}
+            </span>
+          )}
+          {hasSub && (
+            <svg
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              className={`h-3.5 w-3.5 opacity-60 transition-transform ${isSubOpen ? 'rotate-180' : ''}`}
+              aria-hidden="true"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  if (hasSub) {
-                    if (isActive) {
-                      toggleSub();
-                    } else {
-                      if (hasAnalisisSub) {
-                        setAnalisisExpanded(true);
-                        onSelectSection('analisis', analisisSubTab);
-                      } else if (hasSparepartSub) {
-                        setSparepartExpanded(true);
-                        onSelectSection('sparepart');
-                      }
-                      setDrawerOpen(false);
-                    }
-                  } else {
-                    chooseMenu(item.key);
-                  }
-                }}
-                className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left font-medium"
-              >
-                <NavIcon name={item.key} active={isActive} />
-                <span className="truncate">{item.label}</span>
-              </button>
+              <path
+                fillRule="evenodd"
+                d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                clipRule="evenodd"
+              />
+            </svg>
+          )}
+        </button>
 
-              {item.key === 'spk' && badgeCount > 0 && (
-                <span className="mr-2.5 shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
-                  {badgeCount}
-                </span>
-              )}
-
-              {hasSub && (
+        {item.analisisSubItems && isSubOpen && (
+          <div className="absolute left-0 top-full z-40 mt-1 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+            <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Analisis Maintenance
+            </p>
+            {item.analisisSubItems.map((sub) => {
+              const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
+              return (
                 <button
+                  key={sub.key}
                   type="button"
-                  aria-label={`${expanded ? 'Tutup' : 'Buka'} submenu ${item.label}`}
-                  aria-expanded={expanded}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleSub();
-                  }}
-                  className={`mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
-                    isActive
-                      ? 'text-white hover:bg-sky-500/70'
-                      : 'text-sky-200 hover:bg-slate-700 hover:text-white'
+                  onClick={() => chooseMenu('analisis', sub.key)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                    subActive
+                      ? 'bg-sky-50 font-bold text-sky-700'
+                      : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <svg
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                    className={`h-4 w-4 transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
-                    aria-hidden="true"
-                  >
+                  <span>{sub.label}</span>
+                  {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {item.sparepartSubItems && isSubOpen && (
+          <div className="absolute left-0 top-full z-40 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+            <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Sparepart &amp; Procurement
+            </p>
+            {item.sparepartSubItems.map((sub) => {
+              const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+              return (
+                <button
+                  key={sub.key}
+                  type="button"
+                  onClick={() => chooseSparepartSub(sub.key)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                    subActive
+                      ? 'bg-sky-50 font-bold text-sky-700'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{sub.label}</span>
+                  {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen overflow-x-clip bg-[#F8F9FA] text-slate-900">
+      {/* ODOO-STYLE LIGHT TOP NAVBAR (BIRU SUQMA) */}
+      <header
+        ref={headerRef}
+        className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/90"
+      >
+        <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4 lg:px-5">
+          {/* LEFT: 9-Dot App Switcher + Brand + Horizontal Desktop Menu */}
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            {/* 9-Dot App Switcher (Desktop: Popover Grid | Mobile: App Drawer) */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Buka App Switcher"
+                aria-expanded={openMenu === 'apps' || openMenu === 'mobile_menu'}
+                onClick={() =>
+                  setOpenMenu((prev) =>
+                    prev === 'apps' || prev === 'mobile_menu'
+                      ? null
+                      : typeof window !== 'undefined' && window.innerWidth < 1024
+                        ? 'mobile_menu'
+                        : 'apps'
+                  )
+                }
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                  openMenu === 'apps' || openMenu === 'mobile_menu'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:bg-sky-50 hover:text-sky-700'
+                }`}
+              >
+                <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                  <circle cx="4" cy="4" r="1.7" />
+                  <circle cx="10" cy="4" r="1.7" />
+                  <circle cx="16" cy="4" r="1.7" />
+                  <circle cx="4" cy="10" r="1.7" />
+                  <circle cx="10" cy="10" r="1.7" />
+                  <circle cx="16" cy="10" r="1.7" />
+                  <circle cx="4" cy="16" r="1.7" />
+                  <circle cx="10" cy="16" r="1.7" />
+                  <circle cx="16" cy="16" r="1.7" />
+                </svg>
+              </button>
+
+              {/* Desktop 9-Dot App Switcher Grid */}
+              {openMenu === 'apps' && (
+                <div className="absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl lg:block">
+                  <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">SUQMA CMMS — Semua Modul</p>
+                      <p className="text-[11px] text-slate-500">PT Summa Makmur Persada · Cable Manufacturing Plant</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu(null)}
+                      className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                    >
+                      Esc
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {NAV_ITEMS.map((item) => {
+                      const isActive = activeSection === item.key;
+                      const count = itemBadge(item.key);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => chooseMenu(item.key)}
+                          className={`group relative flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition ${
+                            isActive
+                              ? 'border-sky-500 bg-sky-50/80 ring-1 ring-sky-500/30'
+                              : 'border-slate-200/80 bg-white hover:border-sky-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between">
+                            <span
+                              className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
+                                isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
+                              }`}
+                            >
+                              <NavIcon name={item.key} className="h-4 w-4" />
+                            </span>
+                            {count > 0 && (
+                              <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                {count > 99 ? '99+' : count}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <p className={`text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
+                              {item.label}
+                            </p>
+                            <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
+                              {item.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Brand Title */}
+            <button
+              type="button"
+              onClick={() => chooseMenu('beranda')}
+              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 text-left transition hover:bg-slate-50"
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-xs font-black tracking-tighter text-white shadow-sm">
+                SQ
+              </span>
+              <div className="min-w-0 leading-tight">
+                <p className="truncate text-[13px] font-extrabold tracking-tight text-slate-900">
+                  SUQMA CMMS
+                </p>
+                <p className="truncate text-[10px] font-medium text-sky-700 lg:hidden">
+                  {activeNav.label}
+                </p>
+              </div>
+            </button>
+
+            <span className="mx-1 hidden h-5 w-px bg-slate-200 lg:block" aria-hidden="true" />
+
+            {/* Desktop Horizontal Menu */}
+            <nav aria-label="Navigasi Utama" className="hidden items-center gap-0.5 lg:flex">
+              {/* 6 Modul Inti selalu terlihat di >= 1024px */}
+              {NAV_ITEMS.filter((i) => PRIMARY_DESKTOP_KEYS.includes(i.key)).map((item) =>
+                renderDesktopNavItem(item)
+              )}
+
+              {/* 4 Modul Sekunder tampil langsung di layar >= 1280px (xl) */}
+              <div className="hidden items-center gap-0.5 xl:flex">
+                {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) =>
+                  renderDesktopNavItem(item)
+                )}
+              </div>
+
+              {/* Pada laptop 1024px–1279px (lg..xl), 4 modul sekunder rapi di dropdown "Lainnya" */}
+              <div className="relative xl:hidden">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((prev) => (prev === 'more' ? null : 'more'))}
+                  className={`relative flex h-12 items-center gap-1 whitespace-nowrap px-2.5 text-[13px] transition ${
+                    secondaryActive
+                      ? 'font-bold text-sky-700 after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2.5px] after:rounded-t-full after:bg-sky-600'
+                      : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{secondaryActive ? activeNav.shortLabel : 'Lainnya'}</span>
+                  <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 opacity-60" aria-hidden="true">
                     <path
                       fillRule="evenodd"
-                      d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
+                      d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
                       clipRule="evenodd"
                     />
                   </svg>
                 </button>
-              )}
-            </div>
-
-            {hasAnalisisSub && expanded && (
-              <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
-                {item.analisisSubItems!.map((sub) => {
-                  const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
-                  return (
-                    <button
-                      key={sub.key}
-                      type="button"
-                      onClick={() => chooseMenu('analisis', sub.key)}
-                      className={`rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition ${
-                        subActive
-                          ? 'bg-sky-600/90 text-white'
-                          : 'text-sky-200/80 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      {sub.label}
-                    </button>
-                  );
-                })}
+                {openMenu === 'more' && (
+                  <div className="absolute left-0 top-full z-40 mt-1 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                    {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) => {
+                      const isActive = activeSection === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => chooseMenu(item.key)}
+                          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium ${
+                            isActive
+                              ? 'bg-sky-50 font-bold text-sky-700'
+                              : 'text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <NavIcon name={item.key} className="h-3.5 w-3.5" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-
-            {hasSparepartSub && expanded && (
-              <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-slate-700 pl-2.5">
-                {item.sparepartSubItems!.map((sub) => {
-                  const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
-                  return (
-                    <button
-                      key={sub.key}
-                      type="button"
-                      onClick={() => chooseSparepartSub(sub.key)}
-                      className={`rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition ${
-                        subActive
-                          ? 'bg-sky-600/90 text-white'
-                          : 'text-sky-200/80 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      {sub.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            </nav>
           </div>
-        );
-      })}
-    </nav>
-  );
 
-  return (
-    <div className="min-h-screen overflow-x-clip bg-slate-100 text-slate-900">
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950 text-white shadow-sm">
-        <div className="flex min-h-14 items-center justify-between gap-2 px-3 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
+          {/* RIGHT SYSTRAY: LiveClock + Fullscreen + Bell Popover + User Menu */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {rightHeaderSlot && (
+              <div className="hidden items-center pr-1 xl:flex">{rightHeaderSlot}</div>
+            )}
+
+            {/* Tombol Fullscreen Desktop */}
             <button
               type="button"
-              aria-label="Buka menu navigasi"
-              onClick={() => setDrawerOpen((prev) => !prev)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-white hover:bg-slate-800 lg:hidden"
+              onClick={() => void toggleFullscreen()}
+              title={isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}
+              aria-label={isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 sm:flex"
             >
-              <span className="text-base leading-none">☰</span>
+              {isFullscreen ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 9H4V4M15 9h5V4M9 15H4v5M15 15h5v5" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                </svg>
+              )}
             </button>
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white">
-              <NavIcon name="pengaturan" active={true} />
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold tracking-wide text-white sm:text-sm">
-                SUQMA CMMS — MAINTENANCE CONTROL
-              </p>
-              <p className="truncate text-[11px] text-sky-200/80">
-                Cable Manufacturing Plant
-              </p>
-            </div>
-          </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            {rightHeaderSlot}
+            {/* Lonceng Notifikasi + Popover Rincian */}
             <div className="relative">
               <button
                 type="button"
-                aria-label="Notifikasi & Antrean Tugas"
-                aria-expanded={notifMenuOpen}
+                aria-label="Notifikasi"
+                aria-expanded={openMenu === 'notif'}
                 onClick={() => {
                   if (notifications) {
-                    setNotifMenuOpen((prev) => !prev);
+                    setOpenMenu((prev) => (prev === 'notif' ? null : 'notif'));
                   } else {
                     onOpenNotifications();
                   }
                 }}
-                className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-sky-100 hover:bg-slate-800"
+                className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                  openMenu === 'notif'
+                    ? 'border-sky-500 bg-sky-50 text-sky-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700'
+                }`}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
                   <path
@@ -395,100 +668,158 @@ export default function AppShell({
                     d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z"
                   />
                 </svg>
-                {badgeCount + sparepartBadgeCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
-                    {badgeCount + sparepartBadgeCount > 99 ? '99+' : badgeCount + sparepartBadgeCount}
+                {totalBadgePill > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+                    {totalBadgePill > 99 ? '99+' : totalBadgePill}
                   </span>
                 )}
               </button>
 
-              {notifMenuOpen && notifications && (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Tutup panel notifikasi"
-                    onClick={() => setNotifMenuOpen(false)}
-                    className="fixed inset-0 z-40 cursor-default"
-                  />
-                  <div className="fixed right-3 top-14 z-50 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:absolute sm:right-0 sm:top-11 sm:w-80">
-                    <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">Notifikasi &amp; Antrean Tugas</p>
-                        <p className="text-[10px] text-slate-500">{getRoleLabel(userRole)}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setNotifMenuOpen(false)}
-                        className="rounded px-1.5 py-0.5 text-xs font-bold text-slate-500 hover:bg-slate-200"
-                      >
-                        ✕
-                      </button>
+              {notifications && openMenu === 'notif' && (
+                <div className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">Pusat Notifikasi</p>
+                      <p className="text-[11px] text-slate-500">
+                        {totalBadgePill > 0
+                          ? `${totalBadgePill} tugas perlu segera ditindaklanjuti`
+                          : 'Tidak ada alarm aktif saat ini'}
+                      </p>
                     </div>
-                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
-                      {notifications.length === 0 ? (
-                        <p className="px-3.5 py-6 text-center text-xs text-slate-500">
-                          Tidak ada antrean yang membutuhkan tindakan saat ini.
-                        </p>
-                      ) : (
-                        notifications.map((n) => (
-                          <button
-                            key={n.id}
-                            type="button"
-                            onClick={() => {
-                              setNotifMenuOpen(false);
-                              n.onClick();
-                            }}
-                            className="flex w-full items-start justify-between gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-sky-50"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-slate-900">{n.title}</p>
-                              {n.subtitle && (
-                                <p className="mt-0.5 text-[11px] text-slate-500">{n.subtitle}</p>
-                              )}
-                            </div>
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                n.tone === 'danger'
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : n.tone === 'warn'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-sky-100 text-sky-800'
-                              }`}
-                            >
-                              {n.count}
-                            </span>
-                          </button>
-                        ))
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu(null)}
+                      className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                    >
+                      Tutup
+                    </button>
                   </div>
-                </>
+
+                  <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto p-1.5">
+                    {notifications.length === 0 ? (
+                      <p className="px-3 py-6 text-center text-xs text-slate-500">
+                        Semua antrean SPK &amp; pengadaan aman.
+                      </p>
+                    ) : (
+                      notifications.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            item.onClick();
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-sky-50/70"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900">{item.title}</p>
+                            {item.subtitle && (
+                              <p className="mt-0.5 text-[11px] text-slate-500">{item.subtitle}</p>
+                            )}
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                              item.tone === 'danger'
+                                ? 'bg-rose-100 text-rose-700'
+                                : item.tone === 'warn'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-sky-100 text-sky-700'
+                            }`}
+                          >
+                            {item.count}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
               )}
             </div>
 
-            <div className="hidden items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 sm:flex">
-              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white">
-                {userName.slice(0, 1).toUpperCase()}
-              </div>
-              <div className="leading-tight">
-                <p className="max-w-32 truncate text-xs font-semibold text-white">{userName}</p>
-                <p className="text-[10px] text-sky-300">{getRoleLabel(userRole)}</p>
-              </div>
-            </div>
+            {/* Profil Pengguna + Dropdown Keluar */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Menu Pengguna"
+                aria-expanded={openMenu === 'user'}
+                onClick={() => setOpenMenu((prev) => (prev === 'user' ? null : 'user'))}
+                className={`flex items-center gap-2 rounded-lg border px-1.5 py-1 transition sm:px-2 ${
+                  openMenu === 'user'
+                    ? 'border-sky-500 bg-sky-50'
+                    : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[11px] font-bold text-white">
+                  {initials}
+                </span>
+                <div className="hidden text-left leading-tight sm:block">
+                  <p className="max-w-28 truncate text-xs font-bold text-slate-900">{userName}</p>
+                  <p className="max-w-28 truncate text-[10px] font-medium text-slate-500">
+                    {getRoleLabel(userRole)}
+                  </p>
+                </div>
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="hidden h-3.5 w-3.5 text-slate-400 sm:block"
+                  aria-hidden="true"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
 
-            <button
-              type="button"
-              onClick={onLogout}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-sky-100 hover:bg-rose-600 hover:border-rose-600 hover:text-white"
-            >
-              Keluar
-            </button>
+              {openMenu === 'user' && (
+                <div className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
+                  <div className="border-b border-slate-100 px-2.5 py-2">
+                    <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
+                    <p className="text-[11px] font-medium text-sky-700">{getRoleLabel(userRole)}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">SUQMA CMMS · Cable Plant</p>
+                  </div>
+                  <div className="mt-1 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => chooseMenu('shift')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      <NavIcon name="shift" className="h-3.5 w-3.5 text-sky-600" />
+                      <span>Jadwal Shift Saya</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => chooseMenu('pengaturan')}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      <NavIcon name="pengaturan" className="h-3.5 w-3.5 text-slate-500" />
+                      <span>Pengaturan Akun</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onLogout();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-rose-600 hover:bg-rose-50"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-3.5 w-3.5" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
+                      </svg>
+                      <span>Keluar</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
+      {/* Notif Toast opsional */}
       {notifToast && (
-        <div className="mt-2 w-full px-3 sm:px-5">
+        <div className="w-full px-3 pt-2.5 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
             <span>{notifToast}</span>
             <button
@@ -502,44 +833,198 @@ export default function AppShell({
         </div>
       )}
 
-      {drawerOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+      {/* MAIN WORKSPACE */}
+      <main className="min-h-[calc(100vh-3rem)] w-full overflow-x-clip px-3 py-3 pb-20 sm:px-5 sm:py-4 lg:px-6 lg:pb-6">
+        {children}
+      </main>
+
+      {/* MOBILE MENU SHEET (ALL MODULES + SUB-TABS) */}
+      {openMenu === 'mobile_menu' && (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
           <button
             type="button"
-            aria-label="Tutup menu navigasi"
-            onClick={() => setDrawerOpen(false)}
-            className="fixed inset-0 bg-slate-950/60"
+            aria-label="Tutup menu modul"
+            onClick={() => setOpenMenu(null)}
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
           />
-          <aside className="relative z-10 flex h-full w-64 max-w-[82vw] flex-col overflow-y-auto bg-slate-900 text-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="relative z-10 max-h-[84vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-4 pb-6 pt-3 shadow-2xl">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
+            <div className="mb-3 flex items-center justify-between">
               <div>
-                <p className="text-xs font-bold text-white">{userName}</p>
-                <p className="text-[11px] text-sky-300">{getRoleLabel(userRole)}</p>
+                <p className="text-sm font-extrabold text-slate-900">Semua Modul SUQMA</p>
+                <p className="text-[11px] text-slate-500">
+                  {userName} · {getRoleLabel(userRole)}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setDrawerOpen(false)}
-                className="rounded-md bg-slate-800 px-2 py-1 text-xs font-bold text-sky-100"
+                onClick={() => setOpenMenu(null)}
+                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600"
               >
-                ✕
+                Tutup
               </button>
             </div>
-            {sidebarContent}
-          </aside>
+
+            <div className="grid grid-cols-2 gap-2">
+              {NAV_ITEMS.map((item) => {
+                const isActive = activeSection === item.key;
+                const count = itemBadge(item.key);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => chooseMenu(item.key)}
+                    className={`relative flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                      isActive
+                        ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500/25'
+                        : 'border-slate-200 bg-white active:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                        isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
+                      }`}
+                    >
+                      <NavIcon name={item.key} className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className={`truncate text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
+                        {item.label}
+                      </p>
+                      <p className="truncate text-[10px] text-slate-500">{item.shortLabel}</p>
+                    </div>
+                    {count > 0 && (
+                      <span className="absolute right-2 top-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {count > 99 ? '99+' : count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Akses cepat sub-tab Analisis & Sparepart */}
+            <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
+              <div>
+                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Sub-Menu Analisis
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {NAV_ITEMS.find((i) => i.key === 'analisis')?.analisisSubItems?.map((sub) => (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => chooseMenu('analisis', sub.key)}
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                        activeSection === 'analisis' && analisisSubTab === sub.key
+                          ? 'border-sky-600 bg-sky-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Sub-Menu Sparepart &amp; Procurement
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.map((sub) => (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => chooseSparepartSub(sub.key)}
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                        activeSection === 'sparepart' && sparepartSubTab === sub.key
+                          ? 'border-sky-600 bg-sky-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onLogout();
+                }}
+                className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 active:bg-rose-100"
+              >
+                Keluar dari Akun ({userName})
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      <div className="flex min-h-[calc(100vh-3.5rem)] w-full overflow-x-clip">
-        <aside className="hidden w-64 shrink-0 border-r border-slate-800 bg-slate-900 text-white lg:block">
-          <div className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto">
-            {sidebarContent}
-          </div>
-        </aside>
+      {/* MOBILE BOTTOM NAVIGATION BAR (5 TAB ERGONOMIS ALA ODOO MOBILE) */}
+      <nav
+        aria-label="Navigasi Mobile"
+        className="safe-pb fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
+      >
+        <div className="grid grid-cols-5 items-center">
+          {(
+            [
+              { key: 'beranda', label: 'Beranda' },
+              { key: 'spk', label: 'SPK' },
+              { key: 'pm', label: 'PM' },
+              { key: 'sparepart', label: 'Sparepart' },
+            ] as const
+          ).map((tab) => {
+            const isActive = activeSection === tab.key && openMenu !== 'mobile_menu';
+            const count = itemBadge(tab.key);
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => chooseMenu(tab.key)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition ${
+                  isActive ? 'text-sky-700' : 'text-slate-500 active:text-slate-800'
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute inset-x-4 top-0 h-0.5 rounded-b-full bg-sky-600" />
+                )}
+                <span className="relative">
+                  <NavIcon name={tab.key} className="h-5 w-5" />
+                  {count > 0 && (
+                    <span className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white ring-2 ring-white">
+                      {count > 99 ? '99+' : count}
+                    </span>
+                  )}
+                </span>
+                <span className={isActive ? 'font-bold' : ''}>{tab.label}</span>
+              </button>
+            );
+          })}
 
-        <main className="min-w-0 flex-1 overflow-x-clip p-3 sm:p-5 lg:px-6">
-          {children}
-        </main>
-      </div>
+          <button
+            type="button"
+            onClick={() => setOpenMenu((prev) => (prev === 'mobile_menu' ? null : 'mobile_menu'))}
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition ${
+              openMenu === 'mobile_menu' ||
+              !['beranda', 'spk', 'pm', 'sparepart'].includes(activeSection)
+                ? 'text-sky-700'
+                : 'text-slate-500 active:text-slate-800'
+            }`}
+          >
+            {!['beranda', 'spk', 'pm', 'sparepart'].includes(activeSection) && (
+              <span className="absolute inset-x-4 top-0 h-0.5 rounded-b-full bg-sky-600" />
+            )}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+            <span>Menu</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

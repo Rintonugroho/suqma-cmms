@@ -34,11 +34,11 @@ export default function LiveClock() {
   }, []);
 
   return (
-    <div className="text-right leading-tight select-none">
-      <div className="text-xs sm:text-sm font-bold tracking-wide text-sky-300 tabular-nums">
+    <div className="flex flex-col items-end leading-tight select-none">
+      <span className="text-xs font-bold tracking-wide text-sky-700 tabular-nums">
         {timeText}
-      </div>
-      {dateText && <div className="text-[10px] sm:text-xs text-slate-300">{dateText}</div>}
+      </span>
+      {dateText && <span className="text-[10px] font-medium text-slate-500">{dateText}</span>}
     </div>
   );
 }
