@@ -39,6 +39,9 @@ jobs:
           fi
           echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > mobile-android/android/app/google-services.json
 
+      - name: Patch Android Camera Permission & WebView Handler
+        run: node mobile-android/patch-android-camera.js
+
       - name: Sync Capacitor & Build APK
         working-directory: mobile-android
         run: |
