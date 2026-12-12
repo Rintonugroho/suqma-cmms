@@ -34,6 +34,7 @@ interface SessionUser {
   nama_panggilan: string;
   role_akses: UserRole;
   is_system_admin?: boolean;
+  avatar_url?: string | null;
 }
 
 interface UnregisteredPerson {
@@ -1606,6 +1607,7 @@ export default function DashboardPage() {
         onSelectSection={handleSelectSection}
         userName={currentUser.nama_panggilan}
         userRole={currentUser.role_akses}
+        userAvatarUrl={currentUser.avatar_url}
         badgeCount={spkActionBadge}
         sparepartBadgeCount={sparepartActionBadge}
         notifications={notificationItems}
@@ -1868,6 +1870,10 @@ export default function DashboardPage() {
             isAdmin={isCmmsAdmin(currentUser.role_akses)}
             userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
             userRole={currentUser.role_akses}
+            userAvatarUrl={currentUser.avatar_url}
+            onAvatarUpdated={(nextUrl) =>
+              setCurrentUser((prev) => (prev ? { ...prev, avatar_url: nextUrl } : prev))
+            }
             adminUsersSlot={
               canManageUsers(currentUser.role_akses, currentUser.is_system_admin) ? (
                 <AdminUsersPanel

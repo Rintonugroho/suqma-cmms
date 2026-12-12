@@ -266,6 +266,7 @@ interface AppShellProps {
   onSelectSparepartSubTab?: (sub: SparepartSubTab) => void;
   userName: string;
   userRole: string;
+  userAvatarUrl?: string | null;
   badgeCount: number;
   sparepartBadgeCount?: number;
   notifications?: AppNotificationItem[];
@@ -287,6 +288,7 @@ export default function AppShell({
   onSelectSparepartSubTab,
   userName,
   userRole,
+  userAvatarUrl,
   badgeCount,
   sparepartBadgeCount = 0,
   notifications,
@@ -825,9 +827,17 @@ export default function AppShell({
                     : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
                 }`}
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[11px] font-bold text-white">
-                  {initials}
-                </span>
+                {userAvatarUrl ? (
+                  <img
+                    src={userAvatarUrl}
+                    alt={userName}
+                    className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
+                  />
+                ) : (
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[11px] font-bold text-white">
+                    {initials}
+                  </span>
+                )}
                 <div className="hidden text-left leading-tight sm:block">
                   <p className="max-w-28 truncate text-xs font-bold text-slate-900">{userName}</p>
                   <p className="max-w-28 truncate text-[10px] font-medium text-slate-500">
