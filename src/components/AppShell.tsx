@@ -1,5 +1,6 @@
 'use client';
 
+import { motion, AnimatePresence } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { getRoleLabel } from '@/lib/roles';
@@ -304,6 +305,15 @@ export default function AppShell({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
+  const macSpring = { type: 'spring' as const, stiffness: 420, damping: 26, mass: 0.7 };
+  const macPopover = {
+    initial: { opacity: 0, scale: 0.88, y: -8 },
+    animate: { opacity: 1, scale: 1, y: 0 },
+    exit: { opacity: 0, scale: 0.92, y: -6 },
+    transition: { type: 'spring' as const, stiffness: 390, damping: 27, mass: 0.75 },
+  };
+  const macPageSpring = { type: 'spring' as const, stiffness: 360, damping: 30, mass: 0.8 };
+
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -373,8 +383,11 @@ export default function AppShell({
 
     return (
       <div key={item.key} className="relative">
-        <button
+        <motion.button
           type="button"
+          whileHover={{ scale: 1.08 }}
+          whileTap={{ scale: 0.96 }}
+          transition={macSpring}
           onClick={() => {
             if (hasSub && subKey) {
               setOpenMenu((prev) => (prev === subKey ? null : subKey));
@@ -382,7 +395,7 @@ export default function AppShell({
               chooseMenu(item.key);
             }
           }}
-          className={`relative flex h-12 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13px] transition ${
+          className={`relative flex h-12 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13px] transition-colors ${
             isActive
               ? 'font-bold text-sky-700 after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2.5px] after:rounded-t-full after:bg-sky-600'
               : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
@@ -408,59 +421,77 @@ export default function AppShell({
               />
             </svg>
           )}
-        </button>
+        </motion.button>
 
-        {item.analisisSubItems && isSubOpen && (
-          <div className="absolute left-0 top-full z-40 mt-1 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
-            <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {tr('Analisis Maintenance', 'Maintenance Analytics')}
-            </p>
-            {item.analisisSubItems.map((sub) => {
-              const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
-              return (
-                <button
-                  key={sub.key}
-                  type="button"
-                  onClick={() => chooseMenu('analisis', sub.key)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
-                    subActive
-                      ? 'bg-sky-50 font-bold text-sky-700'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>{tr(sub.labelId, sub.labelEn)}</span>
-                  {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <AnimatePresence>
+          {item.analisisSubItems && isSubOpen && (
+            <motion.div
+              key="analisis-sub"
+              {...macPopover}
+              className="origin-top-left absolute left-0 top-full z-40 mt-1 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl"
+            >
+              <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {tr('Analisis Maintenance', 'Maintenance Analytics')}
+              </p>
+              {item.analisisSubItems.map((sub) => {
+                const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
+                return (
+                  <motion.button
+                    key={sub.key}
+                    type="button"
+                    whileHover={{ scale: 1.04, x: 3 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={macSpring}
+                    onClick={() => chooseMenu('analisis', sub.key)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                      subActive
+                        ? 'bg-sky-50 font-bold text-sky-700'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{tr(sub.labelId, sub.labelEn)}</span>
+                    {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                  </motion.button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {item.sparepartSubItems && isSubOpen && (
-          <div className="absolute left-0 top-full z-40 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
-            <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
-            </p>
-            {item.sparepartSubItems.map((sub) => {
-              const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
-              return (
-                <button
-                  key={sub.key}
-                  type="button"
-                  onClick={() => chooseSparepartSub(sub.key)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
-                    subActive
-                      ? 'bg-sky-50 font-bold text-sky-700'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>{tr(sub.labelId, sub.labelEn)}</span>
-                  {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <AnimatePresence>
+          {item.sparepartSubItems && isSubOpen && (
+            <motion.div
+              key="sparepart-sub"
+              {...macPopover}
+              className="origin-top-left absolute left-0 top-full z-40 mt-1 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl"
+            >
+              <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
+              </p>
+              {item.sparepartSubItems.map((sub) => {
+                const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+                return (
+                  <motion.button
+                    key={sub.key}
+                    type="button"
+                    whileHover={{ scale: 1.04, x: 3 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={macSpring}
+                    onClick={() => chooseSparepartSub(sub.key)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                      subActive
+                        ? 'bg-sky-50 font-bold text-sky-700'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{tr(sub.labelId, sub.labelEn)}</span>
+                    {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                  </motion.button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   }
@@ -476,8 +507,11 @@ export default function AppShell({
           {/* LEFT: 9-Dot App Switcher + Brand + Horizontal Desktop Menu */}
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <div className="relative">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.12 }}
+                whileTap={{ scale: 0.92 }}
+                transition={macSpring}
                 aria-label={tr('Buka App Switcher', 'Open App Switcher')}
                 aria-expanded={openMenu === 'apps' || openMenu === 'mobile_menu'}
                 onClick={() =>
@@ -489,7 +523,7 @@ export default function AppShell({
                         : 'apps'
                   )
                 }
-                className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
                   openMenu === 'apps' || openMenu === 'mobile_menu'
                     ? 'bg-sky-600 text-white shadow-sm'
                     : 'text-slate-600 hover:bg-sky-50 hover:text-sky-700'
@@ -506,76 +540,91 @@ export default function AppShell({
                   <circle cx="10" cy="16" r="1.7" />
                   <circle cx="16" cy="16" r="1.7" />
                 </svg>
-              </button>
+              </motion.button>
 
-              {openMenu === 'apps' && (
-                <div className="absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl lg:block">
-                  <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">
-                        {tr('SUQMA CMMS — Semua Modul', 'SUQMA CMMS — All Modules')}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        PT Summa Makmur Persada · Cable Manufacturing Plant
-                      </p>
+              <AnimatePresence>
+                {openMenu === 'apps' && (
+                  <motion.div
+                    key="apps-panel"
+                    initial={{ opacity: 0, scale: 0.84, y: -10 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.88, y: -8 }}
+                    transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.75 }}
+                    className="origin-top-left absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl backdrop-blur-xl lg:block"
+                  >
+                    <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          {tr('SUQMA CMMS — Semua Modul', 'SUQMA CMMS — All Modules')}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          PT Summa Makmur Persada · Cable Manufacturing Plant
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOpenMenu(null)}
+                        className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                      >
+                        Esc
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setOpenMenu(null)}
-                      className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
-                    >
-                      Esc
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {NAV_ITEMS.map((item) => {
-                      const isActive = activeSection === item.key;
-                      const count = itemBadge(item.key);
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => chooseMenu(item.key)}
-                          className={`group relative flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition ${
-                            isActive
-                              ? 'border-sky-500 bg-sky-50/80 ring-1 ring-sky-500/30'
-                              : 'border-slate-200/80 bg-white hover:border-sky-300 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex w-full items-center justify-between">
-                            <span
-                              className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
-                                isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
-                              }`}
-                            >
-                              <NavIcon name={item.key} className="h-4 w-4" />
-                            </span>
-                            {count > 0 && (
-                              <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                {count > 99 ? '99+' : count}
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {NAV_ITEMS.map((item) => {
+                        const isActive = activeSection === item.key;
+                        const count = itemBadge(item.key);
+                        return (
+                          <motion.button
+                            key={item.key}
+                            type="button"
+                            whileHover={{ scale: 1.06, y: -2 }}
+                            whileTap={{ scale: 0.96 }}
+                            transition={macSpring}
+                            onClick={() => chooseMenu(item.key)}
+                            className={`group relative flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-colors ${
+                              isActive
+                                ? 'border-sky-500 bg-sky-50/80 ring-1 ring-sky-500/30'
+                                : 'border-slate-200/80 bg-white hover:border-sky-300 hover:bg-slate-50 hover:shadow-md'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between">
+                              <span
+                                className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
+                                  isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
+                                }`}
+                              >
+                                <NavIcon name={item.key} className="h-4 w-4" />
                               </span>
-                            )}
-                          </div>
-                          <div>
-                            <p className={`text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
-                              {tr(item.labelId, item.labelEn)}
-                            </p>
-                            <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
-                              {tr(item.descId, item.descEn)}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                              {count > 0 && (
+                                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  {count > 99 ? '99+' : count}
+                                </span>
+                              )}
+                            </div>
+                            <div>
+                              <p className={`text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
+                                {tr(item.labelId, item.labelEn)}
+                              </p>
+                              <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
+                                {tr(item.descId, item.descEn)}
+                              </p>
+                            </div>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.96 }}
+              transition={macSpring}
               onClick={() => chooseMenu('beranda')}
-              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 text-left transition hover:bg-slate-50"
+              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-50"
             >
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-xs font-black tracking-tighter text-white shadow-sm">
                 SQ
@@ -588,7 +637,7 @@ export default function AppShell({
                   {tr(activeNav.labelId, activeNav.labelEn)}
                 </p>
               </div>
-            </button>
+            </motion.button>
 
             <span className="mx-1 hidden h-5 w-px bg-slate-200 lg:block" aria-hidden="true" />
 
@@ -605,10 +654,13 @@ export default function AppShell({
               </div>
 
               <div className="relative xl:hidden">
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.96 }}
+                  transition={macSpring}
                   onClick={() => setOpenMenu((prev) => (prev === 'more' ? null : 'more'))}
-                  className={`relative flex h-12 items-center gap-1 whitespace-nowrap px-2.5 text-[13px] transition ${
+                  className={`relative flex h-12 items-center gap-1 whitespace-nowrap px-2.5 text-[13px] transition-colors ${
                     secondaryActive
                       ? 'font-bold text-sky-700 after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2.5px] after:rounded-t-full after:bg-sky-600'
                       : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
@@ -624,29 +676,38 @@ export default function AppShell({
                       clipRule="evenodd"
                     />
                   </svg>
-                </button>
-                {openMenu === 'more' && (
-                  <div className="absolute left-0 top-full z-40 mt-1 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
-                    {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) => {
-                      const isActive = activeSection === item.key;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => chooseMenu(item.key)}
-                          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium ${
-                            isActive
-                              ? 'bg-sky-50 font-bold text-sky-700'
-                              : 'text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          <NavIcon name={item.key} className="h-3.5 w-3.5" />
-                          <span>{tr(item.labelId, item.labelEn)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                </motion.button>
+                <AnimatePresence>
+                  {openMenu === 'more' && (
+                    <motion.div
+                      key="more-panel"
+                      {...macPopover}
+                      className="origin-top-left absolute left-0 top-full z-40 mt-1 w-48 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl"
+                    >
+                      {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) => {
+                        const isActive = activeSection === item.key;
+                        return (
+                          <motion.button
+                            key={item.key}
+                            type="button"
+                            whileHover={{ scale: 1.04, x: 3 }}
+                            whileTap={{ scale: 0.97 }}
+                            transition={macSpring}
+                            onClick={() => chooseMenu(item.key)}
+                            className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium ${
+                              isActive
+                                ? 'bg-sky-50 font-bold text-sky-700'
+                                : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <NavIcon name={item.key} className="h-3.5 w-3.5" />
+                            <span>{tr(item.labelId, item.labelEn)}</span>
+                          </motion.button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </nav>
           </div>
@@ -658,19 +719,25 @@ export default function AppShell({
             )}
 
             {/* Toggle Bahasa ID / EN */}
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.94 }}
+              transition={macSpring}
               onClick={toggleLang}
               title={tr('Ubah bahasa ke English', 'Switch language to Bahasa Indonesia')}
               aria-label={tr('Ganti Bahasa', 'Switch Language')}
-              className="flex h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-extrabold tracking-wide text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+              className="flex h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-extrabold tracking-wide text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
             >
               {lang.toUpperCase()}
-            </button>
+            </motion.button>
 
             {/* Toggle Light Mode / Dark Mode */}
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.94 }}
+              transition={macSpring}
               onClick={toggleTheme}
               title={
                 theme === 'dark'
@@ -678,7 +745,7 @@ export default function AppShell({
                   : tr('Aktifkan Dark Mode', 'Switch to Dark Mode')
               }
               aria-label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
             >
               {theme === 'dark' ? (
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 text-amber-400" aria-hidden="true">
@@ -690,11 +757,14 @@ export default function AppShell({
                   <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
                 </svg>
               )}
-            </button>
+            </motion.button>
 
             {/* Tombol Fullscreen Desktop */}
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.94 }}
+              transition={macSpring}
               onClick={() => void toggleFullscreen()}
               title={
                 isFullscreen
@@ -702,7 +772,7 @@ export default function AppShell({
                   : tr('Mode Layar Penuh', 'Fullscreen Mode')
               }
               aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 md:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 md:flex"
             >
               {isFullscreen ? (
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
@@ -713,12 +783,15 @@ export default function AppShell({
                   <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                 </svg>
               )}
-            </button>
+            </motion.button>
 
             {/* Lonceng Notifikasi */}
             <div className="relative">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.94 }}
+                transition={macSpring}
                 aria-label={tr('Notifikasi', 'Notifications')}
                 aria-expanded={openMenu === 'notif'}
                 onClick={() => {
@@ -728,7 +801,7 @@ export default function AppShell({
                     onOpenNotifications();
                   }
                 }}
-                className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
                   openMenu === 'notif'
                     ? 'border-sky-500 bg-sky-50 text-sky-700'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700'
@@ -746,82 +819,94 @@ export default function AppShell({
                     {totalBadgePill > 99 ? '99+' : totalBadgePill}
                   </span>
                 )}
-              </button>
+              </motion.button>
 
-              {notifications && openMenu === 'notif' && (
-                <div className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88">
-                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">
-                        {tr('Pusat Notifikasi', 'Notification Center')}
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        {totalBadgePill > 0
-                          ? tr(
-                              `${totalBadgePill} tugas perlu segera ditindaklanjuti`,
-                              `${totalBadgePill} tasks require immediate action`
-                            )
-                          : tr('Tidak ada alarm aktif saat ini', 'No active alerts right now')}
-                      </p>
+              <AnimatePresence>
+                {notifications && openMenu === 'notif' && (
+                  <motion.div
+                    key="notif-panel"
+                    {...macPopover}
+                    className="origin-top-right fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          {tr('Pusat Notifikasi', 'Notification Center')}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {totalBadgePill > 0
+                            ? tr(
+                                `${totalBadgePill} tugas perlu segera ditindaklanjuti`,
+                                `${totalBadgePill} tasks require immediate action`
+                              )
+                            : tr('Tidak ada alarm aktif saat ini', 'No active alerts right now')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOpenMenu(null)}
+                        className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                      >
+                        {tr('Tutup', 'Close')}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setOpenMenu(null)}
-                      className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
-                    >
-                      {tr('Tutup', 'Close')}
-                    </button>
-                  </div>
 
-                  <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto p-1.5">
-                    {notifications.length === 0 ? (
-                      <p className="px-3 py-6 text-center text-xs text-slate-500">
-                        {tr('Semua antrean SPK & pengadaan aman.', 'All work orders & procurement queues are clear.')}
-                      </p>
-                    ) : (
-                      notifications.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setOpenMenu(null);
-                            item.onClick();
-                          }}
-                          className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-sky-50/70"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-900">{item.title}</p>
-                            {item.subtitle && (
-                              <p className="mt-0.5 text-[11px] text-slate-500">{item.subtitle}</p>
-                            )}
-                          </div>
-                          <span
-                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-extrabold ${
-                              item.tone === 'danger'
-                                ? 'bg-rose-100 text-rose-700'
-                                : item.tone === 'warn'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-sky-100 text-sky-700'
-                            }`}
+                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto p-1.5">
+                      {notifications.length === 0 ? (
+                        <p className="px-3 py-6 text-center text-xs text-slate-500">
+                          {tr('Semua antrean SPK & pengadaan aman.', 'All work orders & procurement queues are clear.')}
+                        </p>
+                      ) : (
+                        notifications.map((item) => (
+                          <motion.button
+                            key={item.id}
+                            type="button"
+                            whileHover={{ scale: 1.02, x: 2 }}
+                            whileTap={{ scale: 0.98 }}
+                            transition={macSpring}
+                            onClick={() => {
+                              setOpenMenu(null);
+                              item.onClick();
+                            }}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-sky-50/70"
                           >
-                            {item.count}
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900">{item.title}</p>
+                              {item.subtitle && (
+                                <p className="mt-0.5 text-[11px] text-slate-500">{item.subtitle}</p>
+                              )}
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                                item.tone === 'danger'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : item.tone === 'warn'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-sky-100 text-sky-700'
+                              }`}
+                            >
+                              {item.count}
+                            </span>
+                          </motion.button>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Profil Pengguna + Dropdown */}
             <div className="relative">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.96 }}
+                transition={macSpring}
                 aria-label={tr('Menu Pengguna', 'User Menu')}
                 aria-expanded={openMenu === 'user'}
                 onClick={() => setOpenMenu((prev) => (prev === 'user' ? null : 'user'))}
-                className={`flex items-center gap-2 rounded-lg border px-1.5 py-1 transition sm:px-2 ${
+                className={`flex items-center gap-2 rounded-lg border px-1.5 py-1 transition-colors sm:px-2 ${
                   openMenu === 'user'
                     ? 'border-sky-500 bg-sky-50'
                     : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
@@ -856,222 +941,277 @@ export default function AppShell({
                     clipRule="evenodd"
                   />
                 </svg>
-              </button>
+              </motion.button>
 
-              {openMenu === 'user' && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl">
-                  <div className="border-b border-slate-100 px-2.5 py-2">
-                    <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
-                    <p className="text-[11px] font-medium text-sky-700">{getRoleLabel(userRole)}</p>
-                    <p className="mt-0.5 text-[10px] text-slate-400">SUQMA CMMS · Cable Plant</p>
-                  </div>
-                  <div className="mt-1 space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => chooseMenu('shift')}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      <NavIcon name="shift" className="h-3.5 w-3.5 text-sky-600" />
-                      <span>{tr('Jadwal Shift Saya', 'My Shift Schedule')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => chooseMenu('pengaturan')}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      <NavIcon name="pengaturan" className="h-3.5 w-3.5 text-slate-500" />
-                      <span>{tr('Pengaturan & Kata Sandi', 'Settings & Password')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        onLogout();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-rose-600 hover:bg-rose-50"
-                    >
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-3.5 w-3.5" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
-                      </svg>
-                      <span>{tr('Keluar', 'Sign Out')}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+              <AnimatePresence>
+                {openMenu === 'user' && (
+                  <motion.div
+                    key="user-panel"
+                    {...macPopover}
+                    className="origin-top-right absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-xl"
+                  >
+                    <div className="border-b border-slate-100 px-2.5 py-2">
+                      <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
+                      <p className="text-[11px] font-medium text-sky-700">{getRoleLabel(userRole)}</p>
+                      <p className="mt-0.5 text-[10px] text-slate-400">SUQMA CMMS · Cable Plant</p>
+                    </div>
+                    <div className="mt-1 space-y-0.5">
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.04, x: 3 }}
+                        whileTap={{ scale: 0.97 }}
+                        transition={macSpring}
+                        onClick={() => chooseMenu('shift')}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        <NavIcon name="shift" className="h-3.5 w-3.5 text-sky-600" />
+                        <span>{tr('Jadwal Shift Saya', 'My Shift Schedule')}</span>
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.04, x: 3 }}
+                        whileTap={{ scale: 0.97 }}
+                        transition={macSpring}
+                        onClick={() => chooseMenu('pengaturan')}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        <NavIcon name="pengaturan" className="h-3.5 w-3.5 text-slate-500" />
+                        <span>{tr('Pengaturan & Kata Sandi', 'Settings & Password')}</span>
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.04, x: 3 }}
+                        whileTap={{ scale: 0.97 }}
+                        transition={macSpring}
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onLogout();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-rose-600 hover:bg-rose-50"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-3.5 w-3.5" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
+                        </svg>
+                        <span>{tr('Keluar', 'Sign Out')}</span>
+                      </motion.button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         </div>
       </header>
 
       {/* Notif Toast */}
-      {notifToast && (
-        <div className="w-full px-3 pt-2.5 sm:px-5 lg:px-6">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
-            <span>{notifToast}</span>
-            <button
-              type="button"
-              onClick={onClearNotifToast}
-              className="rounded px-2 py-0.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
-            >
-              {tr('Tutup', 'Close')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* MAIN WORKSPACE */}
-      <main className="min-h-[calc(100vh-3rem)] w-full overflow-x-clip px-3 py-3 pb-20 sm:px-5 sm:py-4 lg:px-6 lg:pb-6">
-        {children}
-      </main>
-
-      {/* MOBILE MENU SHEET */}
-      {openMenu === 'mobile_menu' && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
-          <button
-            type="button"
-            aria-label={tr('Tutup menu modul', 'Close modules menu')}
-            onClick={() => setOpenMenu(null)}
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
-          />
-          <div className="relative z-10 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-4 pb-6 pt-3 shadow-2xl">
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <p className="text-sm font-extrabold text-slate-900">
-                  {tr('Semua Modul SUQMA', 'All SUQMA Modules')}
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  {userName} · {getRoleLabel(userRole)}
-                </p>
-              </div>
+      <AnimatePresence>
+        {notifToast && (
+          <motion.div
+            key="notif-toast"
+            initial={{ opacity: 0, y: -12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.96 }}
+            transition={macSpring}
+            className="w-full px-3 pt-2.5 sm:px-5 lg:px-6"
+          >
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
+              <span>{notifToast}</span>
               <button
                 type="button"
-                onClick={() => setOpenMenu(null)}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600"
+                onClick={onClearNotifToast}
+                className="rounded px-2 py-0.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
               >
                 {tr('Tutup', 'Close')}
               </button>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-            {/* Quick Preferences Bar in Mobile Sheet */}
-            <div className="mb-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={toggleLang}
-                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
-              >
-                <span>🌐</span>
-                <span>{lang === 'id' ? 'Bahasa: Indonesia' : 'Language: English'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
-              >
-                <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
-                <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-              </button>
-            </div>
+      {/* MAIN WORKSPACE */}
+      <main className="min-h-[calc(100vh-3rem)] w-full overflow-x-clip px-3 py-3 pb-20 sm:px-5 sm:py-4 lg:px-6 lg:pb-6">
+        <motion.div
+          key={activeSection}
+          initial={{ opacity: 0, scale: 0.975, y: 8 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={macPageSpring}
+        >
+          {children}
+        </motion.div>
+      </main>
 
-            <div className="grid grid-cols-2 gap-2">
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeSection === item.key;
-                const count = itemBadge(item.key);
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => chooseMenu(item.key)}
-                    className={`relative flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
-                      isActive
-                        ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500/25'
-                        : 'border-slate-200 bg-white active:bg-slate-50'
-                    }`}
-                  >
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
-                        isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
+      {/* MOBILE MENU SHEET */}
+      <AnimatePresence>
+        {openMenu === 'mobile_menu' && (
+          <div key="mobile-menu-wrap" className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
+            <motion.button
+              type="button"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              aria-label={tr('Tutup menu modul', 'Close modules menu')}
+              onClick={() => setOpenMenu(null)}
+              className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px]"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 80, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 80, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.8 }}
+              className="relative z-10 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-4 pb-6 pt-3 shadow-2xl"
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-extrabold text-slate-900">
+                    {tr('Semua Modul SUQMA', 'All SUQMA Modules')}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {userName} · {getRoleLabel(userRole)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(null)}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600"
+                >
+                  {tr('Tutup', 'Close')}
+                </button>
+              </div>
+
+              {/* Quick Preferences Bar in Mobile Sheet */}
+              <div className="mb-3 grid grid-cols-2 gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={macSpring}
+                  onClick={toggleLang}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
+                >
+                  <span>🌐</span>
+                  <span>{lang === 'id' ? 'Bahasa: Indonesia' : 'Language: English'}</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={macSpring}
+                  onClick={toggleTheme}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
+                >
+                  <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
+                  <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                </motion.button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {NAV_ITEMS.map((item) => {
+                  const isActive = activeSection === item.key;
+                  const count = itemBadge(item.key);
+                  return (
+                    <motion.button
+                      key={item.key}
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      transition={macSpring}
+                      onClick={() => chooseMenu(item.key)}
+                      className={`relative flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
+                        isActive
+                          ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500/25'
+                          : 'border-slate-200 bg-white active:bg-slate-50'
                       }`}
                     >
-                      <NavIcon name={item.key} className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className={`truncate text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
-                        {tr(item.labelId, item.labelEn)}
-                      </p>
-                      <p className="truncate text-[10px] text-slate-500">
-                        {tr(item.shortId, item.shortEn)}
-                      </p>
-                    </div>
-                    {count > 0 && (
-                      <span className="absolute right-2 top-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                        {count > 99 ? '99+' : count}
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                          isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
+                        }`}
+                      >
+                        <NavIcon name={item.key} className="h-4 w-4" />
                       </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
-              <div>
-                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {tr('Sub-Menu Analisis', 'Analytics Sub-Menu')}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {NAV_ITEMS.find((i) => i.key === 'analisis')?.analisisSubItems?.map((sub) => (
-                    <button
-                      key={sub.key}
-                      type="button"
-                      onClick={() => chooseMenu('analisis', sub.key)}
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                        activeSection === 'analisis' && analisisSubTab === sub.key
-                          ? 'border-sky-600 bg-sky-600 text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      {tr(sub.labelId, sub.labelEn)}
-                    </button>
-                  ))}
-                </div>
+                      <div className="min-w-0 flex-1">
+                        <p className={`truncate text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
+                          {tr(item.labelId, item.labelEn)}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-500">
+                          {tr(item.shortId, item.shortEn)}
+                        </p>
+                      </div>
+                      {count > 0 && (
+                        <span className="absolute right-2 top-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {count > 99 ? '99+' : count}
+                        </span>
+                      )}
+                    </motion.button>
+                  );
+                })}
               </div>
 
-              <div>
-                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {tr('Sub-Menu Sparepart & Procurement', 'Spareparts & Procurement Sub-Menu')}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.map((sub) => (
-                    <button
-                      key={sub.key}
-                      type="button"
-                      onClick={() => chooseSparepartSub(sub.key)}
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                        activeSection === 'sparepart' && sparepartSubTab === sub.key
-                          ? 'border-sky-600 bg-sky-600 text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      {tr(sub.labelId, sub.labelEn)}
-                    </button>
-                  ))}
+              <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {tr('Sub-Menu Analisis', 'Analytics Sub-Menu')}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {NAV_ITEMS.find((i) => i.key === 'analisis')?.analisisSubItems?.map((sub) => (
+                      <motion.button
+                        key={sub.key}
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        transition={macSpring}
+                        onClick={() => chooseMenu('analisis', sub.key)}
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                          activeSection === 'analisis' && analisisSubTab === sub.key
+                            ? 'border-sky-600 bg-sky-600 text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {tr(sub.labelId, sub.labelEn)}
+                      </motion.button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  onLogout();
-                }}
-                className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 active:bg-rose-100"
-              >
-                {tr(`Keluar dari Akun (${userName})`, `Sign Out (${userName})`)}
-              </button>
-            </div>
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {tr('Sub-Menu Sparepart & Procurement', 'Spareparts & Procurement Sub-Menu')}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.map((sub) => (
+                      <motion.button
+                        key={sub.key}
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        transition={macSpring}
+                        onClick={() => chooseSparepartSub(sub.key)}
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                          activeSection === 'sparepart' && sparepartSubTab === sub.key
+                            ? 'border-sky-600 bg-sky-600 text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {tr(sub.labelId, sub.labelEn)}
+                      </motion.button>
+                    ))}
+                  </div>
+                </div>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  transition={macSpring}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onLogout();
+                  }}
+                  className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 active:bg-rose-100"
+                >
+                  {tr(`Keluar dari Akun (${userName})`, `Sign Out (${userName})`)}
+                </motion.button>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}
       <nav
@@ -1090,11 +1230,13 @@ export default function AppShell({
             const isActive = activeSection === tab.key && openMenu !== 'mobile_menu';
             const count = itemBadge(tab.key);
             return (
-              <button
+              <motion.button
                 key={tab.key}
                 type="button"
+                whileTap={{ scale: 0.88 }}
+                transition={macSpring}
                 onClick={() => chooseMenu(tab.key)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition-colors ${
                   isActive ? 'text-sky-700' : 'text-slate-500 active:text-slate-800'
                 }`}
               >
@@ -1110,14 +1252,16 @@ export default function AppShell({
                   )}
                 </span>
                 <span className={isActive ? 'font-bold' : ''}>{tr(tab.labelId, tab.labelEn)}</span>
-              </button>
+              </motion.button>
             );
           })}
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.88 }}
+            transition={macSpring}
             onClick={() => setOpenMenu((prev) => (prev === 'mobile_menu' ? null : 'mobile_menu'))}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition-colors ${
               openMenu === 'mobile_menu' ||
               !['beranda', 'spk', 'pm', 'sparepart'].includes(activeSection)
                 ? 'text-sky-700'
@@ -1131,7 +1275,7 @@ export default function AppShell({
               <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M4 12h16M4 17h16" />
             </svg>
             <span>{tr('Menu', 'Menu')}</span>
-          </button>
+          </motion.button>
         </div>
       </nav>
     </div>

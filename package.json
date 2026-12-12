@@ -13,6 +13,7 @@
     "@neondatabase/serverless": "^1.2.2",
     "exceljs": "^4.4.0",
     "firebase-admin": "^14.5.1",
+    "framer-motion": "^15.0.2",
     "html5-qrcode": "^2.3.9",
     "next": "16.5.0",
     "react": "19.3.1",
