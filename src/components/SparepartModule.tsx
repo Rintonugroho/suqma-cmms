@@ -1,5 +1,7 @@
 'use client';
 
+import BarcodeScannerModal from '@/components/BarcodeScannerModal';
+
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
 
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
@@ -999,6 +1001,146 @@ export default function SparepartModule({
     }));
     setTxSearchPart('');
     setTxPartSuggestions([]);
+  }
+
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  async function handleScannedPartCode(rawText: string) {
+    setScanNotice(null);
+    let candidate = rawText.trim();
+    let scannedMachineCode = '';
+
+    try {
+      if (candidate.startsWith('{')) {
+        const parsed = JSON.parse(candidate) as Record<string, unknown>;
+        const foundPart = parsed.item_id || parsed.itemId || parsed.part_id || parsed.code || parsed.id;
+        const foundEq = parsed.kode_equipment || parsed.equipment_code || parsed.machine_code || parsed.equipment;
+        if (foundEq) scannedMachineCode = String(foundEq).trim();
+        if (foundPart) candidate = String(foundPart).trim();
+      } else if (/^https?:\/\//i.test(candidate)) {
+        const u = new URL(candidate);
+        const paramPart =
+          u.searchParams.get('item_id') ||
+          u.searchParams.get('item') ||
+          u.searchParams.get('code') ||
+          u.searchParams.get('q');
+        const paramEq = u.searchParams.get('kode_equipment') || u.searchParams.get('equipment');
+        if (paramEq) scannedMachineCode = paramEq.trim();
+        if (paramPart) candidate = paramPart.trim();
+      }
+    } catch {}
+
+    if (!scannedMachineCode && /^(EQ|MESIN|MACHINE)[:=]/i.test(candidate)) {
+      scannedMachineCode = candidate.replace(/^(EQ|MESIN|MACHINE)[:=]/i, '').trim();
+    }
+
+    if (activeTab !== 'TRANSAKSI') {
+      onChangeTab('TRANSAKSI');
+    }
+    setTxSearchPart(candidate);
+
+    try {
+      const res = await fetch(`/api/sparepart/parts?limit=15&q=${encodeURIComponent(candidate)}`, {
+        cache: 'no-store',
+      });
+      const d = await res.json();
+      const rows: PartRow[] = res.ok && Array.isArray(d.data) ? d.data : [];
+
+      const exactPart = rows.find(
+        (p) => p.item_id.trim().toUpperCase() === candidate.toUpperCase()
+      );
+      if (exactPart) {
+        selectPartForTx(exactPart);
+        if (scannedMachineCode) {
+          const hitEq = equipOptions.find(
+            (eq) =>
+              eq.kode_equipment.trim().toUpperCase() === scannedMachineCode.toUpperCase() ||
+              eq.equipment.trim().toUpperCase() === scannedMachineCode.toUpperCase()
+          );
+          if (hitEq) {
+            setTxForm((prev) => ({
+              ...prev,
+              kode_equipment: hitEq.kode_equipment,
+              equipment: hitEq.equipment,
+            }));
+          }
+        }
+        setScanNotice({
+          type: 'ok',
+          text: `Scan berhasil: ${exactPart.item_id} — ${exactPart.descriptions} (Stok: ${exactPart.current_stock} ${exactPart.unit})`,
+        });
+        return;
+      }
+
+      const eqTarget = scannedMachineCode || candidate;
+      const matchedEq = equipOptions.find(
+        (eq) =>
+          eq.kode_equipment.trim().toUpperCase() === eqTarget.toUpperCase() ||
+          eq.equipment.trim().toUpperCase() === eqTarget.toUpperCase()
+      );
+      if (matchedEq) {
+        setTxForm((prev) => ({
+          ...prev,
+          kode_equipment: matchedEq.kode_equipment,
+          equipment: matchedEq.equipment,
+        }));
+        const eqParts = rows.filter(
+          (p) =>
+            String(p.kode_equipment || '').trim().toUpperCase() === matchedEq.kode_equipment.trim().toUpperCase() ||
+            String(p.equipment || '').trim().toUpperCase() === matchedEq.equipment.trim().toUpperCase()
+        );
+        if (eqParts.length === 1) {
+          selectPartForTx(eqParts[0]);
+          setTxForm((prev) => ({
+            ...prev,
+            kode_equipment: matchedEq.kode_equipment,
+            equipment: matchedEq.equipment,
+          }));
+          setScanNotice({
+            type: 'ok',
+            text: `Mesin ${matchedEq.equipment} (${matchedEq.kode_equipment}) & sparepart ${eqParts[0].item_id} terisi otomatis.`,
+          });
+          return;
+        }
+        if (eqParts.length > 1) {
+          setTxPartSuggestions(eqParts);
+          setScanNotice({
+            type: 'ok',
+            text: `Mesin ${matchedEq.equipment} (${matchedEq.kode_equipment}) terhubung. Pilih 1 dari ${eqParts.length} sparepart di bawah.`,
+          });
+          return;
+        }
+      }
+
+      if (rows.length === 1) {
+        selectPartForTx(rows[0]);
+        setScanNotice({
+          type: 'ok',
+          text: `Scan berhasil: ${rows[0].item_id} — ${rows[0].descriptions} (Stok: ${rows[0].current_stock} ${rows[0].unit})`,
+        });
+        return;
+      }
+      if (rows.length > 1) {
+        setTxPartSuggestions(rows);
+        setScanNotice({
+          type: 'ok',
+          text: `Kode "${candidate}" cocok dengan ${rows.length} item. Ketuk item di bawah untuk mengisi otomatis.`,
+        });
+        return;
+      }
+
+      setTxPartSuggestions([]);
+      setScanNotice({
+        type: 'err',
+        text: `Kode "${candidate}" tidak ditemukan pada katalog sparepart maupun ID mesin.`,
+      });
+    } catch {
+      setScanNotice({
+        type: 'err',
+        text: `Gagal memproses kode hasil scan "${candidate}". Periksa koneksi internet.`,
+      });
+    }
   }
 
   function quickStartTx(part: PartRow, txType: 'IN' | 'OUT') {
@@ -2613,6 +2755,17 @@ export default function SparepartModule({
                       </button>
                     ))}
                   </div>
+                )}
+                {scanNotice && (
+                  <p
+                    className={`mt-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                      scanNotice.type === 'ok'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-rose-200 bg-rose-50 text-rose-800'
+                    }`}
+                  >
+                    {scanNotice.text}
+                  </p>
                 )}
                 {txForm.item_id && (
                   <p className="mt-1 rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
@@ -4531,6 +4684,30 @@ export default function SparepartModule({
           setNotice({ type: 'ok', text: msg });
           void loadParts(false);
         }}
+      />
+
+      {(allowInv || allowOut) && (
+        <button
+          type="button"
+          onClick={() => {
+            setScanNotice(null);
+            setScannerOpen(true);
+          }}
+          aria-label="Scan QR Code atau Barcode Sparepart"
+          className="fixed bottom-24 right-4 z-30 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-xl ring-4 ring-white/85 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+            <path strokeLinecap="round" d="M7 12h10" />
+          </svg>
+          <span>Scan QR / Barcode</span>
+        </button>
+      )}
+
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(code) => void handleScannedPartCode(code)}
       />
     </div>
   );
