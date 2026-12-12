@@ -1,5 +1,7 @@
 'use client';
 
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getRoleLabel } from '@/lib/roles';
@@ -191,6 +193,7 @@ export default function BerandaView({
   onJumpPmDate: (dateStr: string) => void;
 }) {
   const [data, setData] = useState<OverviewData | null>(null);
+  const { tr } = useAppPreferences();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -249,22 +252,22 @@ export default function BerandaView({
             <circle cx="12" cy="12" r="9" />
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l3 2" />
           </svg>
-          <span>Jadwal Shift</span>
+          <span>{tr('Jadwal Shift', 'Shift Schedule')}</span>
         </button>
         <Link
           href="/spk?from=dashboard"
           className="flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2.5 text-xs font-bold text-white shadow-xs active:bg-sky-700"
         >
-          <span>+ SPK Baru</span>
+          <span>{tr('+ SPK Baru', '+ New WO')}</span>
         </Link>
       </div>
 
       {/* DESKTOP HEADER STRIP */}
       <div className="hidden items-center justify-between gap-3 sm:flex">
         <div>
-          <h1 className="text-lg font-extrabold tracking-tight text-slate-900">Beranda</h1>
+          <h1 className="text-lg font-extrabold tracking-tight text-slate-900">{tr('Beranda', 'Home')}</h1>
           <p className="text-xs text-slate-500">
-            Selamat datang, <strong className="text-slate-700">{userName}</strong> ({getRoleLabel(userRole)})
+            {tr('Selamat datang, ', 'Welcome, ')}<strong className="text-slate-700">{userName}</strong> ({getRoleLabel(userRole)})
             {data?.today ? ` · ${formatDateId(data.today)}` : ''}
           </p>
         </div>
@@ -318,7 +321,7 @@ export default function BerandaView({
               onClick={() => onNavigate('spk')}
               className={`${cardCls} p-3.5 text-left transition hover:border-sky-300 sm:p-4`}
             >
-              <p className="text-[11px] font-semibold text-slate-500">Total SPK Aktif</p>
+              <p className="text-[11px] font-semibold text-slate-500">{tr('Total SPK Aktif', 'Active Work Orders')}</p>
               <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900 sm:text-[26px]">
                 {totalSpkAktif}
               </p>
@@ -333,7 +336,7 @@ export default function BerandaView({
               className={`${cardCls} p-3.5 text-left transition hover:border-sky-300 sm:p-4`}
             >
               <p className="text-[11px] font-semibold text-slate-500">
-                <span className="sm:hidden">PM Hari Ini</span>
+                <span className="sm:hidden">{tr('PM Hari Ini', 'Today PM')}</span>
                 <span className="hidden sm:inline">PM Compliance</span>
               </p>
               <p className="mt-1 text-2xl font-extrabold tabular-nums text-sky-700 sm:text-[26px]">
@@ -361,7 +364,7 @@ export default function BerandaView({
               className={`${cardCls} p-3.5 text-left transition hover:border-rose-300 sm:p-4`}
             >
               <div className="flex items-center justify-between gap-1">
-                <p className="text-[11px] font-semibold text-slate-500">Mesin Stop</p>
+                <p className="text-[11px] font-semibold text-slate-500">{tr('Mesin Stop', 'Stopped Machines')}</p>
                 {data.spk.stoppedNow > 0 && (
                   <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-700">
                     Saat ini
@@ -387,7 +390,7 @@ export default function BerandaView({
             <div className="space-y-3 lg:col-span-4">
               <div className={`${cardCls} p-4`}>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-slate-900">Kondisi Mesin Real-Time</h2>
+                  <h2 className="text-sm font-bold text-slate-900">{tr('Kondisi Mesin Real-Time', 'Real-Time Machine Status')}</h2>
                   <button
                     type="button"
                     onClick={() => onNavigate('mesin')}
@@ -457,7 +460,7 @@ export default function BerandaView({
                     </svg>
                   </span>
                   <div>
-                    <p className="text-xs font-semibold text-slate-600">Rata-rata MTTR</p>
+                    <p className="text-xs font-semibold text-slate-600">{tr('Rata-rata MTTR', 'Average MTTR')}</p>
                     <p className="text-[10px] text-slate-400">
                       {data.metrics?.closedSpk30d
                         ? `Dari ${data.metrics.closedSpk30d} SPK selesai (30 hari)`
@@ -477,7 +480,7 @@ export default function BerandaView({
               <div className={`${cardCls} overflow-hidden`}>
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                   <div>
-                    <h2 className="text-sm font-bold text-slate-900">Daftar Gangguan Aktif</h2>
+                    <h2 className="text-sm font-bold text-slate-900">{tr('Daftar Gangguan Aktif', 'Active Breakdowns / Issues')}</h2>
                     <p className="text-[11px] text-slate-500">
                       {activeIssues.length > 0
                         ? `${totalSpkAktif} SPK aktif · ${data.spk.unassignedOpen} belum ada teknisi`
@@ -583,7 +586,7 @@ export default function BerandaView({
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
-                      {isAgendaToday ? 'Agenda PM Hari Ini' : 'Agenda PM Terdekat'}
+                      {isAgendaToday ? tr('Agenda PM Hari Ini', "Today's PM Agenda") : tr('Agenda PM Terdekat', 'Upcoming PM Agenda')}
                     </h2>
                     <p className="text-[11px] text-slate-500">
                       {agendaDate

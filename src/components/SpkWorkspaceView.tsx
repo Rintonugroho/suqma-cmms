@@ -1,5 +1,7 @@
 'use client';
 
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 
@@ -236,6 +238,7 @@ export default function SpkWorkspaceView({
   totalCounts,
 }: SpkWorkspaceViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('KANBAN');
+  const { tr } = useAppPreferences();
   const [searchQuery, setSearchQuery] = useState('');
   const [showDateFilters, setShowDateFilters] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
@@ -351,11 +354,11 @@ export default function SpkWorkspaceView({
               className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700"
             >
               <span className="text-sm leading-none">+</span>
-              <span>Baru</span>
+              <span>{tr('Baru', 'New')}</span>
             </Link>
             <div>
               <h1 className="text-base font-extrabold tracking-tight text-slate-900">
-                Manajemen SPK
+                {tr('Manajemen SPK', 'Work Order Management')}
               </h1>
               <p className="text-[11px] text-slate-500">
                 {searchedList.length} dari {totalServerCount} tiket · {scopeLabel}
@@ -405,7 +408,7 @@ export default function SpkWorkspaceView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari #SPK, mesin, sub-mesin, keluhan, teknisi..."
+              placeholder={tr('Cari #SPK, mesin, sub-mesin, keluhan, teknisi...', 'Search #WO, machine, sub-unit, issue, technician...')}
               className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
             {searchQuery && (
@@ -471,7 +474,7 @@ export default function SpkWorkspaceView({
               disabled={exporting}
               className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
             >
-              {exporting ? 'Menyiapkan...' : 'Export Excel'}
+              {exporting ? tr('Menyiapkan...', 'Preparing...') : tr('Export Excel', 'Export Excel')}
             </button>
           </div>
         </div>
@@ -481,9 +484,9 @@ export default function SpkWorkspaceView({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { key: 'ALL', label: 'Semua SPK' },
-                { key: 'UNASSIGNED', label: 'Belum Ada Teknisi' },
-                { key: 'MINE', label: `Tugas Saya (${userNickname})` },
+                { key: 'ALL', label: tr('Semua SPK', 'All Work Orders') },
+                { key: 'UNASSIGNED', label: tr('Belum Ada Teknisi', 'Unassigned') },
+                { key: 'MINE', label: tr(`Tugas Saya (${userNickname})`, `My Tasks (${userNickname})`) },
               ] as const
             ).map((sc) => (
               <button
@@ -513,7 +516,7 @@ export default function SpkWorkspaceView({
                     : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                {st === 'ALL' ? 'Semua Status' : st}
+                {st === 'ALL' ? tr('Semua Status', 'All Status') : st}
               </button>
             ))}
           </div>
@@ -527,7 +530,7 @@ export default function SpkWorkspaceView({
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
             }`}
           >
-            Filter Tanggal {fromDate || toDate ? '●' : '▾'}
+            {tr('Filter Tanggal', 'Date Filter')} {fromDate || toDate ? '●' : '▾'}
           </button>
         </div>
 
@@ -583,7 +586,7 @@ export default function SpkWorkspaceView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari #SPK, mesin, masalah..."
+              placeholder={tr('Cari #SPK, mesin, masalah...', 'Search #WO, machine, issue...')}
               className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
             {searchQuery && (

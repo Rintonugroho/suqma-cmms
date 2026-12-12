@@ -1,5 +1,7 @@
 'use client';
 
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import type { report } from '@/lib/availability';
@@ -103,6 +105,7 @@ export default function AnalisisMaintenance({
   pmSlot?: ReactNode;
 }) {
   const [days, setDays] = useState('30');
+  const { tr } = useAppPreferences();
   const [scope, setScope] = useState<'PRODUCTION' | 'UTILITY' | 'ALL'>('ALL');
   const [machine, setMachine] = useState('');
   const [shift, setShift] = useState('0');
@@ -219,10 +222,10 @@ export default function AnalisisMaintenance({
       <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:flex-row sm:items-center">
         <div>
           <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
-            Analisis Maintenance
+            {tr('Analisis Maintenance', 'Maintenance Analytics')}
           </h1>
           <p className="text-[11px] text-slate-500">
-            Tren Availability, Top Downtime, MTTR, MTBF, SPK &amp; Preventive Maintenance
+            {tr('Tren Availability, Top Downtime, MTTR, MTBF, SPK & Preventive Maintenance', 'Availability Trend, Top Downtime, MTTR, MTBF, Work Orders & PM')}
           </p>
         </div>
 
@@ -266,7 +269,7 @@ export default function AnalisisMaintenance({
             {/* Desktop Filter Row */}
             <div className="hidden flex-wrap items-center gap-2 md:flex">
               <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">Periode:</span>
+                <span className="font-semibold text-slate-500">{tr('Periode:', 'Period:')}</span>
                 <select
                   aria-label="Periode"
                   value={days}
@@ -280,7 +283,7 @@ export default function AnalisisMaintenance({
               </label>
 
               <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">Cakupan:</span>
+                <span className="font-semibold text-slate-500">{tr('Cakupan:', 'Scope:')}</span>
                 <select
                   aria-label="Cakupan Aset"
                   value={scope}
@@ -297,7 +300,7 @@ export default function AnalisisMaintenance({
               </label>
 
               <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">Mesin:</span>
+                <span className="font-semibold text-slate-500">{tr('Mesin:', 'Machine:')}</span>
                 <select
                   aria-label="Filter Mesin"
                   value={machine}
@@ -500,7 +503,7 @@ export default function AnalisisMaintenance({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      Tren Availability Harian
+                      {tr('Tren Availability Harian', 'Daily Availability Trend')}
                     </h2>
                     <p className="text-[11px] text-slate-500">
                       {SCOPE_LABELS[scope]} · {series.length} hari produksi · Basis 24 jam/mesin
@@ -645,7 +648,7 @@ export default function AnalisisMaintenance({
                 <div className={`${cardCls} lg:col-span-7`}>
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      Top 5 Mesin Downtime Terbanyak
+                      {tr('Top 5 Mesin Downtime Terbanyak', 'Top 5 Highest Downtime Machines')}
                     </h2>
                     <span className="text-[11px] font-semibold text-slate-400">
                       {SCOPE_LABELS[scope]}
@@ -761,7 +764,7 @@ export default function AnalisisMaintenance({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      Mesin Masih Stop
+                      {tr('Mesin Masih Stop', 'Currently Stopped Machines')}
                     </h2>
                     <p className="text-[11px] text-slate-500">
                       Status breakdown aktif secara real-time

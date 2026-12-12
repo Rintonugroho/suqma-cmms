@@ -1,5 +1,7 @@
 'use client';
 
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+
 import { useEffect, useMemo, useState } from 'react';
 import {
   ASSET_LIFECYCLE_STATUSES,
@@ -143,6 +145,7 @@ export default function DataMesinView({
   canEditLifecycle?: boolean;
 }) {
   const [mode, setMode] = useState<'ALL' | 'STOP'>('ALL');
+  const { tr } = useAppPreferences();
   const [scope, setScope] = useState<'ALL' | 'PRODUCTION' | 'UTILITY'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | AssetLifecycleStatus>('ALL');
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
@@ -307,7 +310,7 @@ export default function DataMesinView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari mesin, kode, grup, atau sub-equipment..."
+              placeholder={tr('Cari mesin, kode, grup, atau sub-equipment...', 'Search machine, code, group, or sub-equipment...')}
               className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
             {search && (
@@ -319,12 +322,12 @@ export default function DataMesinView({
 
           {/* Kanan: Plant Line / Scope Quick Pills + Lifecycle Select */}
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-500">Cakupan:</span>
+            <span className="text-[11px] font-semibold text-slate-500">{tr('Cakupan:', 'Scope:')}</span>
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
               {(
                 [
-                  { key: 'ALL', label: 'Semua' },
-                  { key: 'PRODUCTION', label: 'Produksi' },
+                  { key: 'ALL', label: tr('Semua', 'All') },
+                  { key: 'PRODUCTION', label: tr('Produksi', 'Production') },
                   { key: 'UTILITY', label: 'Utility' },
                 ] as const
               ).map((s) => (
@@ -438,7 +441,7 @@ export default function DataMesinView({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari mesin, kode, atau sub-unit..."
+            placeholder={tr('Cari mesin, kode, atau sub-unit...', 'Search machine, code, or sub-unit...')}
             className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           {search && (

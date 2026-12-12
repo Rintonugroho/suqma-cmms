@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { getRoleLabel } from '@/lib/roles';
 import type { SparepartSubTab } from '@/components/SparepartModule';
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
 
 export type NavSectionKey =
   | 'beranda'
@@ -21,95 +22,128 @@ export type AnalisisSubTab = 'AVAILABILITY' | 'SPK' | 'PM';
 
 interface NavItem {
   key: NavSectionKey;
-  label: string;
-  shortLabel: string;
-  description: string;
+  labelId: string;
+  labelEn: string;
+  shortId: string;
+  shortEn: string;
+  descId: string;
+  descEn: string;
   tileTone: string;
-  analisisSubItems?: Array<{ key: AnalisisSubTab; label: string }>;
-  sparepartSubItems?: Array<{ key: SparepartSubTab; label: string }>;
+  analisisSubItems?: Array<{ key: AnalisisSubTab; labelId: string; labelEn: string }>;
+  sparepartSubItems?: Array<{ key: SparepartSubTab; labelId: string; labelEn: string }>;
 }
 
 const NAV_ITEMS: NavItem[] = [
   {
     key: 'beranda',
-    label: 'Beranda',
-    shortLabel: 'Beranda',
-    description: 'Ringkasan harian & status pabrik',
+    labelId: 'Beranda',
+    labelEn: 'Home',
+    shortId: 'Beranda',
+    shortEn: 'Home',
+    descId: 'Ringkasan harian & status pabrik',
+    descEn: 'Daily summary & real-time plant status',
     tileTone: 'bg-sky-50 text-sky-700 border-sky-200',
   },
   {
     key: 'analisis',
-    label: 'Analisis Maintenance',
-    shortLabel: 'Analisis',
-    description: 'Availability, tren SPK & kepatuhan PM',
+    labelId: 'Analisis Maintenance',
+    labelEn: 'Maintenance Analytics',
+    shortId: 'Analisis',
+    shortEn: 'Analytics',
+    descId: 'Availability, MTTR/MTBF, SPK & PM',
+    descEn: 'Availability, MTTR/MTBF, WO & PM',
     tileTone: 'bg-cyan-50 text-cyan-700 border-cyan-200',
     analisisSubItems: [
-      { key: 'AVAILABILITY', label: 'Availability' },
-      { key: 'SPK', label: 'SPK' },
-      { key: 'PM', label: 'PM' },
+      { key: 'AVAILABILITY', labelId: 'Availability', labelEn: 'Availability' },
+      { key: 'SPK', labelId: 'SPK', labelEn: 'Work Orders (SPK)' },
+      { key: 'PM', labelId: 'PM', labelEn: 'Preventive (PM)' },
     ],
   },
   {
     key: 'spk',
-    label: 'Manajemen SPK',
-    shortLabel: 'SPK',
-    description: 'Work Order corrective & eksekusi',
+    labelId: 'Manajemen SPK',
+    labelEn: 'Work Orders (SPK)',
+    shortId: 'SPK',
+    shortEn: 'SPK',
+    descId: 'Work Order corrective & eksekusi',
+    descEn: 'Corrective work orders & execution',
     tileTone: 'bg-rose-50 text-rose-700 border-rose-200',
   },
   {
     key: 'pm',
-    label: 'Preventive Maintenance',
-    shortLabel: 'PM',
-    description: 'Jadwal berkala & checklist inspeksi',
+    labelId: 'Preventive Maintenance',
+    labelEn: 'Preventive Maintenance',
+    shortId: 'PM',
+    shortEn: 'PM',
+    descId: 'Jadwal berkala & checklist inspeksi',
+    descEn: 'Scheduled maintenance & checklists',
     tileTone: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
   {
     key: 'shift',
-    label: 'Jadwal Shift',
-    shortLabel: 'Shift',
-    description: 'Roster mingguan & rencana lembur OT',
+    labelId: 'Jadwal Shift',
+    labelEn: 'Shift Schedule',
+    shortId: 'Shift',
+    shortEn: 'Shift',
+    descId: 'Roster mingguan & rencana lembur OT',
+    descEn: 'Weekly roster & overtime planning',
     tileTone: 'bg-blue-50 text-blue-700 border-blue-200',
   },
   {
     key: 'sparepart',
-    label: 'Sparepart & Procurement',
-    shortLabel: 'Sparepart',
-    description: 'Katalog stok, transaksi, PP, PO & opname',
+    labelId: 'Sparepart & Procurement',
+    labelEn: 'Spareparts & Procurement',
+    shortId: 'Sparepart',
+    shortEn: 'Parts',
+    descId: 'Katalog stok, transaksi, PP, PO & opname',
+    descEn: 'Inventory, IN/OUT, PR, PO & stocktake',
     tileTone: 'bg-amber-50 text-amber-700 border-amber-200',
     sparepartSubItems: [
-      { key: 'KATALOG', label: 'Katalog & Stok' },
-      { key: 'TRANSAKSI', label: 'Masuk / Keluar' },
-      { key: 'PR', label: 'Purchase Request (PP)' },
-      { key: 'PO', label: 'Monitoring PO' },
-      { key: 'OPNAME', label: 'Stock Opname' },
+      { key: 'KATALOG', labelId: 'Katalog & Stok', labelEn: 'Catalog & Stock' },
+      { key: 'TRANSAKSI', labelId: 'Masuk / Keluar', labelEn: 'Stock IN / OUT' },
+      { key: 'PR', labelId: 'Purchase Request (PP)', labelEn: 'Purchase Request (PR)' },
+      { key: 'PO', labelId: 'Monitoring PO', labelEn: 'PO Monitoring' },
+      { key: 'OPNAME', labelId: 'Stock Opname', labelEn: 'Stock Opname' },
     ],
   },
   {
     key: 'mesin',
-    label: 'Data Mesin',
-    shortLabel: 'Mesin',
-    description: 'Hierarki aset & histori mesin',
+    labelId: 'Data Mesin',
+    labelEn: 'Equipment',
+    shortId: 'Mesin',
+    shortEn: 'Assets',
+    descId: 'Hierarki aset & kesehatan mesin',
+    descEn: 'Asset hierarchy & machine health',
     tileTone: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   },
   {
     key: 'master',
-    label: 'Master Data',
-    shortLabel: 'Master',
-    description: 'Struktur aset, teknisi & template PM',
+    labelId: 'Master Data',
+    labelEn: 'Master Data',
+    shortId: 'Master',
+    shortEn: 'Master',
+    descId: 'Struktur aset, teknisi & template PM',
+    descEn: 'Assets, personnel & PM templates',
     tileTone: 'bg-violet-50 text-violet-700 border-violet-200',
   },
   {
     key: 'laporan',
-    label: 'Laporan',
-    shortLabel: 'Laporan',
-    description: 'Serah terima shift & ekspor Excel',
+    labelId: 'Laporan',
+    labelEn: 'Reports',
+    shortId: 'Laporan',
+    shortEn: 'Reports',
+    descId: 'Serah terima shift & ekspor Excel',
+    descEn: 'Shift handover & Excel exports',
     tileTone: 'bg-teal-50 text-teal-700 border-teal-200',
   },
   {
     key: 'pengaturan',
-    label: 'Pengaturan',
-    shortLabel: 'Pengaturan',
-    description: 'Akun, peran akses & perangkat push',
+    labelId: 'Pengaturan',
+    labelEn: 'Settings',
+    shortId: 'Pengaturan',
+    shortEn: 'Settings',
+    descId: 'Akun, kata sandi & perangkat push',
+    descEn: 'Account, password & push devices',
     tileTone: 'bg-slate-100 text-slate-700 border-slate-200',
   },
 ];
@@ -263,6 +297,7 @@ export default function AppShell({
   rightHeaderSlot,
   children,
 }: AppShellProps) {
+  const { theme, toggleTheme, lang, toggleLang, tr } = useAppPreferences();
   const [openMenu, setOpenMenu] = useState<OpenMenuKey>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -296,9 +331,7 @@ export default function AppShell({
       } else {
         await document.exitFullscreen();
       }
-    } catch {
-      // Abaikan jika browser / WebView tidak mengizinkan fullscreen API
-    }
+    } catch {}
   }
 
   function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
@@ -315,7 +348,6 @@ export default function AppShell({
   const activeNav = NAV_ITEMS.find((i) => i.key === activeSection) || NAV_ITEMS[0];
   const secondaryActive = SECONDARY_DESKTOP_KEYS.includes(activeSection);
 
-  // Hitung badge lonceng sesuai alarm actionable (danger) agar tidak terkontaminasi info sekunder
   const bellActionCount = notifications
     ? notifications.filter((n) => n.tone === 'danger').reduce((acc, n) => acc + n.count, 0)
     : badgeCount + sparepartBadgeCount;
@@ -354,7 +386,7 @@ export default function AppShell({
               : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
           }`}
         >
-          <span>{item.shortLabel}</span>
+          <span>{tr(item.shortId, item.shortEn)}</span>
           {count > 0 && (
             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
               {count > 99 ? '99+' : count}
@@ -379,7 +411,7 @@ export default function AppShell({
         {item.analisisSubItems && isSubOpen && (
           <div className="absolute left-0 top-full z-40 mt-1 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
             <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Analisis Maintenance
+              {tr('Analisis Maintenance', 'Maintenance Analytics')}
             </p>
             {item.analisisSubItems.map((sub) => {
               const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
@@ -394,7 +426,7 @@ export default function AppShell({
                       : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <span>{sub.label}</span>
+                  <span>{tr(sub.labelId, sub.labelEn)}</span>
                   {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
                 </button>
               );
@@ -405,7 +437,7 @@ export default function AppShell({
         {item.sparepartSubItems && isSubOpen && (
           <div className="absolute left-0 top-full z-40 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
             <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Sparepart &amp; Procurement
+              {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
             </p>
             {item.sparepartSubItems.map((sub) => {
               const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
@@ -420,7 +452,7 @@ export default function AppShell({
                       : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <span>{sub.label}</span>
+                  <span>{tr(sub.labelId, sub.labelEn)}</span>
                   {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
                 </button>
               );
@@ -433,19 +465,18 @@ export default function AppShell({
 
   return (
     <div className="min-h-screen overflow-x-clip bg-[#F8F9FA] text-slate-900">
-      {/* ODOO-STYLE LIGHT TOP NAVBAR (BIRU SUQMA) */}
+      {/* ODOO-STYLE TOP NAVBAR (LIGHT & DARK MODE READY) */}
       <header
         ref={headerRef}
-        className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/90"
+        className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur"
       >
         <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4 lg:px-5">
           {/* LEFT: 9-Dot App Switcher + Brand + Horizontal Desktop Menu */}
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-            {/* 9-Dot App Switcher (Desktop: Popover Grid | Mobile: App Drawer) */}
             <div className="relative">
               <button
                 type="button"
-                aria-label="Buka App Switcher"
+                aria-label={tr('Buka App Switcher', 'Open App Switcher')}
                 aria-expanded={openMenu === 'apps' || openMenu === 'mobile_menu'}
                 onClick={() =>
                   setOpenMenu((prev) =>
@@ -475,13 +506,16 @@ export default function AppShell({
                 </svg>
               </button>
 
-              {/* Desktop 9-Dot App Switcher Grid */}
               {openMenu === 'apps' && (
                 <div className="absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl lg:block">
                   <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
                     <div>
-                      <p className="text-xs font-bold text-slate-900">SUQMA CMMS — Semua Modul</p>
-                      <p className="text-[11px] text-slate-500">PT Summa Makmur Persada · Cable Manufacturing Plant</p>
+                      <p className="text-xs font-bold text-slate-900">
+                        {tr('SUQMA CMMS — Semua Modul', 'SUQMA CMMS — All Modules')}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        PT Summa Makmur Persada · Cable Manufacturing Plant
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -522,10 +556,10 @@ export default function AppShell({
                           </div>
                           <div>
                             <p className={`text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
-                              {item.label}
+                              {tr(item.labelId, item.labelEn)}
                             </p>
                             <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
-                              {item.description}
+                              {tr(item.descId, item.descEn)}
                             </p>
                           </div>
                         </button>
@@ -536,7 +570,6 @@ export default function AppShell({
               )}
             </div>
 
-            {/* Brand Title */}
             <button
               type="button"
               onClick={() => chooseMenu('beranda')}
@@ -550,7 +583,7 @@ export default function AppShell({
                   SUQMA CMMS
                 </p>
                 <p className="truncate text-[10px] font-medium text-sky-700 lg:hidden">
-                  {activeNav.label}
+                  {tr(activeNav.labelId, activeNav.labelEn)}
                 </p>
               </div>
             </button>
@@ -558,20 +591,17 @@ export default function AppShell({
             <span className="mx-1 hidden h-5 w-px bg-slate-200 lg:block" aria-hidden="true" />
 
             {/* Desktop Horizontal Menu */}
-            <nav aria-label="Navigasi Utama" className="hidden items-center gap-0.5 lg:flex">
-              {/* 6 Modul Inti selalu terlihat di >= 1024px */}
+            <nav aria-label={tr('Navigasi Utama', 'Main Navigation')} className="hidden items-center gap-0.5 lg:flex">
               {NAV_ITEMS.filter((i) => PRIMARY_DESKTOP_KEYS.includes(i.key)).map((item) =>
                 renderDesktopNavItem(item)
               )}
 
-              {/* 4 Modul Sekunder tampil langsung di layar >= 1280px (xl) */}
               <div className="hidden items-center gap-0.5 xl:flex">
                 {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) =>
                   renderDesktopNavItem(item)
                 )}
               </div>
 
-              {/* Pada laptop 1024px–1279px (lg..xl), 4 modul sekunder rapi di dropdown "Lainnya" */}
               <div className="relative xl:hidden">
                 <button
                   type="button"
@@ -582,7 +612,9 @@ export default function AppShell({
                       : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                   }`}
                 >
-                  <span>{secondaryActive ? activeNav.shortLabel : 'Lainnya'}</span>
+                  <span>
+                    {secondaryActive ? tr(activeNav.shortId, activeNav.shortEn) : tr('Lainnya', 'More')}
+                  </span>
                   <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 opacity-60" aria-hidden="true">
                     <path
                       fillRule="evenodd"
@@ -607,7 +639,7 @@ export default function AppShell({
                           }`}
                         >
                           <NavIcon name={item.key} className="h-3.5 w-3.5" />
-                          <span>{item.label}</span>
+                          <span>{tr(item.labelId, item.labelEn)}</span>
                         </button>
                       );
                     })}
@@ -617,19 +649,58 @@ export default function AppShell({
             </nav>
           </div>
 
-          {/* RIGHT SYSTRAY: LiveClock + Fullscreen + Bell Popover + User Menu */}
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* RIGHT SYSTRAY: LiveClock + Lang ID/EN + Theme Light/Dark + Fullscreen + Bell + User */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             {rightHeaderSlot && (
-              <div className="hidden items-center pr-1 xl:flex">{rightHeaderSlot}</div>
+              <div className="hidden items-center pr-1 2xl:flex">{rightHeaderSlot}</div>
             )}
+
+            {/* Toggle Bahasa ID / EN */}
+            <button
+              type="button"
+              onClick={toggleLang}
+              title={tr('Ubah bahasa ke English', 'Switch language to Bahasa Indonesia')}
+              aria-label={tr('Ganti Bahasa', 'Switch Language')}
+              className="flex h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-extrabold tracking-wide text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+            >
+              {lang.toUpperCase()}
+            </button>
+
+            {/* Toggle Light Mode / Dark Mode */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={
+                theme === 'dark'
+                  ? tr('Aktifkan Light Mode', 'Switch to Light Mode')
+                  : tr('Aktifkan Dark Mode', 'Switch to Dark Mode')
+              }
+              aria-label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+            >
+              {theme === 'dark' ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 text-amber-400" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path strokeLinecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+                </svg>
+              )}
+            </button>
 
             {/* Tombol Fullscreen Desktop */}
             <button
               type="button"
               onClick={() => void toggleFullscreen()}
-              title={isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}
-              aria-label={isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}
-              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 sm:flex"
+              title={
+                isFullscreen
+                  ? tr('Keluar Layar Penuh', 'Exit Fullscreen')
+                  : tr('Mode Layar Penuh', 'Fullscreen Mode')
+              }
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 md:flex"
             >
               {isFullscreen ? (
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
@@ -642,11 +713,11 @@ export default function AppShell({
               )}
             </button>
 
-            {/* Lonceng Notifikasi + Popover Rincian */}
+            {/* Lonceng Notifikasi */}
             <div className="relative">
               <button
                 type="button"
-                aria-label="Notifikasi"
+                aria-label={tr('Notifikasi', 'Notifications')}
                 aria-expanded={openMenu === 'notif'}
                 onClick={() => {
                   if (notifications) {
@@ -679,11 +750,16 @@ export default function AppShell({
                 <div className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
                     <div>
-                      <p className="text-xs font-bold text-slate-900">Pusat Notifikasi</p>
+                      <p className="text-xs font-bold text-slate-900">
+                        {tr('Pusat Notifikasi', 'Notification Center')}
+                      </p>
                       <p className="text-[11px] text-slate-500">
                         {totalBadgePill > 0
-                          ? `${totalBadgePill} tugas perlu segera ditindaklanjuti`
-                          : 'Tidak ada alarm aktif saat ini'}
+                          ? tr(
+                              `${totalBadgePill} tugas perlu segera ditindaklanjuti`,
+                              `${totalBadgePill} tasks require immediate action`
+                            )
+                          : tr('Tidak ada alarm aktif saat ini', 'No active alerts right now')}
                       </p>
                     </div>
                     <button
@@ -691,14 +767,14 @@ export default function AppShell({
                       onClick={() => setOpenMenu(null)}
                       className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
                     >
-                      Tutup
+                      {tr('Tutup', 'Close')}
                     </button>
                   </div>
 
                   <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto p-1.5">
                     {notifications.length === 0 ? (
                       <p className="px-3 py-6 text-center text-xs text-slate-500">
-                        Semua antrean SPK &amp; pengadaan aman.
+                        {tr('Semua antrean SPK & pengadaan aman.', 'All work orders & procurement queues are clear.')}
                       </p>
                     ) : (
                       notifications.map((item) => (
@@ -736,11 +812,11 @@ export default function AppShell({
               )}
             </div>
 
-            {/* Profil Pengguna + Dropdown Keluar */}
+            {/* Profil Pengguna + Dropdown */}
             <div className="relative">
               <button
                 type="button"
-                aria-label="Menu Pengguna"
+                aria-label={tr('Menu Pengguna', 'User Menu')}
                 aria-expanded={openMenu === 'user'}
                 onClick={() => setOpenMenu((prev) => (prev === 'user' ? null : 'user'))}
                 className={`flex items-center gap-2 rounded-lg border px-1.5 py-1 transition sm:px-2 ${
@@ -786,7 +862,7 @@ export default function AppShell({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
                     >
                       <NavIcon name="shift" className="h-3.5 w-3.5 text-sky-600" />
-                      <span>Jadwal Shift Saya</span>
+                      <span>{tr('Jadwal Shift Saya', 'My Shift Schedule')}</span>
                     </button>
                     <button
                       type="button"
@@ -794,7 +870,7 @@ export default function AppShell({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
                     >
                       <NavIcon name="pengaturan" className="h-3.5 w-3.5 text-slate-500" />
-                      <span>Pengaturan Akun</span>
+                      <span>{tr('Pengaturan & Kata Sandi', 'Settings & Password')}</span>
                     </button>
                     <button
                       type="button"
@@ -807,7 +883,7 @@ export default function AppShell({
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-3.5 w-3.5" aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
                       </svg>
-                      <span>Keluar</span>
+                      <span>{tr('Keluar', 'Sign Out')}</span>
                     </button>
                   </div>
                 </div>
@@ -817,7 +893,7 @@ export default function AppShell({
         </div>
       </header>
 
-      {/* Notif Toast opsional */}
+      {/* Notif Toast */}
       {notifToast && (
         <div className="w-full px-3 pt-2.5 sm:px-5 lg:px-6">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
@@ -827,7 +903,7 @@ export default function AppShell({
               onClick={onClearNotifToast}
               className="rounded px-2 py-0.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
             >
-              Tutup
+              {tr('Tutup', 'Close')}
             </button>
           </div>
         </div>
@@ -838,20 +914,22 @@ export default function AppShell({
         {children}
       </main>
 
-      {/* MOBILE MENU SHEET (ALL MODULES + SUB-TABS) */}
+      {/* MOBILE MENU SHEET */}
       {openMenu === 'mobile_menu' && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
           <button
             type="button"
-            aria-label="Tutup menu modul"
+            aria-label={tr('Tutup menu modul', 'Close modules menu')}
             onClick={() => setOpenMenu(null)}
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
           />
-          <div className="relative z-10 max-h-[84vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-4 pb-6 pt-3 shadow-2xl">
+          <div className="relative z-10 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-4 pb-6 pt-3 shadow-2xl">
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <p className="text-sm font-extrabold text-slate-900">Semua Modul SUQMA</p>
+                <p className="text-sm font-extrabold text-slate-900">
+                  {tr('Semua Modul SUQMA', 'All SUQMA Modules')}
+                </p>
                 <p className="text-[11px] text-slate-500">
                   {userName} · {getRoleLabel(userRole)}
                 </p>
@@ -861,7 +939,27 @@ export default function AppShell({
                 onClick={() => setOpenMenu(null)}
                 className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600"
               >
-                Tutup
+                {tr('Tutup', 'Close')}
+              </button>
+            </div>
+
+            {/* Quick Preferences Bar in Mobile Sheet */}
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={toggleLang}
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
+              >
+                <span>🌐</span>
+                <span>{lang === 'id' ? 'Bahasa: Indonesia' : 'Language: English'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
+              >
+                <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
+                <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
               </button>
             </div>
 
@@ -889,9 +987,11 @@ export default function AppShell({
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className={`truncate text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
-                        {item.label}
+                        {tr(item.labelId, item.labelEn)}
                       </p>
-                      <p className="truncate text-[10px] text-slate-500">{item.shortLabel}</p>
+                      <p className="truncate text-[10px] text-slate-500">
+                        {tr(item.shortId, item.shortEn)}
+                      </p>
                     </div>
                     {count > 0 && (
                       <span className="absolute right-2 top-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
@@ -903,11 +1003,10 @@ export default function AppShell({
               })}
             </div>
 
-            {/* Akses cepat sub-tab Analisis & Sparepart */}
             <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
               <div>
                 <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Sub-Menu Analisis
+                  {tr('Sub-Menu Analisis', 'Analytics Sub-Menu')}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {NAV_ITEMS.find((i) => i.key === 'analisis')?.analisisSubItems?.map((sub) => (
@@ -921,7 +1020,7 @@ export default function AppShell({
                           : 'border-slate-200 bg-slate-50 text-slate-700'
                       }`}
                     >
-                      {sub.label}
+                      {tr(sub.labelId, sub.labelEn)}
                     </button>
                   ))}
                 </div>
@@ -929,7 +1028,7 @@ export default function AppShell({
 
               <div>
                 <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Sub-Menu Sparepart &amp; Procurement
+                  {tr('Sub-Menu Sparepart & Procurement', 'Spareparts & Procurement Sub-Menu')}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.map((sub) => (
@@ -943,7 +1042,7 @@ export default function AppShell({
                           : 'border-slate-200 bg-slate-50 text-slate-700'
                       }`}
                     >
-                      {sub.label}
+                      {tr(sub.labelId, sub.labelEn)}
                     </button>
                   ))}
                 </div>
@@ -957,25 +1056,25 @@ export default function AppShell({
                 }}
                 className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 active:bg-rose-100"
               >
-                Keluar dari Akun ({userName})
+                {tr(`Keluar dari Akun (${userName})`, `Sign Out (${userName})`)}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* MOBILE BOTTOM NAVIGATION BAR (5 TAB ERGONOMIS ALA ODOO MOBILE) */}
+      {/* MOBILE BOTTOM NAVIGATION BAR */}
       <nav
-        aria-label="Navigasi Mobile"
+        aria-label={tr('Navigasi Mobile', 'Mobile Navigation')}
         className="safe-pb fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
       >
         <div className="grid grid-cols-5 items-center">
           {(
             [
-              { key: 'beranda', label: 'Beranda' },
-              { key: 'spk', label: 'SPK' },
-              { key: 'pm', label: 'PM' },
-              { key: 'sparepart', label: 'Sparepart' },
+              { key: 'beranda', labelId: 'Beranda', labelEn: 'Home' },
+              { key: 'spk', labelId: 'SPK', labelEn: 'SPK' },
+              { key: 'pm', labelId: 'PM', labelEn: 'PM' },
+              { key: 'sparepart', labelId: 'Sparepart', labelEn: 'Parts' },
             ] as const
           ).map((tab) => {
             const isActive = activeSection === tab.key && openMenu !== 'mobile_menu';
@@ -1000,7 +1099,7 @@ export default function AppShell({
                     </span>
                   )}
                 </span>
-                <span className={isActive ? 'font-bold' : ''}>{tab.label}</span>
+                <span className={isActive ? 'font-bold' : ''}>{tr(tab.labelId, tab.labelEn)}</span>
               </button>
             );
           })}
@@ -1021,7 +1120,7 @@ export default function AppShell({
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M4 12h16M4 17h16" />
             </svg>
-            <span>Menu</span>
+            <span>{tr('Menu', 'Menu')}</span>
           </button>
         </div>
       </nav>

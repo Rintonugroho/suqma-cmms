@@ -1,5 +1,7 @@
 'use client';
 
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -165,6 +167,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   adminToolsSlot,
 }: PmWorkspaceViewProps<T>) {
   const todayIso = useMemo(() => getTodayWibIso(), []);
+  const { tr } = useAppPreferences();
   const activeDate = /^\d{4}-\d{2}-\d{2}$/.test(pmDate) ? pmDate : todayIso;
 
   const [calYm, setCalYm] = useState<string>(() => activeDate.slice(0, 7));
@@ -263,7 +266,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
                 onClick={onGeneratePmH3}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700"
               >
-                <span>+ Generate PM H-3</span>
+                <span>{tr('+ Generate PM H-3', '+ Generate PM (D-3)')}</span>
               </button>
             )}
             <div>
@@ -313,7 +316,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari mesin, kode task, tugas..."
+                placeholder={tr('Cari mesin, kode task, tugas...', 'Search machine, task code, job...')}
                 className="min-w-0 flex-1 bg-transparent text-xs focus:outline-none"
               />
               {searchQuery && (
@@ -338,7 +341,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
                 onChange={(e) => onChangePic(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
               >
-                <option value="ALL">Semua PIC Teknisi</option>
+                <option value="ALL">{tr('Semua PIC Teknisi', 'All PIC Technicians')}</option>
                 {teknisiList.map((t) => (
                   <option key={t.nama_panggilan} value={t.nama_panggilan}>
                     PIC: {t.nama_panggilan}
@@ -675,7 +678,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
             <div className="min-w-0">
               <h2 className="truncate text-sm font-extrabold text-slate-900">
-                Daftar Checklist PM
+                {tr('Daftar Checklist PM', 'PM Checklist')}
               </h2>
               <p className="text-[11px] text-slate-500">
                 {formatReadableDateId(activeDate)} · {filteredList.length} item
