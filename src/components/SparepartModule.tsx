@@ -4686,8 +4686,7 @@ export default function SparepartModule({
         }}
       />
 
-      {(allowInv || allowOut) && (
-        <button
+      <button
           type="button"
           onClick={() => {
             setScanNotice(null);
@@ -4702,7 +4701,6 @@ export default function SparepartModule({
           </svg>
           <span>Scan QR / Barcode</span>
         </button>
-      )}
 
       <BarcodeScannerModal
         open={scannerOpen}
