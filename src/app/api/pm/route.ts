@@ -23,15 +23,101 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
+    const mode = (searchParams.get('mode') || 'list').trim().toLowerCase();
     const date = searchParams.get('date') || getTodayWib();
     const daysRaw = Number(searchParams.get('days') || '1');
     const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.floor(daysRaw), 1), 7) : 1;
     const endOffset = days - 1;
     const requestedPic = searchParams.get('pic') || 'ALL';
-    const freq = searchParams.get('freq') || 'NON_HARIAN';
+    const freq = (searchParams.get('freq') || 'NON_HARIAN').trim().toUpperCase();
 
     await ensureAssetLifecycleColumns();
     const effectivePic = canViewAllCmms(user.role_akses) ? requestedPic : user.nama_panggilan;
+
+    if (mode === 'calendar') {
+      const rawMonth = (searchParams.get('month') || date.slice(0, 7)).trim();
+      const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : getTodayWib().slice(0, 7);
+      const monthStart = `${month}-01`;
+
+      const calRows = await sql`
+        SELECT
+          j.date::text AS date_str,
+          COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) <> 'open')::int AS done,
+          COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) = 'open')::int AS open_count,
+          COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) LIKE 'NG%')::int AS ng_count,
+          ARRAY_AGG(DISTINCT COALESCE(NULLIF(TRIM(j.kode_equipment), ''), LEFT(COALESCE(j.equipment, 'PM'), 12))) AS equip_codes
+        FROM jadwal_pm j
+        WHERE j.date >= ${monthStart}::date
+          AND j.date < (${monthStart}::date + INTERVAL '1 month')
+          AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
+          AND NOT EXISTS (
+            SELECT 1 FROM master_equipment_sub me
+            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
+              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          )
+          AND (
+            ${freq} = 'ALL'
+            OR ${freq} = 'SMART_UPCOMING'
+            OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
+            OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
+            OR (${freq} = 'MINGGUAN' AND LOWER(j.frequency) LIKE '%minggu%')
+            OR (${freq} = 'BULANAN' AND LOWER(j.frequency) LIKE '%bulan%')
+            OR (${freq} = 'TAHUNAN' AND LOWER(j.frequency) LIKE '%tahun%')
+          )
+        GROUP BY j.date
+        ORDER BY j.date ASC
+      `;
+
+      let nearestDate: string | null = null;
+      if (calRows.length === 0) {
+        const [nextRow, prevRow] = await Promise.all([
+          sql`
+            SELECT MIN(date)::text AS d
+            FROM jadwal_pm
+            WHERE date >= (${monthStart}::date + INTERVAL '1 month')::date
+              AND (${effectivePic} = 'ALL' OR responsible_party = ${effectivePic})
+              AND NOT EXISTS (
+                SELECT 1 FROM master_equipment_sub me
+                WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
+                  AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              )
+          `,
+          sql`
+            SELECT MAX(date)::text AS d
+            FROM jadwal_pm
+            WHERE date < ${monthStart}::date
+              AND (${effectivePic} = 'ALL' OR responsible_party = ${effectivePic})
+              AND NOT EXISTS (
+                SELECT 1 FROM master_equipment_sub me
+                WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
+                  AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              )
+          `,
+        ]);
+        nearestDate =
+          (nextRow[0]?.d ? String(nextRow[0].d).slice(0, 10) : null) ||
+          (prevRow[0]?.d ? String(prevRow[0].d).slice(0, 10) : null);
+      }
+
+      return NextResponse.json(
+        {
+          month,
+          days: calRows.map((r) => ({
+            date: String(r.date_str || '').slice(0, 10),
+            total: Number(r.total || 0),
+            done: Number(r.done || 0),
+            open: Number(r.open_count || 0),
+            ng: Number(r.ng_count || 0),
+            tags: Array.isArray(r.equip_codes)
+              ? r.equip_codes.map((x: unknown) => String(x || '')).filter(Boolean).slice(0, 3)
+              : [],
+          })),
+          nearestDate,
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
 
     const rows = await sql`
       SELECT
@@ -59,6 +145,9 @@ export async function GET(req: NextRequest) {
           OR (${freq} = 'SMART_UPCOMING' AND (j.date = ${date}::date OR LOWER(j.frequency) <> 'harian'))
           OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
           OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
+          OR (${freq} = 'MINGGUAN' AND LOWER(j.frequency) LIKE '%minggu%')
+          OR (${freq} = 'BULANAN' AND LOWER(j.frequency) LIKE '%bulan%')
+          OR (${freq} = 'TAHUNAN' AND LOWER(j.frequency) LIKE '%tahun%')
         )
       ORDER BY
         j.date ASC,

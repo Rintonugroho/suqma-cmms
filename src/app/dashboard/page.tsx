@@ -15,6 +15,7 @@ import DataMesinView from '@/components/DataMesinView';
 import MasterDataView from '@/components/MasterDataView';
 import ShiftScheduleView from '@/components/ShiftScheduleView';
 import SpkWorkspaceView from '@/components/SpkWorkspaceView';
+import PmWorkspaceView from '@/components/PmWorkspaceView';
 import LaporanView from '@/components/LaporanView';
 import PengaturanView from '@/components/PengaturanView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
@@ -1569,269 +1570,133 @@ export default function DashboardPage() {
           />
         )}
         {activeSection === 'pm' && (
-          <>
-            {pmList.length === 0 && !loadingData && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
-                <span>
-                  Belum ada jadwal pada periode ini.
-                  {pmNearestDate ? ` Jadwal terdekat tersedia pada ${pmNearestDate}.` : ''}
-                </span>
-                {pmNearestDate && (
+          <PmWorkspaceView
+            pmDate={pmDate}
+            onChangeDate={setPmDate}
+            pmPic={pmPic}
+            onChangePic={setPmPic}
+            pmFreq={pmFreq}
+            onChangeFreq={setPmFreq}
+            pmList={pmList}
+            nearestDate={pmNearestDate}
+            loading={loadingData}
+            isAdmin={isCmmsAdmin(currentUser.role_akses)}
+            canExecute={canExecSpk}
+            userNickname={currentUser.nama_panggilan}
+            teknisiList={teknisiList}
+            onCheckPm={handlePmCheck}
+            onReassignSingle={handleReassignSinglePm}
+            onGeneratePmH3={triggerGeneratePmH3}
+            getConditionVisual={getMachineConditionVisual}
+            getDayInfo={getPmDayInfo}
+            renderPredictive={(pm) => (
+              <div className="mt-1.5 space-y-2">
+                {String(pm.status || '').toLowerCase() === 'open' ? (
+                  <PmNumericInput
+                    task={pm}
+                    value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
+                    onChange={(val) =>
+                      setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
+                    }
+                  />
+                ) : (
+                  pm.nilai_aktual !== null &&
+                  pm.nilai_aktual !== undefined && (
+                    <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                      <span>
+                        Aktual: {pm.nilai_aktual} {pm.satuan_aktual || pm.satuan_ukur || ''}
+                      </span>
+                      {pm.hasil_eval && (
+                        <span
+                          className={
+                            pm.hasil_eval === 'NG'
+                              ? 'text-red-600'
+                              : pm.hasil_eval === 'WARNING'
+                                ? 'text-amber-600'
+                                : 'text-emerald-600'
+                          }
+                        >
+                          ({pm.hasil_eval})
+                        </span>
+                      )}
+                    </div>
+                  )
+                )}
+                <div>
                   <button
                     type="button"
-                    onClick={() => setPmDate(pmNearestDate)}
-                    className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                    onClick={() => setTrendKodeTask(pm.kode_task)}
+                    className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-50"
                   >
-                    Menuju Periode Terdekat (${pmNearestDate})
-                  </button>
-                )}
-              </div>
-            )}
-            {isCmmsAdmin(currentUser.role_akses) && (
-              <form
-                onSubmit={handleReassignEquipmentPm}
-                className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm"
-              >
-                <p className="text-xs font-bold text-indigo-900">
-                  Update Alokasi PIC PM per Mesin (Khusus Admin — Berlaku ke Master Task List &amp; Jadwal Open)
-                </p>
-                <div className="mt-2 flex flex-wrap items-end gap-2">
-                  <div className="min-w-[200px] flex-1">
-                    <label className="block text-[11px] font-semibold text-slate-600">Pilih Mesin</label>
-                    <select
-                      required
-                      value={reassignEquip}
-                      onChange={(e) => setReassignEquip(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                    >
-                      <option value="">-- Pilih Equipment --</option>
-                      {uniqueEquipments.map((eq) => (
-                        <option key={eq.kode_equipment} value={eq.kode_equipment}>
-                          [{eq.kode_equipment}] {eq.equipment}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="min-w-[160px]">
-                    <label className="block text-[11px] font-semibold text-slate-600">Teknisi PIC Baru</label>
-                    <select
-                      required
-                      value={reassignPic}
-                      onChange={(e) => setReassignPic(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                    >
-                      <option value="">-- Pilih Teknisi --</option>
-                      {teknisiList.map((t) => (
-                        <option key={t.nama_panggilan} value={t.nama_panggilan}>
-                          {t.nama_panggilan}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={reassignBusy}
-                    className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:bg-slate-400"
-                  >
-                    {reassignBusy ? 'Memproses...' : 'Update PIC Mesin'}
+                    Lihat Tren
                   </button>
                 </div>
-              </form>
+              </div>
             )}
-
-            {isCmmsAdmin(currentUser.role_akses) && (
-              <PmExcelImporter
-                onImported={(firstDate) => {
-                  if (firstDate) setPmDate(firstDate);
-                  loadPm();
-                }}
-                onBanner={(msg) => setBanner(msg)}
-              />
-            )}
-
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Tanggal Jadwal PM</label>
-                  <input
-                    type="date"
-                    value={pmDate}
-                    onChange={(e) => setPmDate(e.target.value)}
-                    className="mt-1 rounded-lg border border-slate-300 p-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Teknisi PIC</label>
-                  {isCmmsAdmin(currentUser.role_akses) ? (
-                    <select
-                      value={pmPic}
-                      onChange={(e) => setPmPic(e.target.value)}
-                      className="mt-1 rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                    >
-                      <option value="ALL">Semua Teknisi</option>
-                      {teknisiList.map((t) => (
-                        <option key={t.nama_panggilan} value={t.nama_panggilan}>
-                          {t.nama_panggilan}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div className="mt-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900">
-                      {currentUser.nama_panggilan} (Tugas Anda)
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Filter Siklus</label>
-                  <select
-                    value={pmFreq}
-                    onChange={(e) => setPmFreq(e.target.value)}
-                    className="mt-1 rounded-lg border border-slate-300 bg-white p-2 text-xs"
+            adminToolsSlot={
+              isCmmsAdmin(currentUser.role_akses) ? (
+                <>
+                  <form
+                    onSubmit={handleReassignEquipmentPm}
+                    className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5"
                   >
-                    <option value="NON_HARIAN">Non-Harian (Mingguan–2 Tahunan)</option>
-                    <option value="HARIAN">Harian Saja</option>
-                    <option value="ALL">Semua Frekuensi</option>
-                  </select>
-                </div>
-              </div>
-
-              {isCmmsAdmin(currentUser.role_akses) && (
-                <button
-                  onClick={triggerGeneratePmH3}
-                  className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
-                >
-                  Terbitkan SPK PM Tanggal Ini
-                </button>
-              )}
-            </div>
-
-            {loadingData ? (
-              <p className="p-6 text-center text-sm text-slate-500">Memuat jadwal PM...</p>
-            ) : pmList.length === 0 ? (
-              <div className="rounded-xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-                Tidak ada jadwal PM pada tanggal dan filter tersebut.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {pmList
-                  .map((pm) => ({
-                    pm,
-                    cond: getMachineConditionVisual(pm.kondisi_mesin),
-                    dayInfo: getPmDayInfo(pm.date, pmDate),
-                  }))
-                  .map(({ pm, cond, dayInfo }) => (
-                  <div key={pm.id_jadwal} className={`rounded-xl border p-4 shadow-sm ${cond.cardClass}`}>
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${dayInfo.badgeClass}`}>
-                            {dayInfo.dayLabel} • {dayInfo.formattedDate}
-                          </span>
-                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${cond.badgeClass}`}>
-                            {cond.label}
-                          </span>
-                          <span className="rounded bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">
-                            {pm.frequency}
-                          </span>
-                        </div>
-                        <span className="text-xs font-semibold text-slate-600">
-                          {pm.kode_task} • PIC: <b>{pm.responsible_party}</b>
-                        </span>
-                        <h4 className="mt-1 text-sm font-bold">
-                          {pm.equipment} &rarr; {pm.sub_equipment}
-                        </h4>
-                        <p className="mt-1 text-xs text-slate-800">{pm.maintenance_task}</p>
-                        {pm.kriteria_standar && (
-                          <p className="mt-1 text-xs text-slate-500">
-                            <b>Standar:</b> {pm.kriteria_standar}
-                          </p>
-                        )}
-                {pm.is_predictive && (
-                  <div className="mt-2 space-y-2">
-                    {String(pm.status || '').toLowerCase() === 'open' ? (
-                      <PmNumericInput
-                        task={pm}
-                        value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
-                        onChange={(val) =>
-                          setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
-                        }
-                      />
-                    ) : (
-                      pm.nilai_aktual !== null &&
-                      pm.nilai_aktual !== undefined && (
-                        <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          <span>
-                            Aktual: {pm.nilai_aktual} {pm.satuan_aktual || pm.satuan_ukur || ''}
-                          </span>
-                          {pm.hasil_eval && (
-                            <span
-                              className={
-                                pm.hasil_eval === 'NG'
-                                  ? 'text-red-600'
-                                  : pm.hasil_eval === 'WARNING'
-                                    ? 'text-amber-600'
-                                    : 'text-emerald-600'
-                              }
-                            >
-                              ({pm.hasil_eval})
-                            </span>
-                          )}
-                        </div>
-                      )
-                    )}
-                    <div>
+                    <p className="text-xs font-bold text-indigo-900">
+                      Update Alokasi PIC PM per Mesin (Berlaku ke Master Task List &amp; Jadwal Open)
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-end gap-2">
+                      <div className="min-w-[200px] flex-1">
+                        <label className="block text-[11px] font-semibold text-slate-600">Pilih Mesin</label>
+                        <select
+                          required
+                          value={reassignEquip}
+                          onChange={(e) => setReassignEquip(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                        >
+                          <option value="">-- Pilih Equipment --</option>
+                          {uniqueEquipments.map((eq) => (
+                            <option key={eq.kode_equipment} value={eq.kode_equipment}>
+                              [{eq.kode_equipment}] {eq.equipment}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="min-w-[160px]">
+                        <label className="block text-[11px] font-semibold text-slate-600">Teknisi PIC Baru</label>
+                        <select
+                          required
+                          value={reassignPic}
+                          onChange={(e) => setReassignPic(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                        >
+                          <option value="">-- Pilih Teknisi --</option>
+                          {teknisiList.map((t) => (
+                            <option key={t.nama_panggilan} value={t.nama_panggilan}>
+                              {t.nama_panggilan}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <button
-                        type="button"
-                        onClick={() => setTrendKodeTask(pm.kode_task)}
-                        className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-50"
+                        type="submit"
+                        disabled={reassignBusy}
+                        className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:bg-slate-400"
                       >
-                        Lihat Tren
+                        {reassignBusy ? 'Memproses...' : 'Update PIC Mesin'}
                       </button>
                     </div>
-                  </div>
-                )}
-                      </div>
+                  </form>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isCmmsAdmin(currentUser.role_akses) && pm.status === 'Open' && (
-                          <button
-                            onClick={() => handleReassignSinglePm(pm)}
-                            className="rounded-lg border border-indigo-300 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-50"
-                          >
-                            Ganti PIC
-                          </button>
-                        )}
-                        {pm.status === 'Closed' ? (
-                          <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
-                            OK (Selesai)
-                          </span>
-                        ) : pm.status.startsWith('NG') ? (
-                          <span className="rounded-lg bg-red-100 px-3 py-1.5 text-xs font-bold text-red-800">
-                            {pm.status}
-                          </span>
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => handlePmCheck(pm, 'OK')}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                            >
-                              &#10003; OK
-                            </button>
-                            <button
-                              onClick={() => handlePmCheck(pm, 'NG')}
-                              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
-                            >
-                              &#10005; NG
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
+                  <PmExcelImporter
+                    onImported={(firstDate) => {
+                      if (firstDate) setPmDate(firstDate);
+                      loadPm();
+                    }}
+                    onBanner={(msg) => setBanner(msg)}
+                  />
+                </>
+              ) : undefined
+            }
+          />
         )}
 
         {activeSection === 'pengaturan' && (
