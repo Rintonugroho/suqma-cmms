@@ -5,6 +5,7 @@ import BarcodeScannerModal from '@/components/BarcodeScannerModal';
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
 
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { canApprovePp,
   canCheckPp,
   canCreatePp,
@@ -1003,6 +1004,10 @@ export default function SparepartModule({
     setTxPartSuggestions([]);
   }
 
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -4703,21 +4708,25 @@ export default function SparepartModule({
         }}
       />
 
-      <button
-          type="button"
-          onClick={() => {
-            setScanNotice(null);
-            setScannerOpen(true);
-          }}
-          aria-label="Scan QR Code atau Barcode Sparepart"
-          className="fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-xl ring-4 ring-white/85 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
-            <path strokeLinecap="round" d="M7 12h10" />
-          </svg>
-          <span>Scan QR / Barcode</span>
-        </button>
+      {portalReady &&
+        createPortal(
+          <button
+            type="button"
+            onClick={() => {
+              setScanNotice(null);
+              setScannerOpen(true);
+            }}
+            aria-label="Scan QR Code atau Barcode Sparepart"
+            className="fixed bottom-24 right-4 z-50 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+              <path strokeLinecap="round" d="M7 12h10" />
+            </svg>
+            <span>Scan QR / Barcode</span>
+          </button>,
+          document.body
+        )}
 
       <BarcodeScannerModal
         open={scannerOpen}
