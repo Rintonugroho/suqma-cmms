@@ -127,6 +127,10 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT
           id_teknisi,
+          CASE WHEN ${isCmmsAdmin(user.role_akses)}::boolean
+            THEN NULLIF(BTRIM(nik), '')
+            ELSE NULL
+          END AS shift_nik,
           nama_karyawan,
           nama_panggilan,
           COALESCE(jabatan_role, '') AS jabatan_role,
@@ -208,6 +212,9 @@ export async function GET(req: NextRequest) {
         suggested_doc_no: buildShiftDocNo(weekStart),
         schedule,
         personnel: personnelRows.map((p) => ({
+          employeeNik: isCmmsAdmin(user.role_akses)
+            ? String(p.shift_nik ?? '').trim()
+            : '',
           id_teknisi: Number(p.id_teknisi),
           nama_karyawan: String(p.nama_karyawan),
           nama_panggilan: String(p.nama_panggilan),

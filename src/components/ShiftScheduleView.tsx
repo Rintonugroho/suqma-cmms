@@ -29,6 +29,7 @@ interface ShiftUser {
 }
 
 interface PersonnelRow {
+  employeeNik?: string;
   id_teknisi: number;
   nama_karyawan: string;
   nama_panggilan: string;
@@ -767,6 +768,12 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
 
         return `<tr>
           <td style="text-align:center;">${idx + 1}</td>
+          <td style="text-align:center;
+                     font-weight:600;
+                     max-width:88px;
+                     overflow-wrap:anywhere;">
+            ${escHtml(p.employeeNik || '-')}
+          </td>
           <td style="font-weight:600;">${escHtml(p.nama_karyawan)}</td>
           <td>${escHtml(p.seksi_line)}</td>
           ${cols}
@@ -795,7 +802,7 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
             ? `${analytics.totalOtHours}j`
             : String(analytics.daily.reduce((a, b) => a + b[k], 0));
         return `<tr>
-          <td colspan="3" style="font-weight:700;background:${bg};">${label}</td>
+          <td colspan="4" style="font-weight:700;background:${bg};">${label}</td>
           ${tds}
           <td style="text-align:center;font-weight:700;background:${bg};">${lastVal}</td>
         </tr>`;
@@ -891,6 +898,48 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
     .sig-name { font-weight: 700; font-size: 9.5px; }
     .sig-date { font-size: 8.5px; color: #475569; margin-top: 2px; }
     @media print { .no-print { display: none; } }
+
+    .hdr {
+      align-items:center;
+      gap:12px;
+    }
+
+    .hdr > img {
+      flex:none;
+      width:146px;
+      height:auto;
+      object-fit:contain;
+    }
+
+    .hdr > img + div {
+      flex:1;
+      min-width:0;
+    }
+
+    .hdr h1 {
+      font-size:13px;
+      line-height:1.25;
+    }
+
+    .hdr .meta {
+      flex-shrink:0;
+    }
+
+    @media print {
+      .tbl th {
+        color:#16334b;
+        background:#edf5fb;
+      }
+
+      .hdr {
+        break-inside:avoid;
+      }
+
+      .tbl tr {
+        break-inside:avoid;
+      }
+    }
+
   </style>
 </head>
 <body>
@@ -899,6 +948,13 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
   </div>
 
   <div class="hdr">
+    <img
+      src="${escHtml(window.location.origin)}/suqma-shift.svg"
+      alt="SUQMA Cable"
+      width="146"
+      height="27"
+      loading="eager"
+    />
     <div>
       <h1>PT SUMMA MAKMUR PERSADA — JADWAL SHIFT &amp; OVERTIME MAINTENANCE</h1>
       <p>Periode: <strong>${escHtml(formatFullDateId(payload.week_start))}</strong> s/d <strong>${escHtml(formatFullDateId(payload.week_end))}</strong></p>
@@ -913,6 +969,7 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
     <thead>
       <tr>
         <th style="width:26px;">No</th>
+        <th style="width:88px;">ID Karyawan</th>
         <th style="width:165px;">Nama Personel</th>
         <th style="width:100px;">Seksi</th>
         ${dates.map((d, i) => `<th>${DAY_SHORT_ID[i]}<br/>${formatShortDateId(d)}</th>`).join('')}
