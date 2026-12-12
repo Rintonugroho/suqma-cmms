@@ -2694,7 +2694,24 @@ export default function SparepartModule({
               className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">Catat Transaksi Barang</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">Catat Transaksi Barang</h2>
+                  <button
+                    type="button"
+                    data-testid="btn-scan-header"
+                    onClick={() => {
+                      setScanNotice(null);
+                      setScannerOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-sky-700 active:scale-95"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+                      <path strokeLinecap="round" d="M7 12h10" />
+                    </svg>
+                    <span>Scan QR / Barcode</span>
+                  </button>
+                </div>
                 <div className="flex gap-1.5">
                   {allowOut && (
                     <button
@@ -4693,7 +4710,7 @@ export default function SparepartModule({
             setScannerOpen(true);
           }}
           aria-label="Scan QR Code atau Barcode Sparepart"
-          className="fixed bottom-24 right-4 z-30 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-xl ring-4 ring-white/85 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
+          className="fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-xl ring-4 ring-white/85 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
