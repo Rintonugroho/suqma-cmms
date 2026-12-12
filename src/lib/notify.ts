@@ -1,3 +1,7 @@
+function isNotificationsDisabled(): boolean {
+  return String(process.env.DISABLE_NOTIFICATIONS || '').trim().toLowerCase() === 'true';
+}
+
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging, type SendResponse } from 'firebase-admin/messaging';
 import { sql } from '@/lib/db';
@@ -42,6 +46,7 @@ function getFirebaseMessaging() {
 }
 
 export async function sendRolePushNotification(opts: RolePushOptions): Promise<boolean> {
+  if (isNotificationsDisabled()) return false;
   try {
     const messaging = getFirebaseMessaging();
     if (!messaging) return false;
@@ -246,6 +251,7 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
 
 // Send absolute snapshots. Each device accepts only its current user and newest revision.
 export async function syncSpkBadges(spk?: SpkNotifyPayload): Promise<boolean> {
+  if (isNotificationsDisabled()) return false;
   try {
     const messaging = getFirebaseMessaging();
     if (!messaging) return false;
@@ -336,6 +342,7 @@ export async function syncSpkBadges(spk?: SpkNotifyPayload): Promise<boolean> {
 }
 
 export async function notifyNewSpk(spk: SpkNotifyPayload): Promise<boolean> {
+  if (isNotificationsDisabled()) return false;
   const [emailRes, pushRes, badgeRes] = await Promise.allSettled([
     sendEmailWebhook(spk),
     sendNativePush(spk),

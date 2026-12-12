@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
-import { ensureUserSchema, getSessionUser, hashPassword, verifyPassword } from '@/lib/auth';
+import {
+  ensureUserSchema,
+  getSessionUser,
+  hashPassword,
+  SESSION_COOKIE,
+  signSession,
+  verifyPassword,
+} from '@/lib/auth';
 import { ensurePasswordResetSchema } from '@/lib/passwordReset';
 
 export async function POST(req: NextRequest) {
@@ -40,13 +47,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Password saat ini salah.' }, { status: 400 });
     }
 
-    await sql`
+    const updated = await sql`
       UPDATE master_teknisi
-      SET password_hash = ${hashPassword(newPassword)}
+      SET
+        password_hash = ${hashPassword(newPassword)},
+        session_version = COALESCE(session_version, 1) + 1
       WHERE id_teknisi = ${user.id_teknisi}
+      RETURNING session_version
     `;
+    const nextVersion = Number(updated[0]?.session_version ?? (user.session_version ?? 1) + 1);
 
-    // Tutup permintaan reset PENDING bila ada
     await sql`
       UPDATE password_reset_requests
       SET status = 'CANCELLED', reviewed_at = NOW(), reviewed_by = 'SELF_CHANGED'
@@ -54,10 +64,22 @@ export async function POST(req: NextRequest) {
         AND status = 'PENDING'
     `;
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       success: true,
-      message: 'Password akun Anda berhasil diperbarui.',
+      message: 'Password akun Anda berhasil diperbarui. Sesi pada perangkat lain telah keluar otomatis.',
     });
+    res.cookies.set(
+      SESSION_COOKIE,
+      signSession({ ...user, session_version: nextVersion }),
+      {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 7 * 24 * 60 * 60,
+      }
+    );
+    return res;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal mengubah password';
     return NextResponse.json({ error: message }, { status: 500 });

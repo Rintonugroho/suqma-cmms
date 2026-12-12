@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import { sql } from '@/lib/db';
 
 let lifecycleReadyPromise: Promise<void> | null = null;
@@ -18,6 +19,7 @@ export async function ensureAssetLifecycleColumns(): Promise<void> {
         ON master_equipment_sub(status_aset, kode_equipment)
       `;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       lifecycleReadyPromise = null;
       throw err;
     });

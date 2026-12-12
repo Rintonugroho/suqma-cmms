@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { sql } from '@/lib/db';
+import { runSafeDdl } from '@/lib/ddlSafe';
 import { normalizeRole, type UserRole } from '@/lib/roles';
 
 export const SESSION_COOKIE = 'suqma_session';
@@ -16,6 +17,7 @@ export interface SessionUser {
   is_field_technician?: boolean;
   is_system_admin?: boolean;
   avatar_url?: string | null;
+  session_version?: number;
 }
 
 let userSchemaReadyPromise: Promise<void> | null = null;
@@ -23,14 +25,39 @@ let userSchemaReadyPromise: Promise<void> | null = null;
 export async function ensureUserSchema(): Promise<void> {
   if (!userSchemaReadyPromise) {
     userSchemaReadyPromise = (async () => {
-      await sql`
-        ALTER TABLE master_teknisi
-          ADD COLUMN IF NOT EXISTS email VARCHAR(120),
-          ADD COLUMN IF NOT EXISTS departemen VARCHAR(50) DEFAULT 'Maintenance',
-          ADD COLUMN IF NOT EXISTS is_field_technician BOOLEAN DEFAULT TRUE,
-          ADD COLUMN IF NOT EXISTS is_system_admin BOOLEAN NOT NULL DEFAULT FALSE,
-          ADD COLUMN IF NOT EXISTS avatar_url TEXT
+      const colRows = await sql`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'master_teknisi'
+          AND column_name IN (
+            'email', 'departemen', 'is_field_technician',
+            'is_system_admin', 'avatar_url', 'session_version'
+          )
       `;
+      const existing = new Set(colRows.map((r) => String(r.column_name)));
+      const missingCols =
+        !existing.has('email') ||
+        !existing.has('departemen') ||
+        !existing.has('is_field_technician') ||
+        !existing.has('is_system_admin') ||
+        !existing.has('avatar_url') ||
+        !existing.has('session_version');
+
+      if (missingCols) {
+        await runSafeDdl(async () => {
+          await sql`
+            ALTER TABLE master_teknisi
+              ADD COLUMN IF NOT EXISTS email VARCHAR(120),
+              ADD COLUMN IF NOT EXISTS departemen VARCHAR(50) DEFAULT 'Maintenance',
+              ADD COLUMN IF NOT EXISTS is_field_technician BOOLEAN DEFAULT TRUE,
+              ADD COLUMN IF NOT EXISTS is_system_admin BOOLEAN NOT NULL DEFAULT FALSE,
+              ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+              ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1
+          `;
+        });
+      }
+
       await sql`
         UPDATE master_teknisi
         SET is_system_admin = TRUE
@@ -69,11 +96,11 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 export function signSession(user: SessionUser): string {
-  // Jangan masukkan avatar_url (base64) ke cookie sesi agar ukuran cookie tetap kecil
   const { avatar_url: _omitAvatar, ...cookieUser } = user;
   void _omitAvatar;
   const payload = {
     ...cookieUser,
+    session_version: Number(cookieUser.session_version ?? 1),
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
   };
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -98,6 +125,7 @@ export function verifySessionToken(token: string): (SessionUser & { exp: number 
       ...parsed,
       role_akses: normalizeRole(parsed.role_akses),
       is_system_admin: Boolean(parsed.is_system_admin),
+      session_version: Number(parsed.session_version ?? 1),
     };
   } catch {
     return null;
@@ -125,13 +153,20 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       COALESCE(departemen, 'Maintenance') AS departemen,
       COALESCE(is_field_technician, TRUE) AS is_field_technician,
       COALESCE(is_system_admin, FALSE) AS is_system_admin,
-      avatar_url
+      avatar_url,
+      COALESCE(session_version, 1) AS session_version
     FROM master_teknisi
     WHERE id_teknisi = ${payload.id_teknisi}
     LIMIT 1
   `;
   const row = rows[0];
   if (!row || row.status_akun !== 'ACTIVE' || !row.username) return null;
+
+  const dbSessionVersion = Number(row.session_version ?? 1);
+  const tokenSessionVersion = Number(payload.session_version ?? 1);
+  if (tokenSessionVersion !== dbSessionVersion) {
+    return null;
+  }
 
   return {
     id_teknisi: Number(row.id_teknisi),
@@ -144,5 +179,6 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     is_field_technician: Boolean(row.is_field_technician),
     is_system_admin: Boolean(row.is_system_admin),
     avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+    session_version: dbSessionVersion,
   };
 }

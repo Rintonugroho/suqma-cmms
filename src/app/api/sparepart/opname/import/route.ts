@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
@@ -13,6 +14,7 @@ async function ensureBatchCol(): Promise<void> {
     batchColPromise = (async () => {
       await sql`ALTER TABLE stock_opname_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(60), ADD COLUMN IF NOT EXISTS captured_at TIMESTAMPTZ DEFAULT NOW()`;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       batchColPromise = null;
       throw err;
     });

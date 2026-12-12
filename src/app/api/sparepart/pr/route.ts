@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -34,6 +35,7 @@ async function ensurePrExtraCols(): Promise<void> {
           ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200)
       `;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       prExtraColsReadyPromise = null;
       throw err;
     });
