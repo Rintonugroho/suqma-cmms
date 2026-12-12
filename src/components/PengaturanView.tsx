@@ -213,21 +213,36 @@ export default function PengaturanView({
 
           <div className="flex flex-wrap items-center gap-2">
             <label
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 ${
                 avatarBusy ? 'pointer-events-none opacity-60' : ''
               }`}
             >
-              <span>📷</span>
+              <span>📁</span>
               <span>
                 {avatarBusy
                   ? tr('Mengunggah…', 'Uploading…')
-                  : userAvatarUrl
-                    ? tr('Ganti Foto Profil', 'Change Photo')
-                    : tr('Upload Foto Profil', 'Upload Profile Photo')}
+                  : tr('Upload dari File', 'Upload File')}
               </span>
               <input
                 type="file"
                 accept="image/*"
+                disabled={avatarBusy}
+                onChange={(e) => void handleSelectAvatar(e)}
+                className="hidden"
+              />
+            </label>
+
+            <label
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800 shadow-xs transition hover:bg-sky-100 ${
+                avatarBusy ? 'pointer-events-none opacity-60' : ''
+              }`}
+            >
+              <span>📷</span>
+              <span>{tr('Ambil dari Kamera', 'Take Photo')}</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="user"
                 disabled={avatarBusy}
                 onChange={(e) => void handleSelectAvatar(e)}
                 className="hidden"
