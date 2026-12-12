@@ -190,10 +190,7 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
       JOIN master_teknisi m ON m.id_teknisi = d.id_teknisi
       WHERE m.status_akun = 'ACTIVE'
         AND d.platform IS DISTINCT FROM 'android-spk-v2'
-        AND (
-          UPPER(TRIM(COALESCE(m.role_akses, 'TEKNISI'))) IN ('STAFF_SUPERVISOR', 'SUPERVISOR', 'MGR_MAINTENANCE', 'ADMIN')
-          OR (${isBreakdown} = TRUE AND UPPER(TRIM(COALESCE(m.role_akses, 'TEKNISI'))) = 'TEKNISI')
-        )
+        AND UPPER(TRIM(COALESCE(m.role_akses, 'TEKNISI'))) IN ('STAFF_SUPERVISOR', 'SUPERVISOR', 'MGR_MAINTENANCE', 'ADMIN', 'TEKNISI')
     `;
     const tokens = tokenRows.map((r) => String(r.fcm_token)).filter(Boolean);
     if (tokens.length === 0) return false;
@@ -283,7 +280,7 @@ export async function syncSpkBadges(spk?: SpkNotifyPayload): Promise<boolean> {
         } else if (DISPATCHER_ROLES.has(badge.role)) {
           relevant = true;
         } else if (badge.role === 'TEKNISI') {
-          relevant = breakdown;
+          relevant = true;
         }
       }
 

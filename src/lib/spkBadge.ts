@@ -10,6 +10,7 @@ export interface SpkBadgeRecord {
   unassignedOpen: number;
   mineOpen: number;
   breakdownUnassignedOpen: number;
+  allOpen: number;
   revision: string;
 }
 
@@ -25,6 +26,7 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
       counts.unassigned_open,
       counts.mine_open,
       counts.breakdown_unassigned_open,
+      counts.all_open,
       (extract(epoch FROM statement_timestamp()) * 1000000)::bigint::text AS revision
     FROM master_teknisi m
     CROSS JOIN LATERAL (
@@ -53,15 +55,10 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
       )
       SELECT
         CASE
-          WHEN rf.is_dispatcher THEN
+          WHEN rf.is_dispatcher OR rf.is_tech THEN
             COUNT(*) FILTER (
               WHERE sc.st = 'OPEN'
                 AND ((sc.is_unassigned AND sc.jenis <> 'PREVENTIVE') OR sc.is_mine)
-            )::int
-          WHEN rf.is_tech THEN
-            COUNT(*) FILTER (
-              WHERE sc.st = 'OPEN'
-                AND (sc.is_mine OR (sc.is_unassigned AND sc.jenis <> 'PREVENTIVE' AND sc.is_breakdown))
             )::int
           ELSE 0
         END AS open,
@@ -79,7 +76,7 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
           ELSE 0
         END AS pending,
         CASE
-          WHEN rf.is_dispatcher THEN
+          WHEN rf.is_dispatcher OR rf.is_tech THEN
             COUNT(*) FILTER (
               WHERE sc.st = 'OPEN' AND sc.is_unassigned AND sc.jenis <> 'PREVENTIVE'
             )::int
@@ -96,7 +93,12 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
               WHERE sc.st = 'OPEN' AND sc.is_unassigned AND sc.jenis <> 'PREVENTIVE' AND sc.is_breakdown
             )::int
           ELSE 0
-        END AS breakdown_unassigned_open
+        END AS breakdown_unassigned_open,
+        CASE
+          WHEN rf.is_dispatcher OR rf.is_tech THEN
+            COUNT(*) FILTER (WHERE sc.st = 'OPEN')::int
+          ELSE 0
+        END AS all_open
       FROM role_flags rf
       LEFT JOIN scoped sc ON TRUE
       GROUP BY rf.is_dispatcher, rf.is_tech
@@ -121,6 +123,7 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
     unassignedOpen: Number(r.unassigned_open ?? 0),
     mineOpen: Number(r.mine_open ?? 0),
     breakdownUnassignedOpen: Number(r.breakdown_unassigned_open ?? 0),
+    allOpen: Number(r.all_open ?? 0),
     revision: String(r.revision),
   }));
 }

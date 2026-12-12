@@ -1,5 +1,4 @@
 import { wibInstant, shiftWib, downtimeMinutes } from '@/lib/spk-time';
-import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -19,22 +18,22 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const status = searchParams.get('status') || 'ALL';
-    const scope = searchParams.get('scope') || (canViewAllCmms(user.role_akses) ? 'ALL' : 'MINE');
+    const status = (searchParams.get('status') || 'ALL').trim().toUpperCase();
+    const scope = (searchParams.get('scope') || 'ALL').trim().toUpperCase();
     const fromDate = parseDateParam(searchParams.get('from'));
     const toDate = parseDateParam(searchParams.get('to'));
 
     let rows;
 
-    if (canViewAllCmms(user.role_akses) && scope === 'ALL') {
+    if (scope === 'ALL') {
       rows = await sql`
         SELECT *, xmin::text AS version
         FROM spk_corrective
-        WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+        WHERE (${status} = 'ALL' OR UPPER(TRIM(status)) = ${status})
           AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
           AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
         ORDER BY
-          CASE UPPER(status)
+          CASE UPPER(TRIM(status))
             WHEN 'OPEN' THEN 1
             WHEN 'IN PROGRESS' THEN 2
             WHEN 'PENDING PART' THEN 3
@@ -47,28 +46,39 @@ export async function GET(req: NextRequest) {
       rows = await sql`
         SELECT *, xmin::text AS version
         FROM spk_corrective
-        WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+        WHERE (${status} = 'ALL' OR UPPER(TRIM(status)) = ${status})
           AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
           AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND (teknisi IS NULL OR TRIM(teknisi) = '')
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
-        ORDER BY no_spk DESC
+        ORDER BY
+          CASE UPPER(TRIM(status))
+            WHEN 'OPEN' THEN 1
+            WHEN 'IN PROGRESS' THEN 2
+            WHEN 'PENDING PART' THEN 3
+            ELSE 4
+          END,
+          no_spk DESC
         LIMIT 200
       `;
     } else {
       rows = await sql`
         SELECT *, xmin::text AS version
         FROM spk_corrective
-        WHERE (${status} = 'ALL' OR UPPER(status) = UPPER(${status}))
+        WHERE (${status} = 'ALL' OR UPPER(TRIM(status)) = ${status})
           AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
           AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND EXISTS (
             SELECT 1
             FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
-            WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+            WHERE TRIM(t) <> ''
+              AND (
+                LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_panggilan}))
+                OR LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_karyawan || ''}))
+              )
           )
         ORDER BY
-          CASE UPPER(status)
+          CASE UPPER(TRIM(status))
             WHEN 'OPEN' THEN 1
             WHEN 'IN PROGRESS' THEN 2
             WHEN 'PENDING PART' THEN 3
@@ -79,7 +89,7 @@ export async function GET(req: NextRequest) {
       `;
     }
 
-    return NextResponse.json({ data: rows.map(r => ({ ...r, total_downtime_menit: downtimeMinutes(r) })) });
+    return NextResponse.json({ data: rows.map((r) => ({ ...r, total_downtime_menit: downtimeMinutes(r) })) });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal mengambil data SPK';
     return NextResponse.json({ error: message }, { status: 500 });

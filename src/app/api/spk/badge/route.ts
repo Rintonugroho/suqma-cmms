@@ -66,6 +66,7 @@ export async function GET() {
             unassignedOpen: badge.unassignedOpen,
             mineOpen: badge.mineOpen,
             breakdownUnassignedOpen: badge.breakdownUnassignedOpen,
+            allOpen: badge.allOpen,
             spkPartReady,
             procurement: {
               prWaitingMgr: Number(proc.pr_waiting_mgr ?? 0),

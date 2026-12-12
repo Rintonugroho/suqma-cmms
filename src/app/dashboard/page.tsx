@@ -72,6 +72,7 @@ interface DashboardBadge extends SpkBadge {
   unassignedOpen?: number;
   mineOpen?: number;
   breakdownUnassignedOpen?: number;
+  allOpen?: number;
   procurement?: {
     prWaitingMgr: number;
     prWaitingPm: number;
@@ -249,7 +250,7 @@ export default function DashboardPage() {
   );
 
   const resetSpkFilters = useCallback((role: string) => {
-    setSpkScope(role === 'ADMIN' ? 'ALL' : 'UNASSIGNED');
+    setSpkScope('ALL');
     setStatusFilter(role === 'ADMIN' ? 'ALL' : 'OPEN');
     setSpkFromDate('');
     setSpkToDate('');
@@ -257,7 +258,12 @@ export default function DashboardPage() {
 
   function openSpkMenu() {
     setActiveSection('spk');
-    if (currentUser && !isCmmsAdmin(currentUser.role_akses)) resetSpkFilters(currentUser.role_akses);
+    if (currentUser && !isCmmsAdmin(currentUser.role_akses)) {
+      resetSpkFilters(currentUser.role_akses);
+    } else {
+      setSpkFromDate('');
+      setSpkToDate('');
+    }
     setTab('SPK');
   }
 
@@ -1199,6 +1205,8 @@ export default function DashboardPage() {
         count: activeBadge!.unassignedOpen!,
         tone: 'danger',
         onClick: () => {
+          setSpkFromDate('');
+          setSpkToDate('');
           setSpkScope('UNASSIGNED');
           setStatusFilter('OPEN');
           handleSelectSection('spk');
@@ -1213,6 +1221,8 @@ export default function DashboardPage() {
         count: activeBadge!.mineOpen!,
         tone: 'danger',
         onClick: () => {
+          setSpkFromDate('');
+          setSpkToDate('');
           setSpkScope('MINE');
           setStatusFilter('OPEN');
           handleSelectSection('spk');
@@ -1227,6 +1237,8 @@ export default function DashboardPage() {
         count: spkPendingInfo,
         tone: 'warn',
         onClick: () => {
+          setSpkFromDate('');
+          setSpkToDate('');
           setSpkScope('ALL');
           setStatusFilter('PENDING PART');
           handleSelectSection('spk');
@@ -1234,29 +1246,53 @@ export default function DashboardPage() {
       });
     }
   } else if (userRoleNorm === 'TEKNISI') {
+    if ((activeBadge?.unassignedOpen ?? 0) > 0) {
+      const brkCount = activeBadge?.breakdownUnassignedOpen ?? 0;
+      notificationItems.push({
+        id: 'tech-unassigned',
+        title: 'SPK OPEN belum ada teknisi',
+        subtitle:
+          brkCount > 0
+            ? `Termasuk ${brkCount} URGENT Breakdown — siap diambil`
+            : 'Siap diambil & dieksekusi teknisi',
+        count: activeBadge!.unassignedOpen!,
+        tone: 'danger',
+        onClick: () => {
+          setSpkFromDate('');
+          setSpkToDate('');
+          setSpkScope('UNASSIGNED');
+          setStatusFilter('OPEN');
+          handleSelectSection('spk');
+        },
+      });
+    }
     if ((activeBadge?.mineOpen ?? 0) > 0) {
       notificationItems.push({
         id: 'tech-mine',
         title: 'SPK OPEN tugas Anda',
-        subtitle: 'Tiket yang ditugaskan oleh Supervisor / Manager',
+        subtitle: 'Tiket yang ditugaskan atas nama Anda',
         count: activeBadge!.mineOpen!,
         tone: 'danger',
         onClick: () => {
+          setSpkFromDate('');
+          setSpkToDate('');
           setSpkScope('MINE');
           setStatusFilter('OPEN');
           handleSelectSection('spk');
         },
       });
     }
-    if ((activeBadge?.breakdownUnassignedOpen ?? 0) > 0) {
+    if ((activeBadge?.allOpen ?? 0) > (activeBadge?.open ?? 0)) {
       notificationItems.push({
-        id: 'tech-breakdown',
-        title: 'URGENT Breakdown belum ada teknisi',
-        subtitle: 'Mesin stop total — perlu respon darurat',
-        count: activeBadge!.breakdownUnassignedOpen!,
-        tone: 'danger',
+        id: 'tech-all-open',
+        title: 'Semua SPK OPEN pabrik (info)',
+        subtitle: 'Termasuk SPK OPEN yang sedang ditugaskan ke teknisi lain',
+        count: activeBadge!.allOpen!,
+        tone: 'warn',
         onClick: () => {
-          setSpkScope('UNASSIGNED');
+          setSpkFromDate('');
+          setSpkToDate('');
+          setSpkScope('ALL');
           setStatusFilter('OPEN');
           handleSelectSection('spk');
         },
@@ -1270,6 +1306,8 @@ export default function DashboardPage() {
         count: spkPendingInfo,
         tone: 'warn',
         onClick: () => {
+          setSpkFromDate('');
+          setSpkToDate('');
           setSpkScope('MINE');
           setStatusFilter('PENDING PART');
           handleSelectSection('spk');
@@ -1499,53 +1537,30 @@ export default function DashboardPage() {
           <>
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
               <div className="flex flex-wrap gap-2">
-                {isCmmsAdmin(currentUser.role_akses) ? (
-                  <>
-                    <button
-                      onClick={() => setSpkScope('ALL')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                        spkScope === 'ALL' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                      }`}
-                    >
-                      Semua SPK
-                    </button>
-                    <button
-                      onClick={() => setSpkScope('UNASSIGNED')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                        spkScope === 'UNASSIGNED' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                      }`}
-                    >
-                      Belum Ada Teknisi
-                    </button>
-                    <button
-                      onClick={() => setSpkScope('MINE')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                        spkScope === 'MINE' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                      }`}
-                    >
-                      Tugas Saya ({currentUser.nama_panggilan})
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => setSpkScope('MINE')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                        spkScope === 'MINE' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                      }`}
-                    >
-                      Tugas Saya ({currentUser.nama_panggilan})
-                    </button>
-                    <button
-                      onClick={() => setSpkScope('UNASSIGNED')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                        spkScope === 'UNASSIGNED' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                      }`}
-                    >
-                      SPK Baru (Belum Ada Teknisi)
-                    </button>
-                  </>
-                )}
+                <button
+                  onClick={() => setSpkScope('ALL')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                    spkScope === 'ALL' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
+                  }`}
+                >
+                  Semua SPK
+                </button>
+                <button
+                  onClick={() => setSpkScope('UNASSIGNED')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                    spkScope === 'UNASSIGNED' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
+                  }`}
+                >
+                  Belum Ada Teknisi
+                </button>
+                <button
+                  onClick={() => setSpkScope('MINE')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                    spkScope === 'MINE' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
+                  }`}
+                >
+                  Tugas Saya ({currentUser.nama_panggilan})
+                </button>
               </div>
 
               <div className="flex flex-wrap items-end gap-2">
