@@ -1358,129 +1358,28 @@ export default function DashboardPage() {
   const allowDeleteSpk = canDeleteSpk(currentUser.role_akses, currentUser.is_system_admin);
   const canExecSpk = canExecuteMaintenance(currentUser.role_akses);
   const activeBadge = badge?.userId === currentUser.id_teknisi ? badge : null;
-  const spkActionBadge = activeBadge?.open ?? 0;
-  const spkPendingInfo = activeBadge?.pending ?? 0;
+  const spkOpenCount = activeBadge?.open ?? 0;
+  const spkPendingCount = activeBadge?.pending ?? 0;
+  const spkActionBadge = spkOpenCount + spkPendingCount;
+  const spkPendingInfo = spkPendingCount;
   const proc = activeBadge?.procurement;
 
   const notificationItems: AppNotificationItem[] = [];
-  if (userRoleNorm === 'STAFF_SUPERVISOR' || userRoleNorm === 'MGR_MAINTENANCE' || userRoleNorm === 'ADMIN') {
-    if ((activeBadge?.unassignedOpen ?? 0) > 0) {
-      notificationItems.push({
-        id: 'spk-unassigned',
-        title: 'SPK OPEN belum ada teknisi',
-        subtitle: 'Perlu segera ditugaskan ke teknisi pelaksana',
-        count: activeBadge!.unassignedOpen!,
-        tone: 'danger',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('UNASSIGNED');
-          setStatusFilter('OPEN');
-          handleSelectSection('spk');
-        },
-      });
-    }
-    if ((activeBadge?.mineOpen ?? 0) > 0) {
-      notificationItems.push({
-        id: 'spk-mine',
-        title: 'SPK OPEN tugas Anda',
-        subtitle: 'Tiket yang ditugaskan atas nama Anda',
-        count: activeBadge!.mineOpen!,
-        tone: 'danger',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('MINE');
-          setStatusFilter('OPEN');
-          handleSelectSection('spk');
-        },
-      });
-    }
-    if (spkPendingInfo > 0) {
-      notificationItems.push({
-        id: 'spk-pending-info',
-        title: 'SPK PENDING PART (info menunggu barang)',
-        subtitle: 'Tidak masuk hitungan alarm merah',
-        count: spkPendingInfo,
-        tone: 'warn',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('ALL');
-          setStatusFilter('PENDING PART');
-          handleSelectSection('spk');
-        },
-      });
-    }
-  } else if (userRoleNorm === 'TEKNISI') {
-    if ((activeBadge?.unassignedOpen ?? 0) > 0) {
-      const brkCount = activeBadge?.breakdownUnassignedOpen ?? 0;
-      notificationItems.push({
-        id: 'tech-unassigned',
-        title: 'SPK OPEN belum ada teknisi',
-        subtitle:
-          brkCount > 0
-            ? `Termasuk ${brkCount} URGENT Breakdown — siap diambil`
-            : 'Siap diambil & dieksekusi teknisi',
-        count: activeBadge!.unassignedOpen!,
-        tone: 'danger',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('UNASSIGNED');
-          setStatusFilter('OPEN');
-          handleSelectSection('spk');
-        },
-      });
-    }
-    if ((activeBadge?.mineOpen ?? 0) > 0) {
-      notificationItems.push({
-        id: 'tech-mine',
-        title: 'SPK OPEN tugas Anda',
-        subtitle: 'Tiket yang ditugaskan atas nama Anda',
-        count: activeBadge!.mineOpen!,
-        tone: 'danger',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('MINE');
-          setStatusFilter('OPEN');
-          handleSelectSection('spk');
-        },
-      });
-    }
-    if ((activeBadge?.allOpen ?? 0) > (activeBadge?.open ?? 0)) {
-      notificationItems.push({
-        id: 'tech-all-open',
-        title: 'Semua SPK OPEN pabrik (info)',
-        subtitle: 'Termasuk SPK OPEN yang sedang ditugaskan ke teknisi lain',
-        count: activeBadge!.allOpen!,
-        tone: 'warn',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('ALL');
-          setStatusFilter('OPEN');
-          handleSelectSection('spk');
-        },
-      });
-    }
-    if (spkPendingInfo > 0) {
-      notificationItems.push({
-        id: 'tech-pending-info',
-        title: 'SPK PENDING PART tugas Anda (info)',
-        subtitle: 'Menunggu kedatangan sparepart',
-        count: spkPendingInfo,
-        tone: 'warn',
-        onClick: () => {
-          setSpkFromDate('');
-          setSpkToDate('');
-          setSpkScope('MINE');
-          setStatusFilter('PENDING PART');
-          handleSelectSection('spk');
-        },
-      });
-    }
+  if (spkActionBadge > 0) {
+    notificationItems.push({
+      id: 'spk-all-open-pending',
+      title: 'SPK OPEN & PENDING PART',
+      subtitle: `Gabungan ${spkOpenCount} OPEN + ${spkPendingCount} PENDING PART (berlaku untuk semua)`,
+      count: spkActionBadge,
+      tone: 'danger',
+      onClick: () => {
+        setSpkFromDate('');
+        setSpkToDate('');
+        setSpkScope('ALL');
+        setStatusFilter('ALL');
+        handleSelectSection('spk');
+      },
+    });
   }
 
   let sparepartActionBadge = 0;
