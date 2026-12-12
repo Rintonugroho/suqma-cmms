@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { report } from '@/lib/availability';
 
 type AvailabilityPayload = ReturnType<typeof report> & {
@@ -23,12 +23,58 @@ const SCOPE_LABELS: Record<'PRODUCTION' | 'UTILITY' | 'ALL', string> = {
   UTILITY: 'Utility & Kelistrikan',
 };
 
+const PERIOD_LABELS: Record<string, string> = {
+  '1': 'Hari Produksi Ini',
+  '7': '7 Hari Terakhir',
+  '30': '30 Hari Terakhir',
+};
+
+const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
 const pct = (n: number | null) =>
   n === null ? '—' : n.toLocaleString('id-ID', { maximumFractionDigits: 1 }) + '%';
 
-const duration = (ms: number) => {
+const durationHm = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60000));
   return Math.floor(m / 60) + 'j ' + (m % 60) + 'm';
+};
+
+const formatMttr = (ms: number | null | undefined) => {
+  if (ms == null || ms <= 0) return '—';
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `${m} mnt`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem > 0 ? `${h}j ${rem}m` : `${h} jam`;
+};
+
+const formatMtbf = (ms: number | null | undefined) => {
+  if (ms == null || ms <= 0) return '—';
+  const h = ms / 3600000;
+  if (h < 1) return `${Math.round(ms / 60000)} mnt`;
+  if (h < 10) return `${h.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam`;
+  return `${Math.round(h).toLocaleString('id-ID')} jam`;
+};
+
+const formatTotalDown = (ms: number) => {
+  if (ms <= 0) return '0 mnt';
+  const h = ms / 3600000;
+  if (h < 1) return `${Math.round(ms / 60000)} mnt`;
+  return `${h.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam`;
+};
+
+const formatTotalDownShort = (ms: number) => {
+  if (ms <= 0) return '0 m';
+  const h = ms / 3600000;
+  if (h < 1) return `${Math.round(ms / 60000)} m`;
+  return `${h.toLocaleString('id-ID', { maximumFractionDigits: 1 })} j`;
+};
+
+const formatShortDay = (ymd: string | undefined) => {
+  if (!ymd) return '—';
+  const parts = ymd.split('-');
+  if (parts.length !== 3) return ymd;
+  return `${Number(parts[2])} ${MONTHS_ID[Number(parts[1]) - 1] || parts[1]}`;
 };
 
 const timeWib = (ms: number) =>
@@ -40,7 +86,8 @@ const timeWib = (ms: number) =>
     minute: '2-digit',
   });
 
-const cardCls = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
+const cardCls =
+  'min-w-0 rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]';
 
 export default function AnalisisMaintenance({
   subTab,
@@ -55,11 +102,12 @@ export default function AnalisisMaintenance({
   spkSlot?: ReactNode;
   pmSlot?: ReactNode;
 }) {
-  const [days, setDays] = useState('1');
+  const [days, setDays] = useState('30');
   const [scope, setScope] = useState<'PRODUCTION' | 'UTILITY' | 'ALL'>('ALL');
   const [machine, setMachine] = useState('');
   const [shift, setShift] = useState('0');
   const [includeCommissioning, setIncludeCommissioning] = useState(false);
+  const [showMoreMobileFilters, setShowMoreMobileFilters] = useState(false);
   const [data, setData] = useState<AvailabilityPayload | null>(null);
   const [error, setError] = useState('');
   const [choices, setChoices] = useState<string[]>([]);
@@ -73,7 +121,13 @@ export default function AnalisisMaintenance({
       if (busy) return;
       busy = true;
       try {
-        const params = new URLSearchParams({ days, scope, machine, shift, includeCommissioning: includeCommissioning ? '1' : '0' });
+        const params = new URLSearchParams({
+          days,
+          scope,
+          machine,
+          shift,
+          includeCommissioning: includeCommissioning ? '1' : '0',
+        });
         const response = await fetch('/api/availability?' + params.toString(), {
           signal: controller.signal,
           cache: 'no-store',
@@ -82,7 +136,7 @@ export default function AnalisisMaintenance({
           throw new Error(
             response.status === 401
               ? 'Sesi berakhir. Silakan login kembali.'
-              : 'Data availability belum dapat dimuat.'
+              : 'Data availability belum dapat dimuat.',
           );
         }
         const payload: AvailabilityPayload = await response.json();
@@ -114,16 +168,69 @@ export default function AnalisisMaintenance({
   const hasTrackingData = data ? data.percent !== null || data.down > 0 : false;
   const maxRankingMs = data?.ranking?.[0]?.[1] || 1;
 
+  // Bangun segmen garis & area SVG untuk grafik Tren Availability Harian
+  const chartGeometry = useMemo(() => {
+    if (!series.length) return { segments: [] as Array<Array<{ x: number; y: number; day: string; value: number }>>, ticks: [] as Array<{ x: number; label: string }> };
+
+    const left = 42;
+    const right = 588;
+    const top = 14;
+    const bottom = 132;
+    const height = bottom - top;
+    const denom = Math.max(1, series.length - 1);
+
+    const segments: Array<Array<{ x: number; y: number; day: string; value: number }>> = [];
+    let current: Array<{ x: number; y: number; day: string; value: number }> = [];
+
+    series.forEach((pt, idx) => {
+      if (pt.value === null || !Number.isFinite(pt.value)) {
+        if (current.length) {
+          segments.push(current);
+          current = [];
+        }
+        return;
+      }
+      const clamped = Math.max(0, Math.min(100, pt.value));
+      const x = left + ((right - left) * idx) / denom;
+      const y = bottom - (clamped / 100) * height;
+      current.push({ x, y, day: pt.day, value: pt.value });
+    });
+    if (current.length) segments.push(current);
+
+    // Pilih maksimal 6 label sumbu X agar rapi di desktop & mobile
+    const tickIndexes = new Set<number>([0, series.length - 1]);
+    const step = Math.max(1, Math.ceil((series.length - 1) / 5));
+    for (let i = step; i < series.length - 1; i += step) {
+      tickIndexes.add(i);
+    }
+    const ticks = Array.from(tickIndexes)
+      .sort((a, b) => a - b)
+      .map((i) => ({
+        x: left + ((right - left) * i) / denom,
+        label: formatShortDay(series[i]?.day),
+      }));
+
+    return { segments, ticks, bottom };
+  }, [series]);
+
   return (
     <section className="space-y-4 overflow-x-clip">
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
+      {/* HEADER + SEGMENTED SUB-TAB SWITCHER (ODOO STYLE BIRU SUQMA) */}
+      <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">Analisis Maintenance</h1>
-          <p className="text-xs text-slate-500">
-            Pemantauan Availability, Downtime Breakdown, SPK, dan Preventive Maintenance
+          <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
+            Analisis Maintenance
+          </h1>
+          <p className="text-[11px] text-slate-500">
+            Tren Availability, Top Downtime, MTTR, MTBF, SPK &amp; Preventive Maintenance
           </p>
         </div>
-        <div role="tablist" aria-label="Tab Analisis Maintenance" className="flex flex-wrap gap-1.5">
+
+        <div
+          role="tablist"
+          aria-label="Tab Analisis Maintenance"
+          className="inline-flex w-fit rounded-lg border border-slate-200 bg-slate-100/80 p-0.5"
+        >
           {(
             [
               ['AVAILABILITY', 'Availability'],
@@ -137,10 +244,10 @@ export default function AnalisisMaintenance({
               role="tab"
               aria-selected={subTab === key}
               onClick={() => onChangeSubTab(key)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
+              className={`rounded-md px-3.5 py-1.5 text-xs font-bold transition ${
                 subTab === key
-                  ? 'bg-sky-600 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {label}
@@ -149,35 +256,39 @@ export default function AnalisisMaintenance({
         </div>
       </div>
 
-      {subTab === 'SPK' && (spkSlot ?? <div className={cardCls}>Memuat analisis SPK...</div>)}
-      {subTab === 'PM' && (pmSlot ?? <div className={cardCls}>Memuat analisis PM...</div>)}
+      {subTab === 'SPK' && (spkSlot ?? <div className={cardCls}>Memuat analisis SPK…</div>)}
+      {subTab === 'PM' && (pmSlot ?? <div className={cardCls}>Memuat analisis PM…</div>)}
 
       {subTab === 'AVAILABILITY' && (
         <>
-          <div className={cardCls}>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
-                Periode
+          {/* FILTER BAR RINGKAS (PERSIS MOCKUP #2 DESKTOP & MOBILE) */}
+          <div className="rounded-xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-2.5">
+            {/* Desktop Filter Row */}
+            <div className="hidden flex-wrap items-center gap-2 md:flex">
+              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+                <span className="font-semibold text-slate-500">Periode:</span>
                 <select
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900"
+                  aria-label="Periode"
                   value={days}
                   onChange={(e) => setDays(e.target.value)}
+                  className="bg-transparent font-bold text-slate-800 focus:outline-none"
                 >
-                  <option value="1">Hari Ini</option>
-                  <option value="7">7 Hari</option>
-                  <option value="30">30 Hari</option>
+                  <option value="1">Hari Produksi Ini</option>
+                  <option value="7">7 Hari Terakhir</option>
+                  <option value="30">30 Hari Terakhir</option>
                 </select>
               </label>
 
-              <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
-                Cakupan Aset
+              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+                <span className="font-semibold text-slate-500">Cakupan:</span>
                 <select
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900"
+                  aria-label="Cakupan Aset"
                   value={scope}
                   onChange={(e) => {
                     setScope(e.target.value as 'PRODUCTION' | 'UTILITY' | 'ALL');
                     setMachine('');
                   }}
+                  className="bg-transparent font-bold text-slate-800 focus:outline-none"
                 >
                   <option value="ALL">Semua Aset</option>
                   <option value="PRODUCTION">Produksi</option>
@@ -185,12 +296,13 @@ export default function AnalisisMaintenance({
                 </select>
               </label>
 
-              <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
-                Mesin
+              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+                <span className="font-semibold text-slate-500">Mesin:</span>
                 <select
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900"
+                  aria-label="Filter Mesin"
                   value={machine}
                   onChange={(e) => setMachine(e.target.value)}
+                  className="max-w-44 bg-transparent font-bold text-slate-800 focus:outline-none"
                 >
                   <option value="">Semua Mesin</option>
                   {choices.map((m) => (
@@ -201,45 +313,119 @@ export default function AnalisisMaintenance({
                 </select>
               </label>
 
-              <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-slate-700">
-                Shift
+              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+                <span className="font-semibold text-slate-500">Shift:</span>
                 <select
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900"
+                  aria-label="Filter Shift"
                   value={shift}
                   onChange={(e) => setShift(e.target.value)}
+                  className="bg-transparent font-bold text-slate-800 focus:outline-none"
                 >
-                  <option value="0">Semua Shift</option>
-                  <option value="1">Shift 1 (08.00–16.00)</option>
-                  <option value="2">Shift 2 (16.00–00.00)</option>
-                  <option value="3">Shift 3 (00.00–08.00)</option>
+                  <option value="0">Semua</option>
+                  <option value="1">Shift 1 (08–16)</option>
+                  <option value="2">Shift 2 (16–00)</option>
+                  <option value="3">Shift 3 (00–08)</option>
                 </select>
               </label>
-            </div>
-          </div>
 
-          {error && (
-            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-              {error}
+              <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={includeCommissioning}
+                  onChange={(e) => {
+                    setIncludeCommissioning(e.target.checked);
+                    setMachine('');
+                  }}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600"
+                />
+                <span>
+                  Commissioning
+                  {data?.lifecycleCounts && data.lifecycleCounts.commissioning > 0
+                    ? ` (${data.lifecycleCounts.commissioning})`
+                    : ''}
+                </span>
+              </label>
             </div>
-          )}
 
-          {!data && !error && (
-            <div className={cardCls}>
-              <p className="text-sm text-slate-600">Memuat data availability mesin…</p>
-            </div>
-          )}
+            {/* Mobile Filter Row (2 Dropdown Utama + Toggle Lanjutan) */}
+            <div className="space-y-2 md:hidden">
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Periode"
+                  value={days}
+                  onChange={(e) => setDays(e.target.value)}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800"
+                >
+                  <option value="1">Hari Ini</option>
+                  <option value="7">7 Hari</option>
+                  <option value="30">30 Hari</option>
+                </select>
 
-          {data && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600 shadow-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-md bg-sky-100 px-2.5 py-1 font-semibold text-sky-900">
-                    Cakupan aktif: {SCOPE_LABELS[scope]}
-                  </span>
-                  <span>· Basis 24 jam/mesin · Hari produksi mulai 08.00 WIB</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-700">
+                <select
+                  aria-label="Cakupan Aset"
+                  value={scope}
+                  onChange={(e) => {
+                    setScope(e.target.value as 'PRODUCTION' | 'UTILITY' | 'ALL');
+                    setMachine('');
+                  }}
+                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800"
+                >
+                  <option value="ALL">Semua Aset</option>
+                  <option value="PRODUCTION">Produksi</option>
+                  <option value="UTILITY">Utility</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowMoreMobileFilters((v) => !v)}
+                  className="text-[11px] font-bold text-sky-700"
+                >
+                  {showMoreMobileFilters ? 'Sembunyikan Filter Mesin & Shift ▴' : 'Filter Mesin & Shift ▾'}
+                </button>
+                {(machine || shift !== '0' || includeCommissioning) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMachine('');
+                      setShift('0');
+                      setIncludeCommissioning(false);
+                    }}
+                    className="text-[11px] font-bold text-rose-600"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              {showMoreMobileFilters && (
+                <div className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-2">
+                  <select
+                    aria-label="Filter Mesin"
+                    value={machine}
+                    onChange={(e) => setMachine(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800"
+                  >
+                    <option value="">Semua Mesin</option>
+                    {choices.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter Shift"
+                    value={shift}
+                    onChange={(e) => setShift(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800"
+                  >
+                    <option value="0">Semua Shift</option>
+                    <option value="1">Shift 1 (08.00–16.00)</option>
+                    <option value="2">Shift 2 (16.00–00.00)</option>
+                    <option value="3">Shift 3 (00.00–08.00)</option>
+                  </select>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
                     <input
                       type="checkbox"
                       checked={includeCommissioning}
@@ -249,18 +435,28 @@ export default function AnalisisMaintenance({
                       }}
                       className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600"
                     />
-                    <span>
-                      Sertakan Commissioning
-                      {data.lifecycleCounts && data.lifecycleCounts.commissioning > 0
-                        ? ` (${data.lifecycleCounts.commissioning})`
-                        : ''}
-                    </span>
+                    <span>Sertakan Mesin Commissioning</span>
                   </label>
+                </div>
+              )}
+            </div>
+
+            {/* Info Cakupan & Status Lifecycle Aset */}
+            {data && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-sky-50 px-2 py-0.5 font-bold text-sky-800">
+                    {SCOPE_LABELS[scope]}
+                  </span>
+                  <span>· {PERIOD_LABELS[days] || `${days} Hari`}</span>
+                  <span>· Hari produksi 08.00 WIB</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   {data.lifecycleCounts &&
                     (data.lifecycleCounts.onOrder > 0 ||
                       data.lifecycleCounts.inactive > 0 ||
                       (!includeCommissioning && data.lifecycleCounts.commissioning > 0)) && (
-                      <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
                         Dikecualikan:{' '}
                         {[
                           data.lifecycleCounts.onOrder > 0 ? `${data.lifecycleCounts.onOrder} On Order` : '',
@@ -276,193 +472,351 @@ export default function AnalisisMaintenance({
                   <span>Pelacakan sejak {timeWib(data.since)} WIB</span>
                 </div>
               </div>
+            )}
+          </div>
 
+          {error && (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800">
+              {error}
+            </div>
+          )}
+
+          {!data && !error && (
+            <div className={`${cardCls} py-8 text-center text-xs text-slate-500`}>
+              Memuat analitik availability &amp; keandalan mesin…
+            </div>
+          )}
+
+          {data && (
+            <>
               {data.missing > 0 && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-900 sm:text-sm">
-                  {data.missing} SPK breakdown aktif belum memiliki waktu stop tercatat. Perhitungan persentase hanya memakai stop yang tercatat.
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  {data.missing} SPK breakdown aktif belum memiliki waktu stop tercatat. Perhitungan hanya memakai stop tercatat.
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className={`${cardCls} border-l-4 border-l-teal-600 bg-teal-50/30`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-600">Availability</p>
-                    <span className="text-[11px] text-slate-500">{SCOPE_LABELS[scope]}</span>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-bold text-teal-700">{pct(data.percent)}</p>
-                </div>
-
-                <div className={`${cardCls} border-l-4 border-l-amber-500 bg-amber-50/30`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-600">Downtime Breakdown</p>
-                    <span className="text-[11px] text-slate-500">{SCOPE_LABELS[scope]}</span>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-bold text-amber-700">{duration(data.down)}</p>
-                </div>
-
-                <div className={`${cardCls} border-l-4 border-l-rose-600 bg-rose-50/30`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-600">Mesin Masih Stop</p>
-                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                      Saat ini
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-bold text-rose-700">{data.runningStops.length}</p>
-                </div>
-
-                <div className={`${cardCls} border-l-4 border-l-sky-600 bg-sky-50/30`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-600">SPK Breakdown Aktif</p>
-                    <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">
-                      Saat ini
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-2xl font-bold text-sky-700">{data.active + data.missing}</p>
-                </div>
-              </div>
-
+              {/* GRAFIK UTAMA: TREN AVAILABILITY HARIAN (LEBAR PENUH) */}
               <div className={cardCls}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-base font-bold text-slate-900">Tren Availability Harian</h2>
-                    <p className="text-xs text-slate-500">
-                      Cakupan: {SCOPE_LABELS[scope]} · {series.length} hari · Skala 0–100%
+                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                      Tren Availability Harian
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      {SCOPE_LABELS[scope]} · {series.length} hari produksi · Basis 24 jam/mesin
                     </p>
+                  </div>
+
+                  {/* Pill Ringkasan Langsung (Availability %, Stop, SPK Aktif) */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-right">
+                      <p className="text-[10px] font-semibold text-emerald-700">Availability</p>
+                      <p className="text-base font-extrabold leading-tight tabular-nums text-emerald-700">
+                        {pct(data.percent)}
+                      </p>
+                    </div>
+                    <div className="hidden rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-right sm:block">
+                      <p className="text-[10px] font-semibold text-slate-500">Mesin Stop</p>
+                      <p
+                        className={`text-base font-extrabold leading-tight tabular-nums ${
+                          data.runningStops.length > 0 ? 'text-rose-600' : 'text-slate-800'
+                        }`}
+                      >
+                        {data.runningStops.length}
+                      </p>
+                    </div>
+                    <div className="hidden rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-right sm:block">
+                      <p className="text-[10px] font-semibold text-slate-500">SPK Aktif</p>
+                      <p className="text-base font-extrabold leading-tight tabular-nums text-sky-700">
+                        {data.active + data.missing}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
                 {!hasTrackingData && data.now < data.since ? (
-                  <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
-                    Belum ada data pelacakan
+                  <p className="mt-4 rounded-lg bg-slate-50 p-4 text-xs text-slate-600">
+                    Belum ada data pelacakan pada periode ini.
                   </p>
                 ) : (
-                  <>
+                  <div className="mt-3">
                     <svg
-                      viewBox="0 0 600 120"
+                      viewBox="0 0 600 156"
                       role="img"
                       aria-label="Tren availability harian"
-                      className="mt-3 max-h-52 w-full"
+                      className="max-h-56 w-full"
                     >
-                      {[0, 50, 100].map((n) => (
-                        <g key={n}>
-                          <line
-                            x1="40"
-                            x2="588"
-                            y1={104 - n * 0.92}
-                            y2={104 - n * 0.92}
-                            stroke="#e2e8f0"
-                          />
-                          <text x="0" y={107 - n * 0.92} fontSize="9" fill="#64748b">
-                            {n}%
-                          </text>
-                        </g>
-                      ))}
-                      {series.map((v, i) => {
-                        if (v.value === null) return null;
-                        const denom = Math.max(1, series.length - 1);
-                        const x = 42 + (542 * i) / denom;
-                        const y = 104 - 0.92 * v.value;
-                        const prev = series[i - 1]?.value;
+                      <defs>
+                        <linearGradient id="suqmaAvailGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#0284c7" stopOpacity="0.22" />
+                          <stop offset="100%" stopColor="#0284c7" stopOpacity="0.01" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Grid horizontal 0%, 50%, 85%, 100% */}
+                      {[0, 50, 85, 100].map((val) => {
+                        const y = 132 - (val / 100) * 118;
                         return (
-                          <g key={v.day}>
-                            {prev != null && (
-                              <line
-                                x1={42 + (542 * (i - 1)) / denom}
-                                y1={104 - 0.92 * prev}
-                                x2={x}
-                                y2={y}
-                                stroke="#0284c7"
-                                strokeWidth="2.2"
-                              />
-                            )}
-                            <circle cx={x} cy={y} r="3.2" fill="#0284c7">
-                              <title>
-                                {v.day} · {pct(v.value)}
-                              </title>
-                            </circle>
+                          <g key={val}>
+                            <line
+                              x1="42"
+                              x2="588"
+                              y1={y}
+                              y2={y}
+                              stroke={val === 0 ? '#cbd5e1' : '#e2e8f0'}
+                              strokeDasharray={val === 85 ? '3 3' : undefined}
+                            />
+                            <text x="4" y={y + 3} fontSize="9.5" fill="#64748b">
+                              {val}%
+                            </text>
                           </g>
                         );
                       })}
+
+                      {/* Area & Garis Tren */}
+                      {chartGeometry.segments.map((seg, sIdx) => {
+                        const linePoints = seg.map((p) => `${p.x},${p.y}`).join(' ');
+                        const areaPath =
+                          seg.length > 1
+                            ? `M ${seg[0].x},${chartGeometry.bottom} ` +
+                              seg.map((p) => `L ${p.x},${p.y}`).join(' ') +
+                              ` L ${seg[seg.length - 1].x},${chartGeometry.bottom} Z`
+                            : '';
+
+                        return (
+                          <g key={sIdx}>
+                            {areaPath && <path d={areaPath} fill="url(#suqmaAvailGrad)" />}
+                            {seg.length > 1 && (
+                              <polyline
+                                fill="none"
+                                stroke="#0284c7"
+                                strokeWidth="2.4"
+                                strokeLinejoin="round"
+                                strokeLinecap="round"
+                                points={linePoints}
+                              />
+                            )}
+                            {seg.map((p) => (
+                              <circle
+                                key={p.day}
+                                cx={p.x}
+                                cy={p.y}
+                                r={series.length > 15 ? 2.8 : 3.6}
+                                fill="#ffffff"
+                                stroke="#0284c7"
+                                strokeWidth="2"
+                              >
+                                <title>
+                                  {formatShortDay(p.day)} · Availability {pct(p.value)}
+                                </title>
+                              </circle>
+                            ))}
+                          </g>
+                        );
+                      })}
+
+                      {/* Label sumbu X */}
+                      {chartGeometry.ticks.map((tk, idx) => (
+                        <text
+                          key={`${tk.label}-${idx}`}
+                          x={tk.x}
+                          y="150"
+                          textAnchor={
+                            idx === 0
+                              ? 'start'
+                              : idx === chartGeometry.ticks.length - 1
+                                ? 'end'
+                                : 'middle'
+                          }
+                          fontSize="9.5"
+                          fill="#64748b"
+                        >
+                          {tk.label}
+                        </text>
+                      ))}
                     </svg>
-                    <div className="mt-1 flex justify-between text-xs text-slate-500">
-                      <span>{series[0]?.day || '—'}</span>
-                      <span>{series.at(-1)?.day || '—'}</span>
-                    </div>
-                  </>
+                  </div>
                 )}
               </div>
 
-              <div className={cardCls}>
-                <h2 className="text-base font-bold text-slate-900">
-                  5 Mesin dengan Downtime Tertinggi
-                </h2>
-                <p className="text-xs text-slate-500">Cakupan: {SCOPE_LABELS[scope]}</p>
-                {!data.ranking.length && (
-                  <p className="mt-3 text-sm text-slate-600">
-                    Belum ada downtime tercatat pada periode ini.
-                  </p>
-                )}
-                <div className="mt-3 space-y-3">
-                  {data.ranking.map(([m, ms], idx) => (
-                    <div key={m}>
-                      <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                        <span className="truncate font-semibold text-slate-800">
-                          {idx + 1}. {m}
-                        </span>
-                        <span className="shrink-0 font-bold text-amber-700">{duration(ms)}</span>
-                      </div>
-                      <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className="h-full rounded-full bg-amber-500"
-                          style={{ width: `${Math.max(4, (100 * ms) / maxRankingMs)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              {/* BAGIAN BAWAH: TOP 5 MESIN DOWNTIME (KIRI) + MTTR / MTBF / TOTAL DOWNTIME (KANAN) */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                {/* KIRI (7 KOLOM): TOP 5 MESIN DOWNTIME TERBANYAK */}
+                <div className={`${cardCls} lg:col-span-7`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                      Top 5 Mesin Downtime Terbanyak
+                    </h2>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      {SCOPE_LABELS[scope]}
+                    </span>
+                  </div>
 
-              <div className={cardCls}>
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-bold text-slate-900">Mesin Masih Stop</h2>
-                  <span className="rounded bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
-                    Saat ini
-                  </span>
+                  {!data.ranking.length ? (
+                    <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-xs text-slate-500">
+                      Belum ada downtime breakdown tercatat pada periode ini.
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-3">
+                      {data.ranking.map(([m, ms], idx) => {
+                        const widthPct = Math.max(6, (100 * ms) / maxRankingMs);
+                        return (
+                          <div key={m} className="grid grid-cols-12 items-center gap-2 text-xs">
+                            <span
+                              className="col-span-5 truncate font-semibold text-slate-700 sm:col-span-4"
+                              title={m}
+                            >
+                              {idx + 1}. {m}
+                            </span>
+                            <div className="col-span-5 h-3.5 overflow-hidden rounded-md bg-slate-100 sm:col-span-6">
+                              <div
+                                className={`h-full rounded-md transition-all ${
+                                  idx === 0 ? 'bg-sky-700' : idx === 1 ? 'bg-sky-600' : 'bg-sky-400'
+                                }`}
+                                style={{ width: `${widthPct}%` }}
+                              />
+                            </div>
+                            <span className="col-span-2 text-right font-bold tabular-nums text-slate-800">
+                              {durationHm(ms)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                {!data.runningStops.length && (
-                  <p className="mt-3 text-sm text-slate-600">
-                    Tidak ada mesin yang masih stop saat ini.
-                  </p>
-                )}
-                <div className="mt-3 divide-y divide-slate-100">
-                  {data.runningStops.map((s) => (
-                    <div
-                      key={s.machine}
-                      className="flex flex-col justify-between gap-2 py-3 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">{s.machine}</p>
-                        <p className="text-xs text-slate-500">
-                          Mulai stop: {timeWib(s.start)} WIB · SPK #{s.tickets.join(', #')}
+
+                {/* KANAN (5 KOLOM) — DESKTOP: MTTR + MTBF + TOTAL DOWNTIME (PERSIS MOCKUP DESKTOP #2) */}
+                <div className="hidden space-y-3 lg:col-span-5 lg:block">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className={cardCls}>
+                      <p className="text-xs font-semibold text-slate-500">MTTR:</p>
+                      <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-slate-900">
+                        {formatMttr(data.mttrMs)}
+                      </p>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Rata-rata durasi pemulihan
+                      </p>
+                    </div>
+
+                    <div className={cardCls}>
+                      <p className="text-xs font-semibold text-slate-500">MTBF:</p>
+                      <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-slate-900">
+                        {formatMtbf(data.mtbfMs)}
+                      </p>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        Rata-rata antar gangguan
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className={cardCls}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-500">Total Downtime:</p>
+                        <p className="mt-1 text-2xl font-extrabold tabular-nums text-sky-700">
+                          {formatTotalDown(data.down)}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-md bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700">
-                          {duration(data.now - s.start)}
-                        </span>
-                        {s.tickets[0] && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenSpkDetail(String(s.tickets[0]), s.machine)}
-                            className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
-                          >
-                            Detail SPK
-                          </button>
-                        )}
-                      </div>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+                        {data.failureCount} kejadian
+                      </span>
                     </div>
-                  ))}
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      Rincian: <strong>{durationHm(data.down)}</strong> · Mesin stop saat ini:{' '}
+                      <strong className={data.runningStops.length > 0 ? 'text-rose-600' : 'text-emerald-700'}>
+                        {data.runningStops.length}
+                      </strong>
+                    </p>
+                  </div>
                 </div>
+
+                {/* MOBILE / TABLET STRIP 3 KOLOM: MTTR | MTBF | TOTAL (PERSIS MOCKUP MOBILE #2) */}
+                <div className="rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:hidden">
+                  <div className="grid grid-cols-3 divide-x divide-slate-200">
+                    <div className="px-2.5 py-3 text-center">
+                      <p className="text-[11px] font-semibold text-slate-500">MTTR</p>
+                      <p className="mt-1 text-base font-extrabold tabular-nums text-slate-900">
+                        {formatMttr(data.mttrMs)}
+                      </p>
+                    </div>
+                    <div className="px-2.5 py-3 text-center">
+                      <p className="text-[11px] font-semibold text-slate-500">MTBF</p>
+                      <p className="mt-1 text-base font-extrabold tabular-nums text-slate-900">
+                        {formatMtbf(data.mtbfMs)}
+                      </p>
+                    </div>
+                    <div className="px-2.5 py-3 text-center">
+                      <p className="text-[11px] font-semibold text-slate-500">Total</p>
+                      <p className="mt-1 text-base font-extrabold tabular-nums text-sky-700">
+                        {formatTotalDownShort(data.down)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* DAFTAR MESIN MASIH STOP SAAT INI */}
+              <div className={cardCls}>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                      Mesin Masih Stop
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Status breakdown aktif secara real-time
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      data.runningStops.length > 0
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {data.runningStops.length > 0
+                      ? `${data.runningStops.length} Stop Saat Ini`
+                      : 'Semua Berjalan'}
+                  </span>
+                </div>
+
+                {!data.runningStops.length ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Tidak ada mesin yang masih stop saat ini pada cakupan {SCOPE_LABELS[scope]}.
+                  </p>
+                ) : (
+                  <div className="mt-3 divide-y divide-slate-100">
+                    {data.runningStops.map((s) => (
+                      <div
+                        key={s.machine}
+                        className="flex flex-col justify-between gap-2 py-2.5 sm:flex-row sm:items-center"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-slate-900 sm:text-sm">
+                            {s.machine}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            Mulai stop: {timeWib(s.start)} WIB · SPK #{s.tickets.join(', #')}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-md bg-rose-50 px-2.5 py-1 text-xs font-bold tabular-nums text-rose-700">
+                            {durationHm(data.now - s.start)}
+                          </span>
+                          {s.tickets[0] && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenSpkDetail(String(s.tickets[0]), s.machine)}
+                              className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                            >
+                              Detail SPK
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           )}
