@@ -4,6 +4,7 @@ import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMa
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
 import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem } from '@/components/AppShell';
 import SparepartModule, { type SparepartSubTab } from '@/components/SparepartModule';
 import AdminUsersPanel from '@/components/AdminUsersPanel';
@@ -146,7 +147,12 @@ export default function DashboardPage() {
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [hasAdmin, setHasAdmin] = useState(true);
   const [unregisteredList, setUnregisteredList] = useState<UnregisteredPerson[]>([]);
-  const [authMode, setAuthMode] = useState<'LOGIN' | 'REGISTER'>('LOGIN');
+  const { lang, toggleLang, tr } = useAppPreferences();
+  const [authMode, setAuthMode] = useState<'LOGIN' | 'REGISTER' | 'RESET'>('LOGIN');
+  const [resetUser, setResetUser] = useState('');
+  const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfirmPass, setResetConfirmPass] = useState('');
+  const [resetReason, setResetReason] = useState('');
   const [authMsg, setAuthMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -927,14 +933,71 @@ export default function DashboardPage() {
     );
   }
 
+  async function handleRequestPasswordReset(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthMsg(null);
+    if (resetNewPass.length < 6) {
+      setAuthMsg({ type: 'err', text: tr('Password baru minimal 6 karakter.', 'New password must be at least 6 characters.') });
+      return;
+    }
+    if (resetNewPass !== resetConfirmPass) {
+      setAuthMsg({ type: 'err', text: tr('Konfirmasi password baru tidak sama.', 'New password confirmation does not match.') });
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: resetUser.trim(),
+          new_password: resetNewPass,
+          confirm_password: resetConfirmPass,
+          reason: resetReason.trim(),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.success) {
+        setAuthMsg({ type: 'err', text: d.error || tr('Gagal mengirim permintaan reset password.', 'Failed to submit password reset request.') });
+      } else {
+        setAuthMsg({
+          type: 'ok',
+          text: tr(
+            'Permintaan reset password terkirim! Password baru Anda akan aktif setelah disetujui (Approve) oleh Admin Sistem.',
+            'Password reset request submitted! Your new password will activate once approved by System Admin.'
+          ),
+        });
+        setResetNewPass('');
+        setResetConfirmPass('');
+        setResetReason('');
+        setAuthMode('LOGIN');
+      }
+    } catch {
+      setAuthMsg({ type: 'err', text: tr('Gagal terhubung ke server.', 'Failed to connect to server.') });
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   if (!currentUser) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-900 p-4 text-white">
         <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
-            PT Summa Makmur Persada
-          </p>
-          <h1 className="mt-1 text-xl font-bold">PORTAL SUQMA CMMS</h1>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
+                PT Summa Makmur Persada
+              </p>
+              <h1 className="mt-1 text-xl font-bold">PORTAL SUQMA CMMS</h1>
+            </div>
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1 text-[11px] font-extrabold text-sky-300 hover:border-sky-400"
+            >
+              {lang.toUpperCase()}
+            </button>
+          </div>
 
           {!hasAdmin ? (
             <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
@@ -1013,8 +1076,109 @@ export default function DashboardPage() {
                 disabled={authBusy}
                 className="w-full rounded-lg bg-sky-600 py-2.5 text-sm font-bold hover:bg-sky-500 disabled:bg-slate-600"
               >
-                {authBusy ? 'MEMPROSES...' : 'MASUK DASHBOARD'}
+                {authBusy ? tr('MEMPROSES...', 'PROCESSING...') : tr('MASUK DASHBOARD', 'SIGN IN')}
               </button>
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('RESET');
+                    setResetUser(loginUser);
+                    setAuthMsg(null);
+                  }}
+                  className="text-xs font-semibold text-sky-400 hover:text-sky-300 hover:underline"
+                >
+                  {tr('Lupa password? Ajukan reset password mandiri', 'Forgot password? Request self-service reset')}
+                </button>
+              </div>
+            </form>
+          ) : authMode === 'RESET' && hasAdmin ? (
+            <form onSubmit={handleRequestPasswordReset} className="mt-4 space-y-3">
+              <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-3 text-[11px] text-sky-200">
+                {tr(
+                  'Buat password baru Anda sendiri di bawah ini. Password dienkripsi otomatis dan akan aktif setelah disetujui (Approve) oleh Admin Sistem.',
+                  'Set your own new password below. It is encrypted immediately and activates once approved by a System Admin.'
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  {tr('ID Login (Username) *', 'Login ID (Username) *')}
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  placeholder={tr('Masukkan username akun Anda', 'Enter your account username')}
+                  value={resetUser}
+                  onChange={(e) => setResetUser(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300">
+                    {tr('Password Baru *', 'New Password *')}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder={tr('Min. 6 karakter', 'Min. 6 chars')}
+                    value={resetNewPass}
+                    onChange={(e) => setResetNewPass(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300">
+                    {tr('Konfirmasi Password *', 'Confirm Password *')}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder={tr('Ulangi password baru', 'Repeat new password')}
+                    value={resetConfirmPass}
+                    onChange={(e) => setResetConfirmPass(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  {tr('Catatan untuk Admin (Opsional)', 'Note for Admin (Optional)')}
+                </label>
+                <input
+                  type="text"
+                  placeholder={tr('Contoh: Lupa password setelah ganti HP', 'Example: Forgot password after changing phone')}
+                  value={resetReason}
+                  onChange={(e) => setResetReason(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full rounded-lg bg-sky-600 py-2.5 text-sm font-bold hover:bg-sky-500 disabled:bg-slate-600"
+              >
+                {authBusy
+                  ? tr('MENGIRIM...', 'SUBMITTING...')
+                  : tr('KIRIM PERMINTAAN RESET', 'SUBMIT RESET REQUEST')}
+              </button>
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('LOGIN');
+                    setAuthMsg(null);
+                  }}
+                  className="text-xs font-semibold text-slate-400 hover:text-white"
+                >
+                  ← {tr('Kembali ke Masuk (Login)', 'Back to Sign In')}
+                </button>
+              </div>
             </form>
           ) : (
             <form onSubmit={handleRegister} className="mt-4 space-y-3">
