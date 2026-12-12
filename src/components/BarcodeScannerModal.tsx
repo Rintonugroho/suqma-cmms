@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useLayoutEffect, useId, useRef, useState } from 'react';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 
 interface BarcodeScannerModalProps {
@@ -9,24 +9,54 @@ interface BarcodeScannerModalProps {
   onDetected: (rawCode: string) => void;
 }
 
-export default function BarcodeScannerModal({
-  open,
+
+let jobs = Promise.resolve();
+
+function enqueue(task: () => Promise<void>) {
+  jobs = jobs.then(task).catch(() => {
+    console.warn('Scanner task failed');
+  });
+}
+
+export default function BarcodeScannerModal(
+  props: BarcodeScannerModalProps
+) {
+  return props.open ? <ScanSession {...props} /> : null;
+}
+
+function ScanSession({
   onClose,
-  onDetected,
+  onDetected
 }: BarcodeScannerModalProps) {
   const { tr } = useAppPreferences();
   const rawId = useId();
   const regionId = `suqma-qr-${rawId.replace(/[^a-zA-Z0-9]/g, '')}`;
 
-  const scannerRef = useRef<{
-    stop: () => Promise<void>;
-    clear: () => void;
-    scanFile: (file: File, showImage?: boolean) => Promise<string>;
-    getRunningTrackCameraCapabilities?: () => {
-      torchFeature?: () => { isSupported: () => boolean; apply: (on: boolean) => Promise<void> };
-    };
-  } | null>(null);
-  const handledRef = useRef(false);
+
+  const scannerRef =
+    useRef<import('html5-qrcode').Html5Qrcode | null>(null);
+
+  const latest = useRef({
+    onClose,
+    onDetected,
+    tr
+  });
+
+  useLayoutEffect(() => {
+    latest.current = { onClose, onDetected, tr };
+  });
+
+  const [mode, setMode] =
+    useState<'live' | 'photo' | File>('live');
+
+  const [retry, setRetry] = useState(0);
+
+  const [visible, setVisible] = useState(
+    () => typeof document === 'undefined' || !document.hidden
+  );
+
+  const enabled = mode !== 'live' || visible;
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cameraState, setCameraState] = useState<'IDLE' | 'STARTING' | 'READY' | 'ERROR'>('IDLE');
@@ -35,20 +65,124 @@ export default function BarcodeScannerModal({
   const [torchOn, setTorchOn] = useState(false);
   const [fileBusy, setFileBusy] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
 
-    let cancelled = false;
-    handledRef.current = false;
-    setCameraState('STARTING');
-    setErrorMsg(null);
-    setTorchSupported(false);
-    setTorchOn(false);
+  useLayoutEffect(() => {
+    const hide = () => setVisible(false);
+    const show = () => setVisible(!document.hidden);
 
-    async function startScanner() {
+    document.addEventListener('visibilitychange', show);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', show);
+
+    return () => {
+      document.removeEventListener('visibilitychange', show);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', show);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+
+    if (!enabled || (mode === 'live' && document.hidden)) {
+      return;
+    }
+
+    let dead = false;
+    let done = false;
+    let running = false;
+
+    let cam:
+      import('html5-qrcode').Html5Qrcode | null = null;
+
+    const root = document.getElementById(regionId);
+
+    async function release() {
+
+      const c = cam;
+
+      if (!c) return;
+
+      cam = null;
+      scannerRef.current = null;
+
+      const stream =
+        root?.querySelector('video')?.srcObject;
+
       try {
+        if (running) await c.stop();
+      } catch {}
+
+      if (stream && 'getTracks' in stream) {
+        for (const track of stream.getTracks()) {
+          try {
+            if (track.readyState !== 'ended') {
+              track.stop();
+            }
+          } catch {}
+        }
+      }
+
+      try {
+        c.clear();
+      } catch {}
+    }
+
+    function accept(raw: string) {
+
+      const value = raw.trim();
+
+      if (!value || dead || done) return;
+
+      done = true;
+
+      enqueue(async () => {
+
+        await release();
+
+        if (dead) return;
+
+        try {
+          navigator.vibrate?.(60);
+        } catch {}
+
+        latest.current.onDetected(value);
+        latest.current.onClose();
+
+      });
+    }
+
+    enqueue(async () => {
+
+      if (dead) return;
+
+      setTorchOn(false);
+      setTorchSupported(false);
+      setErrorMsg(null);
+
+      setFileBusy(
+        mode !== 'live' && mode !== 'photo'
+      );
+
+      setCameraState(
+        mode === 'live' ? 'STARTING' : 'IDLE'
+      );
+
+      if (mode === 'photo') return;
+
+      try {
+
+        if (
+          mode === 'live' &&
+          (
+            !window.isSecureContext ||
+            !navigator.mediaDevices?.getUserMedia
+          )
+        ) {
+          throw new Error('Unavailable');
+        }
+
         const mod = await import('html5-qrcode');
-        if (cancelled) return;
+        if (dead) return;
 
         const { Html5Qrcode, Html5QrcodeSupportedFormats } = mod;
         const formatsToSupport = [
@@ -67,52 +201,61 @@ export default function BarcodeScannerModal({
           formatsToSupport,
           verbose: false,
         });
-        scannerRef.current = scanner as unknown as typeof scannerRef.current;
 
-        const onScanSuccess = (decodedText: string) => {
-          if (handledRef.current) return;
-          const clean = String(decodedText || '').trim();
-          if (!clean) return;
-          handledRef.current = true;
-          try {
-            navigator.vibrate?.(60);
-          } catch {}
-          void scanner
-            .stop()
-            .catch(() => {})
-            .finally(() => {
-              try {
-                scanner.clear();
-              } catch {}
-              onDetected(clean);
-              onClose();
-            });
-        };
 
-        await scanner.start(
-          { facingMode: 'environment' },
-          {
-            fps: 10,
-            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-              const w = Math.max(200, Math.min(300, Math.floor(viewfinderWidth * 0.82)));
-              const h = Math.max(130, Math.min(220, Math.floor(viewfinderHeight * 0.52)));
-              return { width: w, height: h };
-            },
-            aspectRatio: 1.333,
-          },
-          onScanSuccess,
-          () => {}
-        );
+        cam = scanner;
 
-        if (cancelled) {
-          await scanner.stop().catch(() => {});
-          try {
-            scanner.clear();
-          } catch {}
+        if (mode !== 'live') {
+
+          const code = await scanner.scanFile(
+            mode,
+            false
+          );
+
+          if (!code.trim()) {
+            throw new Error('Empty');
+          }
+
+          accept(code);
           return;
         }
 
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10 },
+          accept,
+          () => {}
+        );
+
+        running = true;
+
+        if (dead || done) return;
+
+        scannerRef.current = scanner;
+
         setCameraState('READY');
+
+        try {
+
+          const caps =
+            scanner.getRunningTrackCapabilities() as {
+              focusMode?: string[]
+            };
+
+          if (caps.focusMode?.includes('continuous')) {
+
+            void scanner.applyVideoConstraints({
+              advanced: [
+                {
+                  focusMode: 'continuous'
+                } as MediaTrackConstraintSet
+              ]
+            }).catch(() => {});
+
+          }
+
+        } catch {}
+
         try {
           const caps = scanner.getRunningTrackCameraCapabilities();
           const torch = caps?.torchFeature?.();
@@ -120,49 +263,76 @@ export default function BarcodeScannerModal({
             setTorchSupported(true);
           }
         } catch {}
-      } catch (err: unknown) {
-        if (cancelled) return;
-        const msg = err instanceof Error ? err.message : String(err || '');
-        setCameraState('ERROR');
-        if (/permission|denied|NotAllowedError/i.test(msg)) {
-          setErrorMsg(
-            tr(
-              'Izin kamera ditolak oleh browser/HP. Aktifkan izin kamera atau gunakan tombol "Ambil Foto Label" di bawah.',
-              'Camera permission denied. Enable camera access or use "Capture Label Photo" below.'
-            )
-          );
-        } else {
-          setErrorMsg(
-            tr(
-              'Kamera langsung belum tersedia di perangkat ini. Anda tetap bisa memindai menggunakan tombol "Ambil Foto Label" di bawah.',
-              'Live camera is unavailable on this device. You can still scan using "Capture Label Photo" below.'
-            )
+
+
+      } catch (err) {
+
+        await release();
+
+        if (dead || done) return;
+
+        const t = latest.current.tr;
+        const msg = String(err);
+
+        const reason = msg.match(
+          /NotAllowedError|SecurityError|NotReadableError|AbortError|NotFoundError|OverconstrainedError|Unavailable/i
+        )?.[0];
+
+        if (mode === 'live') {
+          console.warn(
+            '[SUQMA camera]',
+            reason || 'start failed'
           );
         }
-      }
-    }
 
-    const timer = window.setTimeout(() => {
-      void startScanner();
-    }, 80);
+        setCameraState('ERROR');
+        setFileBusy(false);
+
+        setErrorMsg(
+          mode !== 'live'
+
+          ? t(
+              'Foto tidak terbaca. Pilih foto lain.',
+              'Try another photo.'
+            )
+
+          : /NotAllowed|denied|permission|SecurityError/i.test(msg)
+
+          ? t(
+              'Akses kamera ditolak. Izinkan Kamera di setelan aplikasi atau situs lalu coba lagi.',
+              'Check camera permission.'
+            )
+
+          : /NotReadable|in use|busy/i.test(msg)
+
+          ? t(
+              'Kamera sibuk. Tutup aplikasi kamera lain.',
+              'Camera busy. Close other camera apps.'
+            )
+
+          : /NotFound|Overconstrained/i.test(msg)
+
+          ? t(
+              'Kamera tidak ditemukan. Gunakan foto.',
+              'Camera not found. Use a photo.'
+            )
+
+          : t(
+              'Kamera tidak tersedia. Coba lagi atau gunakan foto.',
+              'Camera unavailable. Retry or use a photo.'
+            )
+        );
+
+      }
+
+    });
 
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      const active = scannerRef.current;
-      scannerRef.current = null;
-      if (active) {
-        void active
-          .stop()
-          .catch(() => {})
-          .finally(() => {
-            try {
-              active.clear();
-            } catch {}
-          });
-      }
+      dead = true;
+      enqueue(release);
     };
-  }, [open, regionId, onClose, onDetected, tr]);
+
+  }, [enabled, mode, retry, regionId]);
 
   async function handleToggleTorch() {
     const active = scannerRef.current;
@@ -177,68 +347,8 @@ export default function BarcodeScannerModal({
     } catch {}
   }
 
-  async function handleScanImageFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setFileBusy(true);
-    setErrorMsg(null);
-    try {
-      const mod = await import('html5-qrcode');
-      const { Html5Qrcode, Html5QrcodeSupportedFormats } = mod;
-
-      // Hentikan live stream dulu bila sedang berjalan
-      if (scannerRef.current) {
-        await scannerRef.current.stop().catch(() => {});
-        try {
-          scannerRef.current.clear();
-        } catch {}
-      }
-
-      const tempScanner = new Html5Qrcode(regionId, {
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.QR_CODE,
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E,
-          Html5QrcodeSupportedFormats.ITF,
-        ],
-        verbose: false,
-      });
-
-      const decoded = await tempScanner.scanFile(file, false);
-      try {
-        tempScanner.clear();
-      } catch {}
-
-      const clean = String(decoded || '').trim();
-      if (clean) {
-        try {
-          navigator.vibrate?.(60);
-        } catch {}
-        onDetected(clean);
-        onClose();
-      }
-    } catch {
-      setErrorMsg(
-        tr(
-          'QR Code / Barcode tidak terdeteksi pada foto tersebut. Pastikan label fokus, terang, dan tidak miring.',
-          'No QR Code / Barcode detected in the photo. Ensure the label is focused and well-lit.'
-        )
-      );
-    } finally {
-      setFileBusy(false);
-    }
-  }
-
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 p-0 sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[9999] flex items-end justify-center bg-slate-950/80 p-0 sm:items-center sm:p-4">
       <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl">
         {/* Header Modal */}
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
@@ -263,8 +373,16 @@ export default function BarcodeScannerModal({
         </div>
 
         {/* Viewport Kamera */}
-        <div className="space-y-3 p-4">
-          <div className="relative overflow-hidden rounded-2xl bg-slate-950">
+        <div className="space-y-3 overflow-y-auto p-4">
+          {mode !== 'live' && (
+            <p className="text-sm text-slate-700">
+              {tr(
+                'Pilih foto label yang jelas dari galeri.',
+                'Choose a clear label image from your gallery.'
+              )}
+            </p>
+          )}
+          <div hidden={mode === 'photo' || cameraState === 'ERROR'} className="relative overflow-hidden rounded-2xl bg-slate-950">
             <div id={regionId} className="min-h-[260px] w-full" />
             {cameraState === 'STARTING' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/70 text-xs font-semibold text-white">
@@ -281,7 +399,7 @@ export default function BarcodeScannerModal({
 
           {/* Tombol Aksi: Flash & Fallback Ambil Foto Label */}
           <div className="flex flex-wrap items-center gap-2">
-            {torchSupported && cameraState === 'READY' && (
+            {mode === 'live' && torchSupported && cameraState === 'READY' && (
               <button
                 type="button"
                 onClick={() => void handleToggleTorch()}
@@ -295,22 +413,46 @@ export default function BarcodeScannerModal({
               </button>
             )}
 
+
+
             <button
               type="button"
-              disabled={fileBusy}
-              onClick={() => fileInputRef.current?.click()}
+              className="rounded-lg border p-3 text-xs font-bold text-slate-700"
+              onClick={() => {
+                setMode('live');
+                setRetry(n => n + 1);
+              }}
+            >
+              {mode === 'live'
+                ? tr('Coba lagi', 'Retry')
+                : tr('Kembali ke kamera', 'Back to camera')}
+            </button>
+
+            <button
+              type="button"
+              disabled={fileBusy || (mode === 'photo' && cameraState !== 'IDLE')}
+              onClick={() => {
+                if (mode === 'live') {
+                  setMode('photo');
+                } else {
+                  fileInputRef.current?.click();
+                }
+              }}
               className="flex-1 rounded-xl border border-sky-200 bg-sky-50 py-2.5 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
             >
-              {fileBusy
+              {mode === 'live' ? tr('Mode foto', 'Photo mode') : fileBusy
                 ? tr('Membaca label…', 'Reading label…')
-                : tr('📷 Ambil Foto Label / Galeri', '📷 Capture Label Photo')}
+                : tr('📷 Pilih foto label', '📷 Choose label photo')}
             </button>
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
-              capture="environment"
-              onChange={(e) => void handleScanImageFile(e)}
+              onChange={e => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) setMode(file);
+                }}
               className="hidden"
             />
           </div>

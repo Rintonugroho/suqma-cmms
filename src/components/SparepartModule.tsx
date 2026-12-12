@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef as useScanRef } from 'react';
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
 
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
@@ -975,6 +976,7 @@ export default function SparepartModule({
   }
 
   function selectPartForTx(part: PartRow, forcedType?: 'IN' | 'OUT') {
+    scanRun.current++;
     const resolved = resolvePartEquipmentDefaults(part);
     setTxPartUsages(resolved.usages);
     setTxForm((prev) => ({
@@ -1008,11 +1010,19 @@ export default function SparepartModule({
   useEffect(() => {
     setPortalReady(true);
   }, []);
+  const scanRun = useScanRef(0);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   async function handleScannedPartCode(rawText: string) {
+    const ticket = ++scanRun.current;
     setScanNotice(null);
+    setTxPartSuggestions([]);
+    setTxForm(prev => ({
+      ...prev,
+      item_id: '',
+      item_label: ''
+    }));
     let candidate = rawText.trim();
     let scannedMachineCode = '';
 
@@ -1043,19 +1053,38 @@ export default function SparepartModule({
     if (activeTab !== 'TRANSAKSI') {
       onChangeTab('TRANSAKSI');
     }
+    const machineOnly = Boolean(
+      scannedMachineCode &&
+      /^(?:EQ[:=]|MESIN[:=]|MACHINE[:=]|https?:|[{])/i.test(candidate)
+    );
+
+    if (machineOnly) candidate = scannedMachineCode;
+
     setTxSearchPart(candidate);
 
     try {
       const res = await fetch(`/api/sparepart/parts?limit=15&q=${encodeURIComponent(candidate)}`, {
         cache: 'no-store',
       });
+      if (ticket !== scanRun.current) return;
+
+      if (!res.ok) {
+        setScanNotice({
+          type: 'err',
+          text: 'Pencarian gagal. HTTP ' + res.status
+        });
+        return;
+      }
+
       const d = await res.json();
+
+      if (ticket !== scanRun.current) return;
       const rows: PartRow[] = res.ok && Array.isArray(d.data) ? d.data : [];
 
       const exactPart = rows.find(
         (p) => p.item_id.trim().toUpperCase() === candidate.toUpperCase()
       );
-      if (exactPart) {
+      if (exactPart && !machineOnly) {
         selectPartForTx(exactPart);
         if (scannedMachineCode) {
           const hitEq = equipOptions.find(
@@ -1095,38 +1124,18 @@ export default function SparepartModule({
             String(p.kode_equipment || '').trim().toUpperCase() === matchedEq.kode_equipment.trim().toUpperCase() ||
             String(p.equipment || '').trim().toUpperCase() === matchedEq.equipment.trim().toUpperCase()
         );
-        if (eqParts.length === 1) {
-          selectPartForTx(eqParts[0]);
-          setTxForm((prev) => ({
-            ...prev,
-            kode_equipment: matchedEq.kode_equipment,
-            equipment: matchedEq.equipment,
-          }));
-          setScanNotice({
-            type: 'ok',
-            text: `Mesin ${matchedEq.equipment} (${matchedEq.kode_equipment}) & sparepart ${eqParts[0].item_id} terisi otomatis.`,
-          });
-          return;
-        }
-        if (eqParts.length > 1) {
-          setTxPartSuggestions(eqParts);
-          setScanNotice({
-            type: 'ok',
-            text: `Mesin ${matchedEq.equipment} (${matchedEq.kode_equipment}) terhubung. Pilih 1 dari ${eqParts.length} sparepart di bawah.`,
-          });
-          return;
-        }
-      }
 
-      if (rows.length === 1) {
-        selectPartForTx(rows[0]);
+        setTxPartSuggestions(eqParts);
+
         setScanNotice({
           type: 'ok',
-          text: `Scan berhasil: ${rows[0].item_id} — ${rows[0].descriptions} (Stok: ${rows[0].current_stock} ${rows[0].unit})`,
+          text: 'Mesin terpilih. Pilih sparepart yang sesuai.'
         });
+
         return;
       }
-      if (rows.length > 1) {
+
+      if (!machineOnly && rows.length > 0) {
         setTxPartSuggestions(rows);
         setScanNotice({
           type: 'ok',
@@ -1141,6 +1150,7 @@ export default function SparepartModule({
         text: `Kode "${candidate}" tidak ditemukan pada katalog sparepart maupun ID mesin.`,
       });
     } catch {
+      if (ticket !== scanRun.current) return;
       setScanNotice({
         type: 'err',
         text: `Gagal memproses kode hasil scan "${candidate}". Periksa koneksi internet.`,
@@ -2706,6 +2716,7 @@ export default function SparepartModule({
                     data-testid="btn-scan-header"
                     onClick={() => {
                       setScanNotice(null);
+                      scanRun.current++;
                       setScannerOpen(true);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-sky-700 active:scale-95"
@@ -2754,6 +2765,7 @@ export default function SparepartModule({
                   type="text"
                   value={txSearchPart}
                   onChange={(e) => {
+                    scanRun.current++;
                     setTxSearchPart(e.target.value);
                     void searchPartsQuick(e.target.value, setTxPartSuggestions);
                   }}
@@ -2765,6 +2777,7 @@ export default function SparepartModule({
                     data-testid="btn-scan-tx"
                     onClick={() => {
                       setScanNotice(null);
+                      scanRun.current++;
                       setScannerOpen(true);
                     }}
                     className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
@@ -4731,9 +4744,11 @@ export default function SparepartModule({
             type="button"
             onClick={() => {
               setScanNotice(null);
+              scanRun.current++;
               setScannerOpen(true);
             }}
-            aria-label="Scan QR Code atau Barcode Sparepart"
+            style={{ display: scannerOpen ? 'none' : undefined }}
+          aria-label="Scan QR Code atau Barcode Sparepart"
             className="fixed bottom-24 right-4 z-50 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
