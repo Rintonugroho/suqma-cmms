@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
@@ -18,6 +19,7 @@ async function ensureOpInfra(): Promise<void> {
           ADD COLUMN IF NOT EXISTS stock_after_posting NUMERIC
       `;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       opInfraPromise = null;
       throw err;
     });

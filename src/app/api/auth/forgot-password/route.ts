@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { ensureUserSchema, hashPassword } from '@/lib/auth';
 import { ensurePasswordResetSchema } from '@/lib/passwordReset';
+import { consumeAuthRateLimit, getClientIp } from '@/lib/rateLimit';
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,6 +17,22 @@ export async function POST(req: NextRequest) {
     if (!username) {
       return NextResponse.json({ error: 'Username wajib diisi.' }, { status: 400 });
     }
+
+    const ip = getClientIp(req);
+    const [ipLimit, idLimit] = await Promise.all([
+      consumeAuthRateLimit(`reset:ip:${ip}`, 10, 1800, 1800),
+      consumeAuthRateLimit(`reset:id:${username.toLowerCase()}`, 5, 1800, 1800),
+    ]);
+
+    if (!ipLimit.allowed || !idLimit.allowed) {
+      const retryAfter = Math.max(ipLimit.retryAfterSeconds, idLimit.retryAfterSeconds, 60);
+      const waitMin = Math.max(1, Math.ceil(retryAfter / 60));
+      return NextResponse.json(
+        { error: `Terlalu banyak permintaan reset password. Coba lagi dalam ${waitMin} menit.` },
+        { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+      );
+    }
+
     if (newPassword.length < 6) {
       return NextResponse.json({ error: 'Password baru minimal 6 karakter.' }, { status: 400 });
     }
@@ -45,7 +62,6 @@ export async function POST(req: NextRequest) {
 
     const newHash = hashPassword(newPassword);
 
-    // Ganti permintaan PENDING lama milik user yang sama agar antrean Admin tetap rapi
     await sql`
       UPDATE password_reset_requests
       SET status = 'CANCELLED', reviewed_at = NOW(), reviewed_by = 'AUTO_REPLACED'
@@ -55,20 +71,21 @@ export async function POST(req: NextRequest) {
 
     await sql`
       INSERT INTO password_reset_requests (
-        id_teknisi, username, new_password_hash, reason, status
+        id_teknisi, username, new_password_hash, reason, status, expires_at
       ) VALUES (
         ${Number(target.id_teknisi)},
         ${String(target.username)},
         ${newHash},
         ${reason},
-        'PENDING'
+        'PENDING',
+        NOW() + INTERVAL '24 hours'
       )
     `;
 
     return NextResponse.json({
       success: true,
       message:
-        'Permintaan reset password berhasil dikirim. Password baru Anda akan aktif setelah disetujui (Approve) oleh Admin Sistem.',
+        'Permintaan reset password berhasil dikirim (berlaku 24 jam). Password baru Anda akan aktif setelah disetujui (Approve) oleh Admin Sistem.',
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal mengirim permintaan reset password';

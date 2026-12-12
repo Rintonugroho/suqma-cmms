@@ -18,6 +18,12 @@ export async function GET() {
       return NextResponse.json({ error: 'Akses khusus Admin Sistem.' }, { status: 403 });
     }
 
+    await sql`
+      UPDATE password_reset_requests
+      SET status = 'EXPIRED'
+      WHERE status = 'PENDING' AND expires_at <= NOW()
+    `;
+
     const [pendingRegistrations, pendingPasswordResets, users] = await Promise.all([
       sql`
         SELECT id_reg, nama_karyawan, nama_panggilan, jabatan_role, seksi_line, username, created_at
@@ -39,6 +45,7 @@ export async function GET() {
         FROM password_reset_requests r
         JOIN master_teknisi m ON m.id_teknisi = r.id_teknisi
         WHERE r.status = 'PENDING'
+          AND r.expires_at > NOW()
         ORDER BY r.requested_at ASC
       `,
       sql`
@@ -291,7 +298,7 @@ export async function PATCH(req: NextRequest) {
           );
         }
       }
-      await sql`UPDATE master_teknisi SET status_akun = 'NONAKTIF' WHERE id_teknisi = ${targetId}`;
+      await sql`UPDATE master_teknisi SET status_akun = 'NONAKTIF', session_version = COALESCE(session_version, 1) + 1 WHERE id_teknisi = ${targetId}`;
       return NextResponse.json({ success: true, message: 'Akun dinonaktifkan.' });
     }
 

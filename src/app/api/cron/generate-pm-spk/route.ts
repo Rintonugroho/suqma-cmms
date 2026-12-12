@@ -5,6 +5,14 @@ import { syncSpkBadges } from '@/lib/notify';
 import { getSessionUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
+  if (String(process.env.DISABLE_CRON || '').trim().toLowerCase() === 'true') {
+    return NextResponse.json({
+      success: false,
+      disabled: true,
+      message: 'Cron PM dinonaktifkan pada environment Preview/Development.',
+    });
+  }
+
   const { searchParams } = new URL(req.url);
   const secret = searchParams.get('secret') || req.headers.get('x-cron-secret');
   const testDate = searchParams.get('date');

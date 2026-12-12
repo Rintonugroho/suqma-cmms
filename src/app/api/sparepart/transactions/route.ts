@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
@@ -32,6 +33,7 @@ async function ensureTxInfra(): Promise<void> {
           WHERE request_id IS NOT NULL
       `;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       txInfraReadyPromise = null;
       throw err;
     });

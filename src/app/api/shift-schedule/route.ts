@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -65,6 +66,7 @@ async function ensureShiftTables(): Promise<void> {
         ON shift_schedule_items (schedule_id, work_date)
       `;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       shiftTablesReady = null;
       throw err;
     });

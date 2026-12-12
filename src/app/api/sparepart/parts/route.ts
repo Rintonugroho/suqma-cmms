@@ -1,3 +1,4 @@
+import { isPgPermissionError } from '@/lib/ddlSafe';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
@@ -39,6 +40,7 @@ async function ensurePartUsagesTable(): Promise<void> {
       await sql`CREATE INDEX IF NOT EXISTS idx_part_equip_usage_item ON part_equipment_usages(item_id)`;
       await sql`CREATE INDEX IF NOT EXISTS idx_part_equip_usage_eq ON part_equipment_usages(kode_equipment)`;
     })().catch((err) => {
+      if (isPgPermissionError(err)) return;
       usagesTableReadyPromise = null;
       throw err;
     });
