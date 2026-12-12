@@ -10,6 +10,7 @@ export type NavSectionKey =
   | 'analisis'
   | 'spk'
   | 'pm'
+  | 'shift'
   | 'sparepart'
   | 'mesin'
   | 'master'
@@ -38,6 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   { key: 'spk', label: 'Manajemen SPK' },
   { key: 'pm', label: 'Preventive Maintenance' },
+  { key: 'shift', label: 'Jadwal Shift' },
   {
     key: 'sparepart',
     label: 'Sparepart & Procurement',
@@ -89,6 +91,13 @@ function NavIcon({ name, active }: { name: NavSectionKey; active: boolean }) {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
           <rect x="3" y="4" width="18" height="17" rx="2" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4" />
+        </svg>
+      );
+    case 'shift':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={cls} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l3 2" />
         </svg>
       );
     case 'sparepart':

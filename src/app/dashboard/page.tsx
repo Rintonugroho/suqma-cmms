@@ -13,6 +13,7 @@ import { AnalisisPmTab, AnalisisSpkTab } from '@/components/AnalisisSpkPm';
 import BerandaView from '@/components/BerandaView';
 import DataMesinView from '@/components/DataMesinView';
 import MasterDataView from '@/components/MasterDataView';
+import ShiftScheduleView from '@/components/ShiftScheduleView';
 import LaporanView from '@/components/LaporanView';
 import PengaturanView from '@/components/PengaturanView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
@@ -1452,6 +1453,10 @@ export default function DashboardPage() {
               />
             }
           />
+        )}
+
+        {activeSection === 'shift' && (
+          <ShiftScheduleView currentUser={currentUser} />
         )}
 
         {activeSection === 'sparepart' && (
