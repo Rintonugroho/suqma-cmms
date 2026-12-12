@@ -305,3 +305,58 @@ html[data-theme="dark"] svg text[fill="#64748b"] {
   }
 }
 /* === END SUQMA GLOBAL TEXT HOVER ZOOM === */
+
+/* === SUQMA MOBILE TOUCH & 90/120HZ SMOOTH SCROLL === */
+html {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+
+/* Pisahkan header sticky & bottom bar ke layer GPU agar scroll 90/120Hz bebas patah */
+header.sticky,
+nav.fixed {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+/* Efek sentuh elastis khusus perangkat layar sentuh (HP / Tablet / APK) */
+@media (hover: none) and (pointer: coarse) {
+  main :is(button, a, input, select, textarea, label, [role="button"]) {
+    touch-action: manipulation;
+  }
+
+  /* Tombol & tautan memegas lembut saat disentuh */
+  main :is(button, a, [role="button"]) {
+    transition: scale 130ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease;
+  }
+
+  main :is(button, a, [role="button"]):active {
+    scale: 0.95;
+    opacity: 0.9;
+  }
+
+  /* Judul, label, dan item daftar membesar halus saat disentuh */
+  main :is(h1, h2, h3, h4, p, label, li, td) {
+    transition: scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main :is(h1, h2, h3, h4, p, label, li, td):active {
+    scale: 1.03;
+    transform-origin: left center;
+  }
+
+  /* Cegah pembesaran ganda untuk teks di dalam tombol atau tautan */
+  main :is(button, a) :is(h1, h2, h3, h4, p, label, li):active {
+    scale: 1;
+  }
+}
+
+/* Hormati pengaturan HP jika pengguna mengaktifkan pengurangan animasi */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* === END SUQMA MOBILE TOUCH & 90/120HZ SMOOTH SCROLL === */
