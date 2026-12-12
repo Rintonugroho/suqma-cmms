@@ -274,3 +274,34 @@ html[data-theme="dark"] svg circle[fill="#ffffff"] {
 html[data-theme="dark"] svg text[fill="#64748b"] {
   fill: #94a3b8;
 }
+
+/* === SUQMA GLOBAL TEXT HOVER ZOOM === */
+@media (hover: hover) and (pointer: fine) {
+  main :is(h1, h2, h3, h4, h5, h6, p, a, label, li, button, td, th) {
+    transition: scale 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Judul, paragraf, label, dan daftar membesar halus dari kiri */
+  main :is(h1, h2, h3, h4, h5, h6, p, label, li):hover {
+    scale: 1.04;
+    transform-origin: left center;
+  }
+
+  /* Tombol & tautan membesar dari tengah */
+  main :is(a, button):hover {
+    scale: 1.05;
+    transform-origin: center;
+  }
+
+  /* Isi sel tabel membesar tipis agar tidak saling menabrak */
+  main :is(td, th):hover {
+    scale: 1.03;
+    transform-origin: left center;
+  }
+
+  /* Cegah pembesaran ganda untuk teks di dalam tombol, tautan, atau sel tabel */
+  main :is(button, a, td, th) :is(h1, h2, h3, h4, h5, h6, p, label, li):hover {
+    scale: 1;
+  }
+}
+/* === END SUQMA GLOBAL TEXT HOVER ZOOM === */
