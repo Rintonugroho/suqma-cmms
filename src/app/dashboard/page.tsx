@@ -14,6 +14,7 @@ import BerandaView from '@/components/BerandaView';
 import DataMesinView from '@/components/DataMesinView';
 import MasterDataView from '@/components/MasterDataView';
 import ShiftScheduleView from '@/components/ShiftScheduleView';
+import SpkWorkspaceView from '@/components/SpkWorkspaceView';
 import LaporanView from '@/components/LaporanView';
 import PengaturanView from '@/components/PengaturanView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
@@ -251,7 +252,7 @@ export default function DashboardPage() {
 
   const resetSpkFilters = useCallback((role: string) => {
     setSpkScope('ALL');
-    setStatusFilter(role === 'ADMIN' ? 'ALL' : 'OPEN');
+    setStatusFilter('ALL');
     setSpkFromDate('');
     setSpkToDate('');
   }, []);
@@ -1534,204 +1535,39 @@ export default function DashboardPage() {
           />
         )}
         {activeSection === 'spk' && (
-          <>
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => setSpkScope('ALL')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                    spkScope === 'ALL' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  Semua SPK
-                </button>
-                <button
-                  onClick={() => setSpkScope('UNASSIGNED')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                    spkScope === 'UNASSIGNED' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  Belum Ada Teknisi
-                </button>
-                <button
-                  onClick={() => setSpkScope('MINE')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                    spkScope === 'MINE' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  Tugas Saya ({currentUser.nama_panggilan})
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500">Dari Tanggal</label>
-                  <input
-                    type="date"
-                    title="Hari produksi mulai 08.00 WIB"
-                    value={spkFromDate}
-                    onChange={(e) => setSpkFromDate(e.target.value)}
-                    className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500">Sampai Tanggal</label>
-                  <input
-                    type="date"
-                    title="Akhir hari produksi pukul 08.00 WIB keesokan hari"
-                    value={spkToDate}
-                    onChange={(e) => setSpkToDate(e.target.value)}
-                    className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                </div>
-                {(spkFromDate || spkToDate) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSpkFromDate('');
-                      setSpkToDate('');
-                    }}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                  >
-                    Reset
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleExportSpkExcel}
-                  disabled={exportingSpk}
-                  className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:bg-slate-400"
-                >
-                  {exportingSpk ? 'Menyiapkan Excel...' : 'Export Excel (.xlsx)'}
-                </button>
-              </div>
-            </div>
-
-            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border-l-4 border-red-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">SPK OPEN</p>
-                <p className="text-2xl font-bold text-red-600">{openCount}</p>
-              </div>
-              <div className="rounded-xl border-l-4 border-amber-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">IN PROGRESS</p>
-                <p className="text-2xl font-bold text-amber-600">{progCount}</p>
-              </div>
-              <div className="rounded-xl border-l-4 border-indigo-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">PENDING PART</p>
-                <p className="text-2xl font-bold text-indigo-600">{pendingPartCount}</p>
-              </div>
-              <div className="rounded-xl border-l-4 border-emerald-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">CLOSED</p>
-                <p className="text-2xl font-bold text-emerald-600">{closedCount}</p>
-              </div>
-            </div>
-
-            <div className="mb-4 flex flex-wrap gap-2">
-              {['ALL', 'OPEN', 'IN PROGRESS', 'PENDING PART', 'CLOSED'].map((st) => (
-                <button
-                  key={st}
-                  onClick={() => setStatusFilter(st)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    statusFilter === st ? 'bg-slate-800 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-
-            {loadingData ? (
-              <p className="p-6 text-center text-sm text-slate-500">Memuat daftar SPK...</p>
-            ) : spkList.length === 0 ? (
-              <div className="rounded-xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-                Tidak ada tiket SPK pada tampilan ini.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {spkList.map((s) => (
-                  <div key={s.id_spk} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded bg-slate-900 px-2 py-0.5 text-xs font-bold text-white">
-                            SPK #{s.no_spk}
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 text-xs font-bold ${
-                              s.status === 'OPEN'
-                                ? 'bg-red-100 text-red-700'
-                                : s.status === 'CLOSED'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {s.status}
-                          </span>
-                          {s.jenis_spk === 'PREVENTIVE' && (
-                            <span className="rounded bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                              AUTO-PM
-                            </span>
-                          )}
-                        </div>
-                        <h3 className="mt-1.5 text-base font-bold text-slate-900">
-                          {s.equipment} <span className="font-normal text-slate-500">&rarr; {s.sub_equipment}</span>
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Pelapor: {s.requester} ({s.departemen} • Shift {s.shift}) | Kejadian: {String(s.tanggal).slice(0, 10)}{' '}
-                          {s.jam_kejadian} WIB · Laporan diterima: {labelWib(s.timestamp_input)}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {canAssignSpk && s.status !== 'CLOSED' && (
-                          <button
-                            type="button"
-                            onClick={() => openAssignSpk(s)}
-                            className={
-                              s.teknisi && s.teknisi.trim()
-                                ? 'rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100'
-                                : 'rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700'
-                            }
-                          >
-                            {s.teknisi && s.teknisi.trim() ? 'Ubah Teknisi' : 'Tugaskan Teknisi'}
-                          </button>
-                        )}
-                        {canExecSpk && (
-                          <button
-                            type="button"
-                            onClick={() => openEditSpk(s)}
-                            className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
-                          >
-                            Update / Eksekusi
-                          </button>
-                        )}
-                        {allowDeleteSpk && (
-                          <button
-                            type="button"
-                            onClick={() => setDeletingSpk(s)}
-                            className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                          >
-                            Hapus
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 p-2.5 text-xs text-slate-800">
-                      {s.masalah}
-                    </p>
-                    <div className="mt-2 border-t pt-2 text-xs text-slate-600">
-                      <p><b>Teknisi:</b> {s.teknisi || '—'} · <b>Tindakan:</b> {s.action || '—'}</p>
-                      <p>Mulai perbaikan: {labelWib(s.start_perbaikan)} · Selesai: {labelWib(s.selesai_perbaikan)} · Durasi perbaikan: {spanMinutes(s.start_perbaikan, s.selesai_perbaikan) ?? '—'} mnt</p>
-                      {spkNow > 0 && spkTimeWarnings(s, spkNow) && <p className="text-amber-800">Cocokkan dengan log shift: {spkTimeWarnings(s, spkNow)}.</p>}
-                      <p>Mesin stop: {labelWib(s.stop_at)} · Siap produksi: {labelWib(s.ready_at)} · Downtime: {downtimeMinutes(s, spkNow) ?? '—'} mnt {s.stop_at && !s.ready_at ? '(berjalan)' : ''}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
+          <SpkWorkspaceView
+            spkList={spkList}
+            loading={loadingData}
+            spkScope={spkScope}
+            onChangeScope={setSpkScope}
+            statusFilter={statusFilter}
+            onChangeStatusFilter={setStatusFilter}
+            fromDate={spkFromDate}
+            toDate={spkToDate}
+            onChangeFromDate={setSpkFromDate}
+            onChangeToDate={setSpkToDate}
+            exporting={exportingSpk}
+            onExportExcel={handleExportSpkExcel}
+            userNickname={currentUser.nama_panggilan}
+            canAssignSpk={canAssignSpk}
+            canExecSpk={canExecSpk}
+            allowDeleteSpk={allowDeleteSpk}
+            onAssignSpk={openAssignSpk}
+            onEditSpk={openEditSpk}
+            onDeleteSpk={(s) => setDeletingSpk(s)}
+            spkNow={spkNow}
+            formatWib={labelWib}
+            getSpanMinutes={spanMinutes}
+            getTimeWarnings={spkTimeWarnings}
+            getDowntimeMinutes={downtimeMinutes}
+            totalCounts={{
+              open: openCount,
+              inProgress: progCount,
+              pendingPart: pendingPartCount,
+              closed: closedCount,
+            }}
+          />
         )}
-
         {activeSection === 'pm' && (
           <>
             {pmList.length === 0 && !loadingData && (
