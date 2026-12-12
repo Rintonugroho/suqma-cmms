@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
     const statusFilter = (q.get('status') || 'ALL').trim().toUpperCase();
     const search = (q.get('q') || '').trim().toLowerCase();
 
-    const [machines, activeStops, openSpks, nextPms] = await Promise.all([
+    const [machines, activeStops, openSpks, nextPms, downtime30d] = await Promise.all([
       sql`
         SELECT
           kode_equipment,
@@ -36,7 +36,11 @@ export async function GET(req: NextRequest) {
           MAX(lifecycle_note) AS lifecycle_note,
           MAX(lifecycle_updated_at) AS lifecycle_updated_at,
           MAX(lifecycle_updated_by) AS lifecycle_updated_by,
-          COUNT(*)::int AS sub_count
+          COUNT(*)::int AS sub_count,
+          ARRAY_AGG(
+            COALESCE(NULLIF(TRIM(sub_equipment), ''), kode_sub_equipment)
+            ORDER BY no_urut ASC, kode_sub_equipment ASC
+          ) AS sub_names
         FROM master_equipment_sub
         WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
         GROUP BY kode_equipment
@@ -72,6 +76,32 @@ export async function GET(req: NextRequest) {
           AND LOWER(COALESCE(status, 'open')) = 'open'
         GROUP BY UPPER(TRIM(kode_equipment))
       `,
+      sql`
+        SELECT
+          UPPER(TRIM(equipment)) AS machine_key,
+          COALESCE(
+            ROUND(
+              SUM(
+                GREATEST(
+                  0,
+                  EXTRACT(
+                    EPOCH FROM (
+                      LEAST(COALESCE(ready_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
+                      - GREATEST(stop_at, CURRENT_TIMESTAMP - INTERVAL '30 days')
+                    )
+                  ) / 60.0
+                )
+              )
+            ),
+            0
+          )::int AS downtime_30d_min
+        FROM spk_corrective
+        WHERE stop_at IS NOT NULL
+          AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+          AND (ready_at IS NULL OR ready_at >= CURRENT_TIMESTAMP - INTERVAL '30 days')
+          AND stop_at <= CURRENT_TIMESTAMP
+        GROUP BY UPPER(TRIM(equipment))
+      `.catch(() => []),
     ]);
 
     const stopMap = new Map<
@@ -96,6 +126,11 @@ export async function GET(req: NextRequest) {
       if (r.next_pm_date) nextPmMap.set(String(r.kode_key), String(r.next_pm_date).slice(0, 10));
     }
 
+    const downtime30dMap = new Map<string, number>();
+    for (const r of downtime30d) {
+      downtime30dMap.set(String(r.machine_key), Number(r.downtime_30d_min || 0));
+    }
+
     const mapped = machines.map((m) => {
       const kode = String(m.kode_equipment).trim();
       const nama = String(m.equipment).trim();
@@ -103,25 +138,59 @@ export async function GET(req: NextRequest) {
       const statusAset = normalizeAssetStatus(m.status_aset);
       const key = nama.toUpperCase();
       const stop = stopMap.get(key);
+      const isStopped = Boolean(stop);
+      const openSpkCount = openSpkMap.get(key) || 0;
+      const dt30Min = downtime30dMap.get(key) || 0;
+      const avail30Pct = Math.max(0, Math.min(100, 100 * (1 - dt30Min / (30 * 24 * 60))));
+
+      let opStatus: 'RUNNING' | 'ABNORMAL' | 'STOP' | 'ON_ORDER' | 'INACTIVE' = 'RUNNING';
+      let healthPct: number | null = null;
+
+      if (statusAset === 'ON_ORDER' || statusAset === 'INACTIVE') {
+        opStatus = statusAset;
+        healthPct = null;
+      } else if (isStopped) {
+        opStatus = 'STOP';
+        healthPct = Math.max(10, Math.min(58, Math.round(avail30Pct - 42 - Math.min(15, openSpkCount * 3))));
+      } else if (openSpkCount > 0) {
+        opStatus = 'ABNORMAL';
+        healthPct = Math.max(35, Math.min(84, Math.round(avail30Pct - 16 - Math.min(10, (openSpkCount - 1) * 4))));
+      } else {
+        opStatus = 'RUNNING';
+        healthPct = Math.max(60, Math.min(100, Math.round(avail30Pct)));
+      }
+
+      const subNames = Array.isArray(m.sub_names)
+        ? m.sub_names.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : [];
+
       return {
         kode_equipment: kode,
         equipment: nama,
         grup_equipment: grup,
         plant: String(m.plant),
-        kategori_aset: isUtilityGroup(grup) ? 'UTILITY' : 'PRODUCTION',
+        kategori_aset: isUtilityGroup(grup) ? ('UTILITY' as const) : ('PRODUCTION' as const),
         status_aset: statusAset,
         active_since: m.active_since ? String(m.active_since).slice(0, 10) : null,
         lifecycle_note: m.lifecycle_note ? String(m.lifecycle_note) : null,
         lifecycle_updated_at: m.lifecycle_updated_at ? new Date(m.lifecycle_updated_at).toISOString() : null,
         lifecycle_updated_by: m.lifecycle_updated_by ? String(m.lifecycle_updated_by) : null,
         sub_count: Number(m.sub_count || 0),
-        is_stopped: Boolean(stop),
+        sub_names: subNames,
+        is_stopped: isStopped,
         stop_since: stop?.stop_since || null,
         stop_tickets: stop?.stop_tickets || [],
-        open_spk_count: openSpkMap.get(key) || 0,
+        open_spk_count: openSpkCount,
+        downtime_30d_min: dt30Min,
+        op_status: opStatus,
+        health_pct: healthPct,
         next_pm_date: isEligibleForPm(statusAset) ? nextPmMap.get(kode.toUpperCase()) || null : null,
       };
     });
+
+    const groups = Array.from(new Set(mapped.map((m) => m.grup_equipment))).sort((a, b) =>
+      a.localeCompare(b, 'id')
+    );
 
     const filtered = mapped.filter((m) => {
       if (scope === 'PRODUCTION' && m.kategori_aset !== 'PRODUCTION') return false;
@@ -129,7 +198,7 @@ export async function GET(req: NextRequest) {
       if (filter === 'STOP' && !m.is_stopped) return false;
       if (statusFilter !== 'ALL' && m.status_aset !== statusFilter) return false;
       if (search) {
-        const hay = `${m.kode_equipment} ${m.equipment} ${m.grup_equipment} ${m.status_aset}`.toLowerCase();
+        const hay = `${m.kode_equipment} ${m.equipment} ${m.grup_equipment} ${m.status_aset} ${m.sub_names.join(' ')}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -142,11 +211,14 @@ export async function GET(req: NextRequest) {
           productionMachines: mapped.filter((m) => m.kategori_aset === 'PRODUCTION').length,
           utilityMachines: mapped.filter((m) => m.kategori_aset === 'UTILITY').length,
           stoppedNow: mapped.filter((m) => m.is_stopped).length,
+          abnormalNow: mapped.filter((m) => m.op_status === 'ABNORMAL').length,
+          runningNow: mapped.filter((m) => m.op_status === 'RUNNING').length,
           activeMachines: mapped.filter((m) => m.status_aset === 'ACTIVE').length,
           commissioningMachines: mapped.filter((m) => m.status_aset === 'COMMISSIONING').length,
           onOrderMachines: mapped.filter((m) => m.status_aset === 'ON_ORDER').length,
           inactiveMachines: mapped.filter((m) => m.status_aset === 'INACTIVE').length,
         },
+        groups,
         data: filtered,
       },
       { headers: { 'Cache-Control': 'private, no-store' } }

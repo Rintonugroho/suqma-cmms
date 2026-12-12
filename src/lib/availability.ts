@@ -5,12 +5,16 @@ export type Stop = {
   ticket: string;
   active: boolean;
 };
+
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
+
 export const wibDay = (stamp: number) =>
   Math.floor((stamp + 7 * HOUR) / DAY) * DAY - 7 * HOUR;
+
 export const productionDay = (stamp: number) =>
   wibDay(stamp - 8 * HOUR) + 8 * HOUR;
+
 export function mergedDuration(stops: Stop[], from: number, to: number) {
   let cursor = from,
     duration = 0;
@@ -25,6 +29,7 @@ export function mergedDuration(stops: Stop[], from: number, to: number) {
   }
   return duration;
 }
+
 export function report(
   machines: string[],
   events: Stop[],
@@ -39,16 +44,20 @@ export function report(
   const groups = new Map(machines.map((m) => [m, [] as Stop[]]));
   for (const e of [...events].sort((a, b) => a.start - b.start))
     groups.get(e.machine)?.push(e);
+
   const ranking = new Map(machines.map((m) => [m, 0]));
+  const periodTickets = new Set<string>();
   const trend = [];
   let available = 0,
     down = 0;
+
   for (let i = Math.max(7, days) - 1; i >= 0; i--) {
     const day = today - i * DAY;
     const offset = (shift - 1) * 8;
     const ranges = shift ? [[offset, offset + 8]] : [[0, 24]];
     let possible = 0,
       loss = 0;
+
     for (const [a, b] of ranges) {
       const rangeStart = day + a * HOUR;
       const to = Math.min(day + b * HOUR, now);
@@ -59,22 +68,36 @@ export function report(
         possible += to - from;
         const duration = mergedDuration(stops, from, to);
         loss += duration;
-        if (i < days) ranking.set(machine, ranking.get(machine)! + duration);
+        if (i < days) {
+          ranking.set(machine, ranking.get(machine)! + duration);
+          for (const stop of stops) {
+            const sStart = Math.max(from, stop.start);
+            const sEnd = Math.min(to, stop.end ?? to);
+            if (sEnd > sStart) {
+              periodTickets.add(`${machine}|${stop.ticket}|${stop.start}`);
+            }
+          }
+        }
       }
     }
+
     if (i < days) {
       available += possible;
       down += loss;
     }
+
     trend.push({
       day: new Date(day + 7 * HOUR).toISOString().slice(0, 10),
       value: possible ? 100 * (1 - loss / possible) : null,
     });
   }
+
   const runningStops = [...groups].flatMap(([machine, stops]) => {
     const mSince = Math.max(since, machineSince?.[machine] ?? since);
     if (now < mSince) return [];
-    const current = stops.filter((e) => (e.end === null || e.end > now) && e.start <= now);
+    const current = stops.filter(
+      (e) => (e.end === null || e.end > now) && e.start <= now,
+    );
     return current.length
       ? [
           {
@@ -85,9 +108,19 @@ export function report(
         ]
       : [];
   });
+
+  const failureCount = periodTickets.size;
+  const uptimeMs = Math.max(0, available - down);
+  const mttrMs = failureCount > 0 ? Math.round(down / failureCount) : null;
+  const mtbfMs = failureCount > 0 ? Math.round(uptimeMs / failureCount) : null;
+
   return {
     percent: available ? 100 * (1 - down / available) : null,
     down,
+    availableMs: available,
+    failureCount,
+    mttrMs,
+    mtbfMs,
     trend,
     ranking: [...ranking]
       .filter(([, ms]) => ms > 0)

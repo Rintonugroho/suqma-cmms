@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
-import { ensureUserSchema, getSessionUser, hashPassword } from '@/lib/auth';
+import { ensureUserSchema, getSessionUser } from '@/lib/auth';
+import { ensurePasswordResetSchema } from '@/lib/passwordReset';
 import {
   canManageUsers,
   getDefaultDepartmentForRole,
@@ -11,18 +12,34 @@ import {
 
 export async function GET() {
   try {
-    await ensureUserSchema();
+    await Promise.all([ensureUserSchema(), ensurePasswordResetSchema()]);
     const user = await getSessionUser();
     if (!user || !canManageUsers(user.role_akses, user.is_system_admin)) {
       return NextResponse.json({ error: 'Akses khusus Admin Sistem.' }, { status: 403 });
     }
 
-    const [pendingRegistrations, users] = await Promise.all([
+    const [pendingRegistrations, pendingPasswordResets, users] = await Promise.all([
       sql`
         SELECT id_reg, nama_karyawan, nama_panggilan, jabatan_role, seksi_line, username, created_at
         FROM user_registrations
         WHERE status = 'PENDING'
         ORDER BY created_at ASC
+      `,
+      sql`
+        SELECT
+          r.id_reset,
+          r.id_teknisi,
+          r.username,
+          r.reason,
+          r.requested_at,
+          m.nama_karyawan,
+          m.nama_panggilan,
+          COALESCE(m.departemen, 'Maintenance') AS departemen,
+          m.role_akses
+        FROM password_reset_requests r
+        JOIN master_teknisi m ON m.id_teknisi = r.id_teknisi
+        WHERE r.status = 'PENDING'
+        ORDER BY r.requested_at ASC
       `,
       sql`
         SELECT
@@ -46,7 +63,7 @@ export async function GET() {
       `,
     ]);
 
-    return NextResponse.json({ pendingRegistrations, users });
+    return NextResponse.json({ pendingRegistrations, pendingPasswordResets, users });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memuat daftar akun';
     return NextResponse.json({ error: message }, { status: 500 });
@@ -55,7 +72,7 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   try {
-    await ensureUserSchema();
+    await Promise.all([ensureUserSchema(), ensurePasswordResetSchema()]);
     const admin = await getSessionUser();
     if (!admin || !canManageUsers(admin.role_akses, admin.is_system_admin)) {
       return NextResponse.json({ error: 'Akses khusus Admin Sistem.' }, { status: 403 });
@@ -65,13 +82,70 @@ export async function PATCH(req: NextRequest) {
     const {
       action,
       id_reg,
+      id_reset,
       link_teknisi_id,
       id_teknisi,
       role_akses,
-      new_password,
       is_system_admin,
       is_field_technician,
     } = body;
+
+    const reviewer = admin.nama_karyawan || admin.nama_panggilan;
+
+    // 0. Persetujuan / Penolakan Permintaan Reset Password Mandiri User
+    if (action === 'APPROVE_RESET') {
+      const resetId = Number(id_reset);
+      const reqRows = await sql`
+        SELECT r.id_reset, r.id_teknisi, r.username, r.new_password_hash, m.nama_karyawan
+        FROM password_reset_requests r
+        JOIN master_teknisi m ON m.id_teknisi = r.id_teknisi
+        WHERE r.id_reset = ${resetId} AND r.status = 'PENDING'
+        LIMIT 1
+      `;
+      const row = reqRows[0];
+      if (!row) {
+        return NextResponse.json(
+          { error: 'Permintaan reset password tidak ditemukan atau sudah diproses.' },
+          { status: 404 }
+        );
+      }
+
+      await sql`
+        UPDATE master_teknisi
+        SET password_hash = ${row.new_password_hash}
+        WHERE id_teknisi = ${Number(row.id_teknisi)}
+      `;
+      await sql`
+        UPDATE password_reset_requests
+        SET status = 'APPROVED', reviewed_at = NOW(), reviewed_by = ${reviewer}
+        WHERE id_reset = ${resetId}
+      `;
+
+      return NextResponse.json({
+        success: true,
+        message: `Reset password untuk ${row.nama_karyawan} (${row.username}) telah disetujui. User kini dapat login dengan password barunya.`,
+      });
+    }
+
+    if (action === 'REJECT_RESET') {
+      const resetId = Number(id_reset);
+      const updated = await sql`
+        UPDATE password_reset_requests
+        SET status = 'REJECTED', reviewed_at = NOW(), reviewed_by = ${reviewer}
+        WHERE id_reset = ${resetId} AND status = 'PENDING'
+        RETURNING username
+      `;
+      if (!updated[0]) {
+        return NextResponse.json(
+          { error: 'Permintaan reset password tidak ditemukan atau sudah diproses.' },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        message: `Permintaan reset password untuk akun ${updated[0].username} ditolak. Password lama tetap berlaku.`,
+      });
+    }
 
     // 1. Setujui pengajuan registrasi baru dari tabel user_registrations
     if (action === 'APPROVE_REG') {
@@ -149,6 +223,16 @@ export async function PATCH(req: NextRequest) {
     if (action === 'REJECT_REG') {
       await sql`DELETE FROM user_registrations WHERE id_reg = ${Number(id_reg)}`;
       return NextResponse.json({ success: true, message: 'Pengajuan registrasi ditolak dan dihapus.' });
+    }
+
+    if (action === 'RESET_PASSWORD') {
+      return NextResponse.json(
+        {
+          error:
+            'Reset password manual oleh Admin dinonaktifkan demi keamanan. Minta user mengajukan Lupa Password di halaman Login, lalu Admin cukup menyetujui (Approve) atau menolak (Reject).',
+        },
+        { status: 400 }
+      );
     }
 
     const targetId = Number(id_teknisi);
@@ -277,19 +361,6 @@ export async function PATCH(req: NextRequest) {
           ? 'Personel ditampilkan di dropdown teknisi lapangan SPK/PM.'
           : 'Personel disaring keluar (Non-Lapangan) dari dropdown SPK/PM.',
       });
-    }
-
-    if (action === 'RESET_PASSWORD') {
-      const pwd = String(new_password || '');
-      if (pwd.length < 6) {
-        return NextResponse.json({ error: 'Password baru minimal 6 karakter.' }, { status: 400 });
-      }
-      await sql`
-        UPDATE master_teknisi
-        SET password_hash = ${hashPassword(pwd)}
-        WHERE id_teknisi = ${targetId}
-      `;
-      return NextResponse.json({ success: true, message: 'Password berhasil direset.' });
     }
 
     return NextResponse.json({ error: 'Aksi tidak dikenal.' }, { status: 400 });

@@ -1,16 +1,19 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
 
 export default function LiveClock() {
+  const { lang } = useAppPreferences();
   const [timeText, setTimeText] = useState('--:--');
   const [dateText, setDateText] = useState('');
 
   useEffect(() => {
+    const locale = lang === 'en' ? 'en-GB' : 'id-ID';
     const update = () => {
       const now = new Date();
       setTimeText(
-        new Intl.DateTimeFormat('id-ID', {
+        new Intl.DateTimeFormat(locale, {
           timeZone: 'Asia/Jakarta',
           hour: '2-digit',
           minute: '2-digit',
@@ -19,7 +22,7 @@ export default function LiveClock() {
         }).format(now) + ' WIB'
       );
       setDateText(
-        new Intl.DateTimeFormat('id-ID', {
+        new Intl.DateTimeFormat(locale, {
           timeZone: 'Asia/Jakarta',
           weekday: 'short',
           day: '2-digit',
@@ -31,14 +34,14 @@ export default function LiveClock() {
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [lang]);
 
   return (
-    <div className="text-right leading-tight select-none">
-      <div className="text-xs sm:text-sm font-bold tracking-wide text-sky-300 tabular-nums">
+    <div className="flex flex-col items-end leading-tight select-none">
+      <span className="text-xs font-bold tracking-wide text-sky-700 tabular-nums">
         {timeText}
-      </div>
-      {dateText && <div className="text-[10px] sm:text-xs text-slate-300">{dateText}</div>}
+      </span>
+      {dateText && <span className="text-[10px] font-medium text-slate-500">{dateText}</span>}
     </div>
   );
 }

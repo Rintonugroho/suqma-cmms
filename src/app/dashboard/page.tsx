@@ -4,6 +4,7 @@ import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMa
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
 import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem } from '@/components/AppShell';
 import SparepartModule, { type SparepartSubTab } from '@/components/SparepartModule';
 import AdminUsersPanel from '@/components/AdminUsersPanel';
@@ -14,6 +15,8 @@ import BerandaView from '@/components/BerandaView';
 import DataMesinView from '@/components/DataMesinView';
 import MasterDataView from '@/components/MasterDataView';
 import ShiftScheduleView from '@/components/ShiftScheduleView';
+import SpkWorkspaceView from '@/components/SpkWorkspaceView';
+import PmWorkspaceView from '@/components/PmWorkspaceView';
 import LaporanView from '@/components/LaporanView';
 import PengaturanView from '@/components/PengaturanView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
@@ -31,6 +34,7 @@ interface SessionUser {
   nama_panggilan: string;
   role_akses: UserRole;
   is_system_admin?: boolean;
+  avatar_url?: string | null;
 }
 
 interface UnregisteredPerson {
@@ -144,7 +148,12 @@ export default function DashboardPage() {
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [hasAdmin, setHasAdmin] = useState(true);
   const [unregisteredList, setUnregisteredList] = useState<UnregisteredPerson[]>([]);
-  const [authMode, setAuthMode] = useState<'LOGIN' | 'REGISTER'>('LOGIN');
+  const { lang, toggleLang, tr } = useAppPreferences();
+  const [authMode, setAuthMode] = useState<'LOGIN' | 'REGISTER' | 'RESET'>('LOGIN');
+  const [resetUser, setResetUser] = useState('');
+  const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfirmPass, setResetConfirmPass] = useState('');
+  const [resetReason, setResetReason] = useState('');
   const [authMsg, setAuthMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -251,7 +260,7 @@ export default function DashboardPage() {
 
   const resetSpkFilters = useCallback((role: string) => {
     setSpkScope('ALL');
-    setStatusFilter(role === 'ADMIN' ? 'ALL' : 'OPEN');
+    setStatusFilter('ALL');
     setSpkFromDate('');
     setSpkToDate('');
   }, []);
@@ -925,14 +934,71 @@ export default function DashboardPage() {
     );
   }
 
+  async function handleRequestPasswordReset(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthMsg(null);
+    if (resetNewPass.length < 6) {
+      setAuthMsg({ type: 'err', text: tr('Password baru minimal 6 karakter.', 'New password must be at least 6 characters.') });
+      return;
+    }
+    if (resetNewPass !== resetConfirmPass) {
+      setAuthMsg({ type: 'err', text: tr('Konfirmasi password baru tidak sama.', 'New password confirmation does not match.') });
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: resetUser.trim(),
+          new_password: resetNewPass,
+          confirm_password: resetConfirmPass,
+          reason: resetReason.trim(),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.success) {
+        setAuthMsg({ type: 'err', text: d.error || tr('Gagal mengirim permintaan reset password.', 'Failed to submit password reset request.') });
+      } else {
+        setAuthMsg({
+          type: 'ok',
+          text: tr(
+            'Permintaan reset password terkirim! Password baru Anda akan aktif setelah disetujui (Approve) oleh Admin Sistem.',
+            'Password reset request submitted! Your new password will activate once approved by System Admin.'
+          ),
+        });
+        setResetNewPass('');
+        setResetConfirmPass('');
+        setResetReason('');
+        setAuthMode('LOGIN');
+      }
+    } catch {
+      setAuthMsg({ type: 'err', text: tr('Gagal terhubung ke server.', 'Failed to connect to server.') });
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   if (!currentUser) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-900 p-4 text-white">
         <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
-            PT Summa Makmur Persada
-          </p>
-          <h1 className="mt-1 text-xl font-bold">PORTAL SUQMA CMMS</h1>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
+                PT Summa Makmur Persada
+              </p>
+              <h1 className="mt-1 text-xl font-bold">PORTAL SUQMA CMMS</h1>
+            </div>
+            <button
+              type="button"
+              onClick={toggleLang}
+              className="rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1 text-[11px] font-extrabold text-sky-300 hover:border-sky-400"
+            >
+              {lang.toUpperCase()}
+            </button>
+          </div>
 
           {!hasAdmin ? (
             <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
@@ -1011,8 +1077,109 @@ export default function DashboardPage() {
                 disabled={authBusy}
                 className="w-full rounded-lg bg-sky-600 py-2.5 text-sm font-bold hover:bg-sky-500 disabled:bg-slate-600"
               >
-                {authBusy ? 'MEMPROSES...' : 'MASUK DASHBOARD'}
+                {authBusy ? tr('MEMPROSES...', 'PROCESSING...') : tr('MASUK DASHBOARD', 'SIGN IN')}
               </button>
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('RESET');
+                    setResetUser(loginUser);
+                    setAuthMsg(null);
+                  }}
+                  className="text-xs font-semibold text-sky-400 hover:text-sky-300 hover:underline"
+                >
+                  {tr('Lupa password? Ajukan reset password mandiri', 'Forgot password? Request self-service reset')}
+                </button>
+              </div>
+            </form>
+          ) : authMode === 'RESET' && hasAdmin ? (
+            <form onSubmit={handleRequestPasswordReset} className="mt-4 space-y-3">
+              <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-3 text-[11px] text-sky-200">
+                {tr(
+                  'Buat password baru Anda sendiri di bawah ini. Password dienkripsi otomatis dan akan aktif setelah disetujui (Approve) oleh Admin Sistem.',
+                  'Set your own new password below. It is encrypted immediately and activates once approved by a System Admin.'
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  {tr('ID Login (Username) *', 'Login ID (Username) *')}
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  placeholder={tr('Masukkan username akun Anda', 'Enter your account username')}
+                  value={resetUser}
+                  onChange={(e) => setResetUser(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300">
+                    {tr('Password Baru *', 'New Password *')}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder={tr('Min. 6 karakter', 'Min. 6 chars')}
+                    value={resetNewPass}
+                    onChange={(e) => setResetNewPass(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300">
+                    {tr('Konfirmasi Password *', 'Confirm Password *')}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder={tr('Ulangi password baru', 'Repeat new password')}
+                    value={resetConfirmPass}
+                    onChange={(e) => setResetConfirmPass(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300">
+                  {tr('Catatan untuk Admin (Opsional)', 'Note for Admin (Optional)')}
+                </label>
+                <input
+                  type="text"
+                  placeholder={tr('Contoh: Lupa password setelah ganti HP', 'Example: Forgot password after changing phone')}
+                  value={resetReason}
+                  onChange={(e) => setResetReason(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full rounded-lg bg-sky-600 py-2.5 text-sm font-bold hover:bg-sky-500 disabled:bg-slate-600"
+              >
+                {authBusy
+                  ? tr('MENGIRIM...', 'SUBMITTING...')
+                  : tr('KIRIM PERMINTAAN RESET', 'SUBMIT RESET REQUEST')}
+              </button>
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode('LOGIN');
+                    setAuthMsg(null);
+                  }}
+                  className="text-xs font-semibold text-slate-400 hover:text-white"
+                >
+                  ← {tr('Kembali ke Masuk (Login)', 'Back to Sign In')}
+                </button>
+              </div>
             </form>
           ) : (
             <form onSubmit={handleRegister} className="mt-4 space-y-3">
@@ -1440,6 +1607,7 @@ export default function DashboardPage() {
         onSelectSection={handleSelectSection}
         userName={currentUser.nama_panggilan}
         userRole={currentUser.role_akses}
+        userAvatarUrl={currentUser.avatar_url}
         badgeCount={spkActionBadge}
         sparepartBadgeCount={sparepartActionBadge}
         notifications={notificationItems}
@@ -1534,468 +1702,167 @@ export default function DashboardPage() {
           />
         )}
         {activeSection === 'spk' && (
-          <>
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => setSpkScope('ALL')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                    spkScope === 'ALL' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  Semua SPK
-                </button>
-                <button
-                  onClick={() => setSpkScope('UNASSIGNED')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                    spkScope === 'UNASSIGNED' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  Belum Ada Teknisi
-                </button>
-                <button
-                  onClick={() => setSpkScope('MINE')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                    spkScope === 'MINE' ? 'bg-sky-700 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  Tugas Saya ({currentUser.nama_panggilan})
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500">Dari Tanggal</label>
-                  <input
-                    type="date"
-                    title="Hari produksi mulai 08.00 WIB"
-                    value={spkFromDate}
-                    onChange={(e) => setSpkFromDate(e.target.value)}
-                    className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-500">Sampai Tanggal</label>
-                  <input
-                    type="date"
-                    title="Akhir hari produksi pukul 08.00 WIB keesokan hari"
-                    value={spkToDate}
-                    onChange={(e) => setSpkToDate(e.target.value)}
-                    className="mt-0.5 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                </div>
-                {(spkFromDate || spkToDate) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSpkFromDate('');
-                      setSpkToDate('');
-                    }}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                  >
-                    Reset
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleExportSpkExcel}
-                  disabled={exportingSpk}
-                  className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:bg-slate-400"
-                >
-                  {exportingSpk ? 'Menyiapkan Excel...' : 'Export Excel (.xlsx)'}
-                </button>
-              </div>
-            </div>
-
-            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border-l-4 border-red-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">SPK OPEN</p>
-                <p className="text-2xl font-bold text-red-600">{openCount}</p>
-              </div>
-              <div className="rounded-xl border-l-4 border-amber-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">IN PROGRESS</p>
-                <p className="text-2xl font-bold text-amber-600">{progCount}</p>
-              </div>
-              <div className="rounded-xl border-l-4 border-indigo-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">PENDING PART</p>
-                <p className="text-2xl font-bold text-indigo-600">{pendingPartCount}</p>
-              </div>
-              <div className="rounded-xl border-l-4 border-emerald-500 bg-white p-4 shadow-sm">
-                <p className="text-xs text-slate-500">CLOSED</p>
-                <p className="text-2xl font-bold text-emerald-600">{closedCount}</p>
-              </div>
-            </div>
-
-            <div className="mb-4 flex flex-wrap gap-2">
-              {['ALL', 'OPEN', 'IN PROGRESS', 'PENDING PART', 'CLOSED'].map((st) => (
-                <button
-                  key={st}
-                  onClick={() => setStatusFilter(st)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    statusFilter === st ? 'bg-slate-800 text-white' : 'border bg-white text-slate-700'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-
-            {loadingData ? (
-              <p className="p-6 text-center text-sm text-slate-500">Memuat daftar SPK...</p>
-            ) : spkList.length === 0 ? (
-              <div className="rounded-xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-                Tidak ada tiket SPK pada tampilan ini.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {spkList.map((s) => (
-                  <div key={s.id_spk} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded bg-slate-900 px-2 py-0.5 text-xs font-bold text-white">
-                            SPK #{s.no_spk}
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 text-xs font-bold ${
-                              s.status === 'OPEN'
-                                ? 'bg-red-100 text-red-700'
-                                : s.status === 'CLOSED'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {s.status}
-                          </span>
-                          {s.jenis_spk === 'PREVENTIVE' && (
-                            <span className="rounded bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                              AUTO-PM
-                            </span>
-                          )}
-                        </div>
-                        <h3 className="mt-1.5 text-base font-bold text-slate-900">
-                          {s.equipment} <span className="font-normal text-slate-500">&rarr; {s.sub_equipment}</span>
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Pelapor: {s.requester} ({s.departemen} • Shift {s.shift}) | Kejadian: {String(s.tanggal).slice(0, 10)}{' '}
-                          {s.jam_kejadian} WIB · Laporan diterima: {labelWib(s.timestamp_input)}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {canAssignSpk && s.status !== 'CLOSED' && (
-                          <button
-                            type="button"
-                            onClick={() => openAssignSpk(s)}
-                            className={
-                              s.teknisi && s.teknisi.trim()
-                                ? 'rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100'
-                                : 'rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700'
-                            }
-                          >
-                            {s.teknisi && s.teknisi.trim() ? 'Ubah Teknisi' : 'Tugaskan Teknisi'}
-                          </button>
-                        )}
-                        {canExecSpk && (
-                          <button
-                            type="button"
-                            onClick={() => openEditSpk(s)}
-                            className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
-                          >
-                            Update / Eksekusi
-                          </button>
-                        )}
-                        {allowDeleteSpk && (
-                          <button
-                            type="button"
-                            onClick={() => setDeletingSpk(s)}
-                            className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                          >
-                            Hapus
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 p-2.5 text-xs text-slate-800">
-                      {s.masalah}
-                    </p>
-                    <div className="mt-2 border-t pt-2 text-xs text-slate-600">
-                      <p><b>Teknisi:</b> {s.teknisi || '—'} · <b>Tindakan:</b> {s.action || '—'}</p>
-                      <p>Mulai perbaikan: {labelWib(s.start_perbaikan)} · Selesai: {labelWib(s.selesai_perbaikan)} · Durasi perbaikan: {spanMinutes(s.start_perbaikan, s.selesai_perbaikan) ?? '—'} mnt</p>
-                      {spkNow > 0 && spkTimeWarnings(s, spkNow) && <p className="text-amber-800">Cocokkan dengan log shift: {spkTimeWarnings(s, spkNow)}.</p>}
-                      <p>Mesin stop: {labelWib(s.stop_at)} · Siap produksi: {labelWib(s.ready_at)} · Downtime: {downtimeMinutes(s, spkNow) ?? '—'} mnt {s.stop_at && !s.ready_at ? '(berjalan)' : ''}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
+          <SpkWorkspaceView
+            spkList={spkList}
+            loading={loadingData}
+            spkScope={spkScope}
+            onChangeScope={setSpkScope}
+            statusFilter={statusFilter}
+            onChangeStatusFilter={setStatusFilter}
+            fromDate={spkFromDate}
+            toDate={spkToDate}
+            onChangeFromDate={setSpkFromDate}
+            onChangeToDate={setSpkToDate}
+            exporting={exportingSpk}
+            onExportExcel={handleExportSpkExcel}
+            userNickname={currentUser.nama_panggilan}
+            canAssignSpk={canAssignSpk}
+            canExecSpk={canExecSpk}
+            allowDeleteSpk={allowDeleteSpk}
+            onAssignSpk={openAssignSpk}
+            onEditSpk={openEditSpk}
+            onDeleteSpk={(s) => setDeletingSpk(s)}
+            spkNow={spkNow}
+            formatWib={labelWib}
+            getSpanMinutes={spanMinutes}
+            getTimeWarnings={spkTimeWarnings}
+            getDowntimeMinutes={downtimeMinutes}
+            totalCounts={{
+              open: openCount,
+              inProgress: progCount,
+              pendingPart: pendingPartCount,
+              closed: closedCount,
+            }}
+          />
         )}
-
         {activeSection === 'pm' && (
-          <>
-            {pmList.length === 0 && !loadingData && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
-                <span>
-                  Belum ada jadwal pada periode ini.
-                  {pmNearestDate ? ` Jadwal terdekat tersedia pada ${pmNearestDate}.` : ''}
-                </span>
-                {pmNearestDate && (
+          <PmWorkspaceView
+            pmDate={pmDate}
+            onChangeDate={setPmDate}
+            pmPic={pmPic}
+            onChangePic={setPmPic}
+            pmFreq={pmFreq}
+            onChangeFreq={setPmFreq}
+            pmList={pmList}
+            nearestDate={pmNearestDate}
+            loading={loadingData}
+            isAdmin={isCmmsAdmin(currentUser.role_akses)}
+            canExecute={canExecSpk}
+            userNickname={currentUser.nama_panggilan}
+            teknisiList={teknisiList}
+            onCheckPm={handlePmCheck}
+            onReassignSingle={handleReassignSinglePm}
+            onGeneratePmH3={triggerGeneratePmH3}
+            getConditionVisual={getMachineConditionVisual}
+            getDayInfo={getPmDayInfo}
+            renderPredictive={(pm) => (
+              <div className="mt-1.5 space-y-2">
+                {String(pm.status || '').toLowerCase() === 'open' ? (
+                  <PmNumericInput
+                    task={pm}
+                    value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
+                    onChange={(val) =>
+                      setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
+                    }
+                  />
+                ) : (
+                  pm.nilai_aktual !== null &&
+                  pm.nilai_aktual !== undefined && (
+                    <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                      <span>
+                        Aktual: {pm.nilai_aktual} {pm.satuan_aktual || pm.satuan_ukur || ''}
+                      </span>
+                      {pm.hasil_eval && (
+                        <span
+                          className={
+                            pm.hasil_eval === 'NG'
+                              ? 'text-red-600'
+                              : pm.hasil_eval === 'WARNING'
+                                ? 'text-amber-600'
+                                : 'text-emerald-600'
+                          }
+                        >
+                          ({pm.hasil_eval})
+                        </span>
+                      )}
+                    </div>
+                  )
+                )}
+                <div>
                   <button
                     type="button"
-                    onClick={() => setPmDate(pmNearestDate)}
-                    className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                    onClick={() => setTrendKodeTask(pm.kode_task)}
+                    className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-50"
                   >
-                    Menuju Periode Terdekat (${pmNearestDate})
-                  </button>
-                )}
-              </div>
-            )}
-            {isCmmsAdmin(currentUser.role_akses) && (
-              <form
-                onSubmit={handleReassignEquipmentPm}
-                className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm"
-              >
-                <p className="text-xs font-bold text-indigo-900">
-                  Update Alokasi PIC PM per Mesin (Khusus Admin — Berlaku ke Master Task List &amp; Jadwal Open)
-                </p>
-                <div className="mt-2 flex flex-wrap items-end gap-2">
-                  <div className="min-w-[200px] flex-1">
-                    <label className="block text-[11px] font-semibold text-slate-600">Pilih Mesin</label>
-                    <select
-                      required
-                      value={reassignEquip}
-                      onChange={(e) => setReassignEquip(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                    >
-                      <option value="">-- Pilih Equipment --</option>
-                      {uniqueEquipments.map((eq) => (
-                        <option key={eq.kode_equipment} value={eq.kode_equipment}>
-                          [{eq.kode_equipment}] {eq.equipment}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="min-w-[160px]">
-                    <label className="block text-[11px] font-semibold text-slate-600">Teknisi PIC Baru</label>
-                    <select
-                      required
-                      value={reassignPic}
-                      onChange={(e) => setReassignPic(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                    >
-                      <option value="">-- Pilih Teknisi --</option>
-                      {teknisiList.map((t) => (
-                        <option key={t.nama_panggilan} value={t.nama_panggilan}>
-                          {t.nama_panggilan}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={reassignBusy}
-                    className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:bg-slate-400"
-                  >
-                    {reassignBusy ? 'Memproses...' : 'Update PIC Mesin'}
+                    Lihat Tren
                   </button>
                 </div>
-              </form>
+              </div>
             )}
-
-            {isCmmsAdmin(currentUser.role_akses) && (
-              <PmExcelImporter
-                onImported={(firstDate) => {
-                  if (firstDate) setPmDate(firstDate);
-                  loadPm();
-                }}
-                onBanner={(msg) => setBanner(msg)}
-              />
-            )}
-
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Tanggal Jadwal PM</label>
-                  <input
-                    type="date"
-                    value={pmDate}
-                    onChange={(e) => setPmDate(e.target.value)}
-                    className="mt-1 rounded-lg border border-slate-300 p-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Teknisi PIC</label>
-                  {isCmmsAdmin(currentUser.role_akses) ? (
-                    <select
-                      value={pmPic}
-                      onChange={(e) => setPmPic(e.target.value)}
-                      className="mt-1 rounded-lg border border-slate-300 bg-white p-2 text-xs"
-                    >
-                      <option value="ALL">Semua Teknisi</option>
-                      {teknisiList.map((t) => (
-                        <option key={t.nama_panggilan} value={t.nama_panggilan}>
-                          {t.nama_panggilan}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div className="mt-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900">
-                      {currentUser.nama_panggilan} (Tugas Anda)
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Filter Siklus</label>
-                  <select
-                    value={pmFreq}
-                    onChange={(e) => setPmFreq(e.target.value)}
-                    className="mt-1 rounded-lg border border-slate-300 bg-white p-2 text-xs"
+            adminToolsSlot={
+              isCmmsAdmin(currentUser.role_akses) ? (
+                <>
+                  <form
+                    onSubmit={handleReassignEquipmentPm}
+                    className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5"
                   >
-                    <option value="NON_HARIAN">Non-Harian (Mingguan–2 Tahunan)</option>
-                    <option value="HARIAN">Harian Saja</option>
-                    <option value="ALL">Semua Frekuensi</option>
-                  </select>
-                </div>
-              </div>
-
-              {isCmmsAdmin(currentUser.role_akses) && (
-                <button
-                  onClick={triggerGeneratePmH3}
-                  className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"
-                >
-                  Terbitkan SPK PM Tanggal Ini
-                </button>
-              )}
-            </div>
-
-            {loadingData ? (
-              <p className="p-6 text-center text-sm text-slate-500">Memuat jadwal PM...</p>
-            ) : pmList.length === 0 ? (
-              <div className="rounded-xl bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-                Tidak ada jadwal PM pada tanggal dan filter tersebut.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {pmList
-                  .map((pm) => ({
-                    pm,
-                    cond: getMachineConditionVisual(pm.kondisi_mesin),
-                    dayInfo: getPmDayInfo(pm.date, pmDate),
-                  }))
-                  .map(({ pm, cond, dayInfo }) => (
-                  <div key={pm.id_jadwal} className={`rounded-xl border p-4 shadow-sm ${cond.cardClass}`}>
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${dayInfo.badgeClass}`}>
-                            {dayInfo.dayLabel} • {dayInfo.formattedDate}
-                          </span>
-                          <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${cond.badgeClass}`}>
-                            {cond.label}
-                          </span>
-                          <span className="rounded bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">
-                            {pm.frequency}
-                          </span>
-                        </div>
-                        <span className="text-xs font-semibold text-slate-600">
-                          {pm.kode_task} • PIC: <b>{pm.responsible_party}</b>
-                        </span>
-                        <h4 className="mt-1 text-sm font-bold">
-                          {pm.equipment} &rarr; {pm.sub_equipment}
-                        </h4>
-                        <p className="mt-1 text-xs text-slate-800">{pm.maintenance_task}</p>
-                        {pm.kriteria_standar && (
-                          <p className="mt-1 text-xs text-slate-500">
-                            <b>Standar:</b> {pm.kriteria_standar}
-                          </p>
-                        )}
-                {pm.is_predictive && (
-                  <div className="mt-2 space-y-2">
-                    {String(pm.status || '').toLowerCase() === 'open' ? (
-                      <PmNumericInput
-                        task={pm}
-                        value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
-                        onChange={(val) =>
-                          setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
-                        }
-                      />
-                    ) : (
-                      pm.nilai_aktual !== null &&
-                      pm.nilai_aktual !== undefined && (
-                        <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          <span>
-                            Aktual: {pm.nilai_aktual} {pm.satuan_aktual || pm.satuan_ukur || ''}
-                          </span>
-                          {pm.hasil_eval && (
-                            <span
-                              className={
-                                pm.hasil_eval === 'NG'
-                                  ? 'text-red-600'
-                                  : pm.hasil_eval === 'WARNING'
-                                    ? 'text-amber-600'
-                                    : 'text-emerald-600'
-                              }
-                            >
-                              ({pm.hasil_eval})
-                            </span>
-                          )}
-                        </div>
-                      )
-                    )}
-                    <div>
+                    <p className="text-xs font-bold text-indigo-900">
+                      Update Alokasi PIC PM per Mesin (Berlaku ke Master Task List &amp; Jadwal Open)
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-end gap-2">
+                      <div className="min-w-[200px] flex-1">
+                        <label className="block text-[11px] font-semibold text-slate-600">Pilih Mesin</label>
+                        <select
+                          required
+                          value={reassignEquip}
+                          onChange={(e) => setReassignEquip(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                        >
+                          <option value="">-- Pilih Equipment --</option>
+                          {uniqueEquipments.map((eq) => (
+                            <option key={eq.kode_equipment} value={eq.kode_equipment}>
+                              [{eq.kode_equipment}] {eq.equipment}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="min-w-[160px]">
+                        <label className="block text-[11px] font-semibold text-slate-600">Teknisi PIC Baru</label>
+                        <select
+                          required
+                          value={reassignPic}
+                          onChange={(e) => setReassignPic(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                        >
+                          <option value="">-- Pilih Teknisi --</option>
+                          {teknisiList.map((t) => (
+                            <option key={t.nama_panggilan} value={t.nama_panggilan}>
+                              {t.nama_panggilan}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <button
-                        type="button"
-                        onClick={() => setTrendKodeTask(pm.kode_task)}
-                        className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-50"
+                        type="submit"
+                        disabled={reassignBusy}
+                        className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:bg-slate-400"
                       >
-                        Lihat Tren
+                        {reassignBusy ? 'Memproses...' : 'Update PIC Mesin'}
                       </button>
                     </div>
-                  </div>
-                )}
-                      </div>
+                  </form>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isCmmsAdmin(currentUser.role_akses) && pm.status === 'Open' && (
-                          <button
-                            onClick={() => handleReassignSinglePm(pm)}
-                            className="rounded-lg border border-indigo-300 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-50"
-                          >
-                            Ganti PIC
-                          </button>
-                        )}
-                        {pm.status === 'Closed' ? (
-                          <span className="rounded-lg bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
-                            OK (Selesai)
-                          </span>
-                        ) : pm.status.startsWith('NG') ? (
-                          <span className="rounded-lg bg-red-100 px-3 py-1.5 text-xs font-bold text-red-800">
-                            {pm.status}
-                          </span>
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => handlePmCheck(pm, 'OK')}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                            >
-                              &#10003; OK
-                            </button>
-                            <button
-                              onClick={() => handlePmCheck(pm, 'NG')}
-                              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
-                            >
-                              &#10005; NG
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
+                  <PmExcelImporter
+                    onImported={(firstDate) => {
+                      if (firstDate) setPmDate(firstDate);
+                      loadPm();
+                    }}
+                    onBanner={(msg) => setBanner(msg)}
+                  />
+                </>
+              ) : undefined
+            }
+          />
         )}
 
         {activeSection === 'pengaturan' && (
@@ -2003,6 +1870,10 @@ export default function DashboardPage() {
             isAdmin={isCmmsAdmin(currentUser.role_akses)}
             userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
             userRole={currentUser.role_akses}
+            userAvatarUrl={currentUser.avatar_url}
+            onAvatarUpdated={(nextUrl) =>
+              setCurrentUser((prev) => (prev ? { ...prev, avatar_url: nextUrl } : prev))
+            }
             adminUsersSlot={
               canManageUsers(currentUser.role_akses, currentUser.is_system_admin) ? (
                 <AdminUsersPanel

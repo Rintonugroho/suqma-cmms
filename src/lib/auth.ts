@@ -15,6 +15,7 @@ export interface SessionUser {
   departemen?: string;
   is_field_technician?: boolean;
   is_system_admin?: boolean;
+  avatar_url?: string | null;
 }
 
 let userSchemaReadyPromise: Promise<void> | null = null;
@@ -27,7 +28,8 @@ export async function ensureUserSchema(): Promise<void> {
           ADD COLUMN IF NOT EXISTS email VARCHAR(120),
           ADD COLUMN IF NOT EXISTS departemen VARCHAR(50) DEFAULT 'Maintenance',
           ADD COLUMN IF NOT EXISTS is_field_technician BOOLEAN DEFAULT TRUE,
-          ADD COLUMN IF NOT EXISTS is_system_admin BOOLEAN NOT NULL DEFAULT FALSE
+          ADD COLUMN IF NOT EXISTS is_system_admin BOOLEAN NOT NULL DEFAULT FALSE,
+          ADD COLUMN IF NOT EXISTS avatar_url TEXT
       `;
       await sql`
         UPDATE master_teknisi
@@ -67,8 +69,11 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 export function signSession(user: SessionUser): string {
+  // Jangan masukkan avatar_url (base64) ke cookie sesi agar ukuran cookie tetap kecil
+  const { avatar_url: _omitAvatar, ...cookieUser } = user;
+  void _omitAvatar;
   const payload = {
-    ...user,
+    ...cookieUser,
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
   };
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -119,7 +124,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       email,
       COALESCE(departemen, 'Maintenance') AS departemen,
       COALESCE(is_field_technician, TRUE) AS is_field_technician,
-      COALESCE(is_system_admin, FALSE) AS is_system_admin
+      COALESCE(is_system_admin, FALSE) AS is_system_admin,
+      avatar_url
     FROM master_teknisi
     WHERE id_teknisi = ${payload.id_teknisi}
     LIMIT 1
@@ -137,5 +143,6 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     departemen: String(row.departemen || 'Maintenance'),
     is_field_technician: Boolean(row.is_field_technician),
     is_system_admin: Boolean(row.is_system_admin),
+    avatar_url: row.avatar_url ? String(row.avatar_url) : null,
   };
 }

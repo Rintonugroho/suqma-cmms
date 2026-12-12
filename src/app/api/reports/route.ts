@@ -2,7 +2,7 @@ import { downtimeMinutes } from '@/lib/spk-time';
 import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { mergedDuration, type Stop } from '@/lib/availability';
+import { mergedDuration, productionDay, report, type Stop } from '@/lib/availability';
 import { sql } from '@/lib/db';
 
 function parseDateParam(raw: string | null): string | null {
@@ -38,10 +38,25 @@ export async function GET(req: NextRequest) {
     const today = getTodayWib();
 
     if (type === 'overview') {
-      const [assetRows, spkStats, pmTodayStats, nextPmRow, prevPmRow] = await Promise.all([
+      const nowMs = Date.now();
+      const from30Iso = new Date(productionDay(nowMs) - 29 * 86400000).toISOString();
+
+      const [
+        assetRows,
+        spkStats,
+        activeSpkRows,
+        mttrRows,
+        availEventRows,
+        trackingRows,
+        pmTodayStats,
+        pmMonthStats,
+        nextPmRow,
+        prevPmRow,
+      ] = await Promise.all([
         sql`
           SELECT
             kode_equipment,
+            MAX(UPPER(TRIM(equipment))) AS equipment_name,
             MAX(COALESCE(NULLIF(TRIM(grup_equipment), ''), 'LAINNYA')) AS grup_equipment,
             COUNT(*)::int AS sub_count
           FROM master_equipment_sub
@@ -53,11 +68,75 @@ export async function GET(req: NextRequest) {
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN')::int AS open_count,
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'IN PROGRESS')::int AS progress_count,
             COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending_part_count,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN' AND NULLIF(TRIM(teknisi), '') IS NULL)::int AS unassigned_open,
-            COUNT(DISTINCT UPPER(TRIM(equipment))) FILTER (WHERE stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP))::int AS stopped_now
+            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN' AND NULLIF(TRIM(teknisi), '') IS NULL)::int AS unassigned_open
           FROM spk_corrective
           WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         `,
+        sql`
+          SELECT
+            id_spk,
+            no_spk,
+            equipment,
+            COALESCE(sub_equipment, '-') AS sub_equipment,
+            COALESCE(kondisi_mesin_saat_lapor, '') AS kondisi_mesin_saat_lapor,
+            COALESCE(masalah, '') AS masalah,
+            COALESCE(status, 'OPEN') AS status,
+            teknisi,
+            tanggal::text AS tanggal,
+            COALESCE(jam_kejadian::text, '') AS jam_kejadian,
+            stop_at,
+            ready_at,
+            (stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)) AS is_stopped_now
+          FROM spk_corrective
+          WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND UPPER(TRIM(status)) <> 'CLOSED'
+          ORDER BY
+            CASE
+              WHEN stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP) THEN 1
+              WHEN UPPER(COALESCE(kondisi_mesin_saat_lapor, '')) LIKE '%BREAKDOWN%' THEN 2
+              WHEN UPPER(TRIM(status)) = 'OPEN' THEN 3
+              WHEN UPPER(TRIM(status)) = 'IN PROGRESS' THEN 4
+              ELSE 5
+            END,
+            no_spk DESC
+          LIMIT 50
+        `,
+        sql`
+          SELECT
+            ROUND(AVG(dur_min))::int AS avg_mttr_min,
+            COUNT(*)::int AS closed_count
+          FROM (
+            SELECT
+              CASE
+                WHEN COALESCE(waktu_perbaikan_menit, 0) > 0 THEN waktu_perbaikan_menit::numeric
+                WHEN stop_at IS NOT NULL AND ready_at IS NOT NULL AND ready_at > stop_at
+                  THEN EXTRACT(EPOCH FROM (ready_at - stop_at)) / 60.0
+                ELSE NULL
+              END AS dur_min
+            FROM spk_corrective
+            WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+              AND UPPER(TRIM(status)) = 'CLOSED'
+              AND tanggal >= (${today}::date - 30)
+          ) t
+          WHERE dur_min IS NOT NULL AND dur_min > 0
+        `.catch(() => [{ avg_mttr_min: null, closed_count: 0 }]),
+        sql`
+          SELECT
+            UPPER(TRIM(equipment)) AS machine,
+            no_spk,
+            stop_at,
+            ready_at,
+            UPPER(TRIM(status)) <> 'CLOSED' AS active
+          FROM spk_corrective
+          WHERE stop_at IS NOT NULL
+            AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+            AND (
+              ready_at IS NULL
+              OR ready_at >= ${from30Iso}::timestamptz
+              OR UPPER(TRIM(status)) <> 'CLOSED'
+            )
+        `.catch(() => []),
+        sql`SELECT started_at FROM availability_tracking WHERE singleton LIMIT 1`.catch(() => []),
         sql`
           SELECT
             COUNT(*)::int AS total_today,
@@ -66,6 +145,15 @@ export async function GET(req: NextRequest) {
           WHERE date = ${today}::date
             AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
         `,
+        sql`
+          SELECT
+            COUNT(*)::int AS total_month,
+            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_month
+          FROM jadwal_pm
+          WHERE date >= date_trunc('month', ${today}::date)::date
+            AND date < (date_trunc('month', ${today}::date) + interval '1 month')::date
+            AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+        `.catch(() => [{ total_month: 0, done_month: 0 }]),
         sql`
           SELECT MIN(date)::text AS nearest_next
           FROM jadwal_pm
@@ -83,9 +171,95 @@ export async function GET(req: NextRequest) {
       const totalMachines = assetRows.length;
       const utilityMachines = assetRows.filter((r) => isUtilityGroup(String(r.grup_equipment))).length;
       const totalSubEquipments = assetRows.reduce((s, r) => s + Number(r.sub_count || 0), 0);
+      const allMachineNames = assetRows
+        .map((r) => String(r.equipment_name || '').trim().toUpperCase())
+        .filter(Boolean);
+
+      // Kondisi mesin real-time yang saling eksklusif (Running + Stop + Abnormal = Total Mesin)
+      const stoppedSet = new Set<string>();
+      const abnormalSet = new Set<string>();
+      for (const row of activeSpkRows) {
+        const eq = String(row.equipment || '').trim().toUpperCase();
+        if (!eq) continue;
+        if (Boolean(row.is_stopped_now)) {
+          stoppedSet.add(eq);
+        }
+      }
+      for (const row of activeSpkRows) {
+        const eq = String(row.equipment || '').trim().toUpperCase();
+        if (!eq || stoppedSet.has(eq)) continue;
+        abnormalSet.add(eq);
+      }
+
+      const stoppedNow = stoppedSet.size;
+      const abnormalNow = Math.min(Math.max(0, totalMachines - stoppedNow), abnormalSet.size);
+      const runningNow = Math.max(0, totalMachines - stoppedNow - abnormalNow);
+
+      // Hitung Availability 30 hari terakhir (sama dengan Analisis Maintenance)
+      const allowedSet = new Set(allMachineNames);
+      const availEvents: Stop[] = availEventRows
+        .filter((r) => allowedSet.has(String(r.machine || '')))
+        .map((r) => ({
+          machine: String(r.machine),
+          ticket: String(r.no_spk),
+          start: new Date(String(r.stop_at)).getTime(),
+          end: r.ready_at ? new Date(String(r.ready_at)).getTime() : null,
+          active: Boolean(r.active),
+        }));
+      const startedAtMs = trackingRows[0]?.started_at
+        ? new Date(String(trackingRows[0].started_at)).getTime()
+        : nowMs;
+      const availSummary = report(allMachineNames, availEvents, 30, nowMs, startedAtMs, 0);
+      const availabilityPct =
+        typeof availSummary.percent === 'number' && Number.isFinite(availSummary.percent)
+          ? Number(availSummary.percent.toFixed(1))
+          : null;
+
+      const todayTotal = Number(pmTodayStats[0]?.total_today || 0);
+      const todayDone = Number(pmTodayStats[0]?.done_today || 0);
+      const monthTotal = Number(pmMonthStats[0]?.total_month || 0);
+      const monthDone = Number(pmMonthStats[0]?.done_month || 0);
+
       const nearestDate =
         (nextPmRow[0]?.nearest_next ? String(nextPmRow[0].nearest_next).slice(0, 10) : null) ||
         (prevPmRow[0]?.nearest_prev ? String(prevPmRow[0].nearest_prev).slice(0, 10) : null);
+
+      const agendaDate = todayTotal > 0 ? today : nearestDate;
+      const agendaPmRows = agendaDate
+        ? await sql`
+            SELECT
+              id_jadwal,
+              date::text AS date,
+              COALESCE(kode_equipment, '') AS kode_equipment,
+              COALESCE(equipment, '') AS equipment,
+              COALESCE(sub_equipment, '') AS sub_equipment,
+              COALESCE(kode_task, '') AS kode_task,
+              COALESCE(maintenance_task, '') AS maintenance_task,
+              COALESCE(frequency, '') AS frequency,
+              COALESCE(responsible_party, '') AS responsible_party,
+              COALESCE(status, 'Open') AS status
+            FROM jadwal_pm
+            WHERE date = ${agendaDate}::date
+              AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+            ORDER BY
+              CASE WHEN LOWER(COALESCE(status, 'open')) = 'open' THEN 1 ELSE 2 END,
+              id_jadwal ASC
+            LIMIT 6
+          `.catch(() => [])
+        : [];
+
+      const activeIssues = activeSpkRows.slice(0, 6).map((r) => ({
+        id_spk: Number(r.id_spk),
+        no_spk: Number(r.no_spk),
+        equipment: String(r.equipment || '-'),
+        sub_equipment: String(r.sub_equipment || '-'),
+        kondisi: String(r.kondisi_mesin_saat_lapor || ''),
+        masalah: String(r.masalah || ''),
+        status: String(r.status || 'OPEN'),
+        teknisi: r.teknisi ? String(r.teknisi) : null,
+        isStoppedNow: Boolean(r.is_stopped_now),
+        stopAt: r.stop_at ? String(r.stop_at) : null,
+      }));
 
       return NextResponse.json(
         {
@@ -96,23 +270,50 @@ export async function GET(req: NextRequest) {
             utilityMachines,
             totalSubEquipments,
           },
+          machineHealth: {
+            running: runningNow,
+            stopped: stoppedNow,
+            abnormal: abnormalNow,
+            total: totalMachines,
+          },
+          metrics: {
+            availabilityPct,
+            mttrMinutes:
+              mttrRows[0]?.avg_mttr_min != null ? Number(mttrRows[0].avg_mttr_min) : null,
+            closedSpk30d: Number(mttrRows[0]?.closed_count || 0),
+          },
           spk: {
             open: Number(spkStats[0]?.open_count || 0),
             inProgress: Number(spkStats[0]?.progress_count || 0),
             pendingPart: Number(spkStats[0]?.pending_part_count || 0),
             unassignedOpen: Number(spkStats[0]?.unassigned_open || 0),
-            stoppedNow: Number(spkStats[0]?.stopped_now || 0),
+            stoppedNow,
           },
           pm: {
-            todayTotal: Number(pmTodayStats[0]?.total_today || 0),
-            todayDone: Number(pmTodayStats[0]?.done_today || 0),
+            todayTotal,
+            todayDone,
+            monthTotal,
+            monthDone,
             nearestDate,
+            agendaDate,
           },
+          activeIssues,
+          agendaPm: agendaPmRows.map((p) => ({
+            id_jadwal: Number(p.id_jadwal),
+            date: String(p.date || '').slice(0, 10),
+            kode_equipment: String(p.kode_equipment || ''),
+            equipment: String(p.equipment || ''),
+            sub_equipment: String(p.sub_equipment || ''),
+            kode_task: String(p.kode_task || ''),
+            maintenance_task: String(p.maintenance_task || ''),
+            frequency: String(p.frequency || ''),
+            responsible_party: String(p.responsible_party || ''),
+            status: String(p.status || 'Open'),
+          })),
         },
         { headers: { 'Cache-Control': 'private, no-store' } }
       );
     }
-
     if (type === 'spk') {
       const fromDate = parseDateParam(q.get('from'));
       const toDate = parseDateParam(q.get('to'));
