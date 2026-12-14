@@ -673,7 +673,7 @@ export default function SparepartModule({
       const res = await fetch(`/api/sparepart/parts?${qs.toString()}${showInactive && allowEditPart ? '&includeInactive=1' : ''}`, { cache: 'no-store' });
       const d = await res.json();
       if (res.ok) {
-        setParts(d.data || [showInactive, allowEditPart]);
+        setParts(d.data || []);
         setSummary(d.summary || {});
         setPartTotal(d.pagination?.total ?? 0);
         setPartTotalPages(d.pagination?.totalPages ?? 1);
@@ -690,7 +690,7 @@ export default function SparepartModule({
     } finally {
       setPartsLoading(false);
     }
-  }, [partPage, partCat, partStatus, partEquip, partQuery]);
+  }, [partPage, partCat, partStatus, partEquip, partQuery, showInactive, allowEditPart]);
 
   const loadTransactions = useCallback(async () => {
     setTxLoading(true);
@@ -1372,17 +1372,18 @@ export default function SparepartModule({
   const [scannerOpen, setScannerOpen] = useState(false);
 
   useEffect(() => {
-    if ((!showTxForm && !showNewPart && !showNewPr) || scannerOpen) return;
+    if ((!showTxForm && !showNewPart && !showNewPr && !showPartImportModal) || scannerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) {
+      if (e.key === 'Escape' && !busy && !partImportBusy) {
         if (showTxForm) setShowTxForm(false);
         if (showNewPart) setShowNewPart(false);
         if (showNewPr) setShowNewPr(false);
+        if (showPartImportModal) setShowPartImportModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showTxForm, showNewPart, showNewPr, scannerOpen, busy]);
+  }, [showTxForm, showNewPart, showNewPr, showPartImportModal, scannerOpen, busy, partImportBusy]);
   const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   async function handleScannedPartCode(rawText: string) {

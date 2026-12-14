@@ -33,8 +33,11 @@ async function requireSystemAdmin() {
   return { user };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const forContext = (req.nextUrl.searchParams.get('for') || '').trim().toLowerCase();
+    const excludeNonOperational = forContext === 'spk';
+
     const [departemen, teknisi, equipmentSub] = await Promise.all([
       sql`SELECT id_departemen, nama_departemen FROM master_departemen ORDER BY id_departemen ASC`,
       sql`
@@ -45,11 +48,18 @@ export async function GET() {
           AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
         ORDER BY id_teknisi ASC
       `,
-      sql`
-        SELECT no_urut, grup_equipment, equipment, kode_equipment, sub_equipment, kode_sub_equipment
-        FROM master_equipment_sub
-        ORDER BY no_urut ASC, kode_equipment ASC, kode_sub_equipment ASC
-      `,
+      excludeNonOperational
+        ? sql`
+            SELECT no_urut, grup_equipment, equipment, kode_equipment, sub_equipment, kode_sub_equipment
+            FROM master_equipment_sub
+            WHERE UPPER(TRIM(COALESCE(status_aset, 'ACTIVE'))) NOT IN ('ON_ORDER', 'INACTIVE')
+            ORDER BY no_urut ASC, kode_equipment ASC, kode_sub_equipment ASC
+          `
+        : sql`
+            SELECT no_urut, grup_equipment, equipment, kode_equipment, sub_equipment, kode_sub_equipment
+            FROM master_equipment_sub
+            ORDER BY no_urut ASC, kode_equipment ASC, kode_sub_equipment ASC
+          `,
     ]);
 
     return NextResponse.json({ departemen, teknisi, equipmentSub });
