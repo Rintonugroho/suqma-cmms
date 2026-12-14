@@ -1,4 +1,5 @@
 'use client';
+import { invalidateMasterCache } from '@/lib/clientCache';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 

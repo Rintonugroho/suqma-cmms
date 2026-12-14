@@ -1,4 +1,5 @@
 'use client';
+import { fetchMasterCached, invalidateMasterCache, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
 import { useEffect, useMemo, useState } from 'react';
@@ -96,6 +97,7 @@ export default function MasterDataView({
   const [deptSearch, setDeptSearch] = useState('');
   const [techSearch, setTechSearch] = useState('');
   const [tplSearch, setTplSearch] = useState('');
+  const debouncedTplSearch = useDebouncedValue(tplSearch, 300);
   const [tplFreq, setTplFreq] = useState('ALL');
   const [tplPage, setTplPage] = useState(1);
   const [templates, setTemplates] = useState<TemplatePayload | null>(null);
@@ -147,14 +149,15 @@ export default function MasterDataView({
   } | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/master', { signal: controller.signal, cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Gagal memuat master data.'))))
-      .then((d: MasterDataPayload) => {
-        if (!controller.signal.aborted) setMaster(d);
+    let active = true;
+    fetchMasterCached<MasterDataPayload>(masterReloadKey > 0)
+      .then((d) => {
+        if (active) setMaster(d);
       })
       .catch(() => {});
-    return () => controller.abort();
+    return () => {
+      active = false;
+    };
   }, [masterReloadKey]);
 
   useEffect(() => {
@@ -162,7 +165,7 @@ export default function MasterDataView({
     const controller = new AbortController();
     const qs = new URLSearchParams({
       type: 'templates',
-      q: tplSearch,
+      q: debouncedTplSearch,
       freq: tplFreq,
       page: String(tplPage),
       pageSize: '20',
@@ -174,7 +177,7 @@ export default function MasterDataView({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [subTab, tplSearch, tplFreq, tplPage, tplReloadKey]);
+  }, [subTab, debouncedTplSearch, tplFreq, tplPage, tplReloadKey]);
 
   const groupedAssets = useMemo(() => {
     const rows = master?.equipmentSub ?? [];
@@ -288,6 +291,7 @@ export default function MasterDataView({
       }
       setAsetModal(null);
       setNotice({ type: 'ok', text: d.message || 'Struktur Aset tersimpan.' });
+      invalidateMasterCache();
       setMasterReloadKey((k) => k + 1);
       onPersonnelAdded?.();
     } finally {
@@ -313,6 +317,7 @@ export default function MasterDataView({
       }
       setDeptModal(null);
       setNotice({ type: 'ok', text: d.message || 'Departemen tersimpan.' });
+      invalidateMasterCache();
       setMasterReloadKey((k) => k + 1);
       onPersonnelAdded?.();
     } finally {
@@ -338,6 +343,7 @@ export default function MasterDataView({
       }
       setEditingTech(null);
       setNotice({ type: 'ok', text: d.message || 'Data Teknisi diperbarui.' });
+      invalidateMasterCache();
       setMasterReloadKey((k) => k + 1);
       onPersonnelAdded?.();
     } finally {
@@ -1302,7 +1308,8 @@ export default function MasterDataView({
           onCreated={(msg) => {
             setShowAddPersonnel(false);
             setNotice({ type: 'ok', text: msg });
-            setMasterReloadKey((k) => k + 1);
+            invalidateMasterCache();
+      setMasterReloadKey((k) => k + 1);
             onPersonnelAdded?.();
           }}
         />

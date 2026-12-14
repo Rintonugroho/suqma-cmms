@@ -1,4 +1,5 @@
 'use client';
+import { fetchMasterCached, getCachedPartCategories, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import PartEditModal, { type PartCategoryOption } from '@/components/PartEditModal';
@@ -67,6 +68,7 @@ export default function MasterSparepartListView({
   isSystemAdmin?: boolean;
 }) {
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [category, setCategory] = useState('SPAREPART');
   const [equipment, setEquipment] = useState('ALL');
   const [page, setPage] = useState(1);
@@ -115,7 +117,7 @@ export default function MasterSparepartListView({
       pageSize: '50',
       category,
       equipment,
-      ...(search.trim() ? { q: search.trim() } : {}),
+      ...(debouncedSearch.trim() ? { q: debouncedSearch.trim() } : {}),
       ...(needMeta ? { meta: '1' } : {}),
     });
 
@@ -144,16 +146,47 @@ export default function MasterSparepartListView({
       });
 
     return () => controller.abort();
-  }, [page, category, equipment, search, reloadKey, equipOptions.length]);
+  }, [page, category, equipment, debouncedSearch, reloadKey, equipOptions.length]);
 
   const ensureAdminMeta = useCallback(async () => {
     if (subEquipOptions.length > 0 && partCategories.length > 0) return;
+    const cachedCats = getCachedPartCategories<PartCategoryOption>();
+    if (cachedCats && cachedCats.length > 0) {
+      setPartCategories(cachedCats);
+      try {
+        const masterData = await fetchMasterCached<{
+          equipmentSub?: Array<{
+            kode_equipment: string;
+            equipment: string;
+            kode_sub_equipment: string;
+            sub_equipment: string;
+          }>;
+        }>(false);
+        const eqSubs = Array.isArray(masterData?.equipmentSub) ? masterData.equipmentSub : [];
+        if (eqSubs.length > 0) {
+          const eqMap = new Map<string, EquipOption>();
+          for (const r of eqSubs) {
+            if (r.kode_equipment && r.equipment && !eqMap.has(r.kode_equipment)) {
+              eqMap.set(r.kode_equipment, { kode_equipment: r.kode_equipment, equipment: r.equipment });
+            }
+          }
+          if (eqMap.size > 0) setEquipOptions(Array.from(eqMap.values()));
+          setSubEquipOptions(eqSubs);
+          return;
+        }
+      } catch {
+        // fallback ke endpoint parts meta
+      }
+    }
     const res = await fetch('/api/sparepart/parts?limit=1&meta=1', { cache: 'no-store' });
     const d = await res.json().catch(() => ({}));
     if (res.ok) {
       if (Array.isArray(d.equipments) && d.equipments.length > 0) setEquipOptions(d.equipments);
       if (Array.isArray(d.subEquipments)) setSubEquipOptions(d.subEquipments);
-      if (Array.isArray(d.categories)) setPartCategories(d.categories);
+      if (Array.isArray(d.categories)) {
+        setPartCategories(d.categories);
+        setCachedPartCategories(d.categories);
+      }
     }
   }, [subEquipOptions.length, partCategories.length]);
 

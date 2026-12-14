@@ -1,4 +1,5 @@
 'use client';
+import { fetchMasterCached, getCachedPartCategories, invalidateMasterCache, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
 import { useRef as useScanRef } from 'react';
@@ -389,6 +390,7 @@ export default function SparepartModule({
   const [parts, setParts] = useState<PartRow[]>([]);
   const [partsLoading, setPartsLoading] = useState(false);
   const [partQuery, setPartQuery] = useState('');
+  const debouncedPartQuery = useDebouncedValue(partQuery, 300);
   const [partCat, setPartCat] = useState('ALL');
   const [partStatus, setPartStatus] = useState('ALL');
   const [partEquip, setPartEquip] = useState('ALL');
@@ -501,6 +503,7 @@ export default function SparepartModule({
   const [txLoading, setTxLoading] = useState(false);
   const [txFilterType, setTxFilterType] = useState('ALL');
   const [txQuery, setTxQuery] = useState('');
+  const debouncedTxQuery = useDebouncedValue(txQuery, 300);
   const [txPage, setTxPage] = useState(1);
   const [txTotalPages, setTxTotalPages] = useState(1);
   const [showTxForm, setShowTxForm] = useState(false);
@@ -594,6 +597,7 @@ export default function SparepartModule({
           : 'ALL'
   );
   const [prQuery, setPrQuery] = useState('');
+  const debouncedPrQuery = useDebouncedValue(prQuery, 300);
   const [prPage, setPrPage] = useState(1);
   const [prTotalPages, setPrTotalPages] = useState(1);
   const [showNewPr, setShowNewPr] = useState(false);
@@ -619,6 +623,7 @@ export default function SparepartModule({
     role === 'PURCHASING' ? 'Siap Dibuat PO' : 'ALL'
   );
   const [poQuery, setPoQuery] = useState('');
+  const debouncedPoQuery = useDebouncedValue(poQuery, 300);
   const [poPage, setPoPage] = useState(1);
   const [poTotalPages, setPoTotalPages] = useState(1);
   const [editingPo, setEditingPo] = useState<PoRow | null>(null);
@@ -637,6 +642,7 @@ export default function SparepartModule({
   const [opLoading, setOpLoading] = useState(false);
   const [opFilterStatus, setOpFilterStatus] = useState('ALL');
   const [opQuery, setOpQuery] = useState('');
+  const debouncedOpQuery = useDebouncedValue(opQuery, 300);
   const [opSearchPart, setOpSearchPart] = useState('');
   const [opCatFilter, setOpCatFilter] = useState('ALL');
   const [opImportCat, setOpImportCat] = useState('ALL');
@@ -668,14 +674,20 @@ export default function SparepartModule({
   const loadParts = useCallback(async (withMeta = false) => {
     setPartsLoading(true);
     try {
+      const cachedCats = withMeta ? getCachedPartCategories<PartCategoryOption>() : null;
+      if (cachedCats && cachedCats.length > 0) {
+        invalidateMasterCache();
+      setPartCategories((prev) => (prev.length > 0 ? prev : cachedCats));
+      }
+      const needServerMeta = withMeta && !(cachedCats && cachedCats.length > 0);
       const qs = new URLSearchParams({
         page: String(partPage),
         limit: '30',
         category: partCat,
         status: partStatus,
         equipment: partEquip,
-        ...(partQuery.trim() ? { q: partQuery.trim() } : {}),
-        ...(withMeta ? { meta: '1' } : {}),
+        ...(debouncedPartQuery.trim() ? { q: debouncedPartQuery.trim() } : {}),
+        ...(needServerMeta ? { meta: '1' } : {}),
       });
       const res = await fetch(`/api/sparepart/parts?${qs.toString()}${showInactive && allowEditPart ? '&includeInactive=1' : ''}`, { cache: 'no-store' });
       const d = await res.json();
@@ -690,14 +702,15 @@ export default function SparepartModule({
         if (withMeta && Array.isArray(d.subEquipments) && d.subEquipments.length > 0) {
           setSubEquipOptions((prev) => (prev.length > 0 ? prev : d.subEquipments));
         }
-        if (withMeta && Array.isArray(d.categories)) {
+        if (needServerMeta && Array.isArray(d.categories)) {
           setPartCategories(d.categories);
+          setCachedPartCategories(d.categories);
         }
       }
     } finally {
       setPartsLoading(false);
     }
-  }, [partPage, partCat, partStatus, partEquip, partQuery, showInactive, allowEditPart]);
+  }, [partPage, partCat, partStatus, partEquip, debouncedPartQuery, showInactive, allowEditPart]);
 
   const loadTransactions = useCallback(async () => {
     setTxLoading(true);
@@ -706,7 +719,7 @@ export default function SparepartModule({
         page: String(txPage),
         limit: '30',
         type: txFilterType,
-        ...(txQuery.trim() ? { q: txQuery.trim() } : {}),
+        ...(debouncedTxQuery.trim() ? { q: debouncedTxQuery.trim() } : {}),
       });
       const res = await fetch(`/api/sparepart/transactions?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -717,7 +730,7 @@ export default function SparepartModule({
     } finally {
       setTxLoading(false);
     }
-  }, [txPage, txFilterType, txQuery]);
+  }, [txPage, txFilterType, debouncedTxQuery]);
 
   const loadPr = useCallback(async () => {
     setPrLoading(true);
@@ -726,7 +739,7 @@ export default function SparepartModule({
         page: String(prPage),
         limit: '40',
         status: prFilterStatus,
-        ...(prQuery.trim() ? { q: prQuery.trim() } : {}),
+        ...(debouncedPrQuery.trim() ? { q: debouncedPrQuery.trim() } : {}),
       });
       const res = await fetch(`/api/sparepart/pr?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -738,7 +751,7 @@ export default function SparepartModule({
     } finally {
       setPrLoading(false);
     }
-  }, [prPage, prFilterStatus, prQuery]);
+  }, [prPage, prFilterStatus, debouncedPrQuery]);
 
   const loadPo = useCallback(async () => {
     setPoLoading(true);
@@ -747,7 +760,7 @@ export default function SparepartModule({
         page: String(poPage),
         limit: '40',
         status: poFilterStatus,
-        ...(poQuery.trim() ? { q: poQuery.trim() } : {}),
+        ...(debouncedPoQuery.trim() ? { q: debouncedPoQuery.trim() } : {}),
       });
       const res = await fetch(`/api/sparepart/po?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -759,7 +772,7 @@ export default function SparepartModule({
     } finally {
       setPoLoading(false);
     }
-  }, [poPage, poFilterStatus, poQuery]);
+  }, [poPage, poFilterStatus, debouncedPoQuery]);
 
   const loadOpname = useCallback(async () => {
     setOpLoading(true);
@@ -767,7 +780,7 @@ export default function SparepartModule({
       const qs = new URLSearchParams({
         status: opFilterStatus,
         limit: '60',
-        ...(opQuery.trim() ? { q: opQuery.trim() } : {}),
+        ...(debouncedOpQuery.trim() ? { q: debouncedOpQuery.trim() } : {}),
       });
       const res = await fetch(`/api/sparepart/opname?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -777,7 +790,7 @@ export default function SparepartModule({
     } finally {
       setOpLoading(false);
     }
-  }, [opFilterStatus, opQuery]);
+  }, [opFilterStatus, debouncedOpQuery]);
 
   // Muat KPI & daftar mesin pertama kali
   useEffect(() => {
@@ -789,9 +802,7 @@ export default function SparepartModule({
     let active = true;
     (async () => {
       try {
-        const res = await fetch('/api/master', { cache: 'no-store' });
-        if (!res.ok) return;
-        const d = await res.json();
+        const d = await fetchMasterCached<{ equipmentSub?: Array<Record<string, unknown>>; teknisi?: Array<Record<string, unknown>>; departemen?: Array<Record<string, unknown>> }>(false);
         if (active && Array.isArray(d.teknisi)) {
           const techList: TeknisiOption[] = d.teknisi
             .map((t: Record<string, unknown>) => ({

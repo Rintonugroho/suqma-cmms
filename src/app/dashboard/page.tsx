@@ -1,4 +1,5 @@
 'use client';
+import { fetchMasterCached, invalidateMasterCache } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart } from '@/lib/roles';
 
@@ -303,9 +304,8 @@ export default function DashboardPage() {
     }
   }, [resetSpkFilters]);
 
-  const loadMaster = useCallback(async () => {
-    const res = await fetch('/api/master');
-    const d = await res.json();
+  const loadMaster = useCallback(async (force?: boolean) => {
+    const d = await fetchMasterCached<{ teknisi?: { nama_panggilan: string }[]; equipmentSub?: EquipRow[] }>(force === true);
     setTeknisiList(d.teknisi || []);
     setEquipRows(d.equipmentSub || []);
   }, []);
@@ -1595,7 +1595,8 @@ export default function DashboardPage() {
             canAddPartSubCategories={canRegisterMasterPart(currentUser.role_akses, currentUser.is_system_admin)}
             canAddPersonnel={canManageUsers(currentUser.role_akses, currentUser.is_system_admin)}
             onPersonnelAdded={() => {
-              loadMaster();
+              invalidateMasterCache();
+              loadMaster(true);
               loadAdminUsers();
             }}
             onOpenSettings={() => handleSelectSection('pengaturan')}
