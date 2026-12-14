@@ -1,4 +1,5 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
@@ -6,26 +7,33 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem } from '@/components/AppShell';
-import SparepartModule, { type SparepartSubTab } from '@/components/SparepartModule';
+import { type SparepartSubTab } from '@/components/SparepartModule';
 import AdminUsersPanel from '@/components/AdminUsersPanel';
 import SpkSparepartPicker from '@/components/SpkSparepartPicker';
-import AnalisisMaintenance from '@/components/AnalisisMaintenance';
 import { AnalisisPmTab, AnalisisSpkTab } from '@/components/AnalisisSpkPm';
 import BerandaView from '@/components/BerandaView';
-import DataMesinView from '@/components/DataMesinView';
-import MasterDataView from '@/components/MasterDataView';
-import ShiftScheduleView from '@/components/ShiftScheduleView';
-import SpkWorkspaceView from '@/components/SpkWorkspaceView';
-import PmWorkspaceView from '@/components/PmWorkspaceView';
-import LaporanView from '@/components/LaporanView';
-import PengaturanView from '@/components/PengaturanView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
 import PmNumericInput from '@/components/PmNumericInput';
-import PmTrendModal from '@/components/PmTrendModal';
 import { evaluatePdmValue } from '@/lib/pdm';
 import LiveClock from '@/components/LiveClock';
 import { getMachineConditionVisual, getPmDayInfo, getTodayWib } from '@/lib/pmStatus';
 import PmExcelImporter from '@/components/PmExcelImporter';
+
+const DynamicModuleLoader = () => (
+  <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-xs font-semibold text-slate-500 shadow-sm">
+    Memuat modul...
+  </div>
+);
+const SparepartModule = dynamic(() => import('@/components/SparepartModule'), { loading: DynamicModuleLoader });
+const AnalisisMaintenance = dynamic(() => import('@/components/AnalisisMaintenance'), { loading: DynamicModuleLoader });
+const DataMesinView = dynamic(() => import('@/components/DataMesinView'), { loading: DynamicModuleLoader });
+const MasterDataView = dynamic(() => import('@/components/MasterDataView'), { loading: DynamicModuleLoader });
+const ShiftScheduleView = dynamic(() => import('@/components/ShiftScheduleView'), { loading: DynamicModuleLoader });
+const SpkWorkspaceView = dynamic(() => import('@/components/SpkWorkspaceView'), { loading: DynamicModuleLoader });
+const PmWorkspaceView = dynamic(() => import('@/components/PmWorkspaceView'), { loading: DynamicModuleLoader }) as unknown as typeof import('@/components/PmWorkspaceView').default;
+const LaporanView = dynamic(() => import('@/components/LaporanView'), { loading: DynamicModuleLoader });
+const PengaturanView = dynamic(() => import('@/components/PengaturanView'), { loading: DynamicModuleLoader });
+const PmTrendModal = dynamic(() => import('@/components/PmTrendModal'), { loading: () => null });
 
 interface SessionUser {
   id_teknisi: number;

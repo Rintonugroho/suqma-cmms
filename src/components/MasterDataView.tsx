@@ -1,9 +1,16 @@
 'use client';
+import dynamic from 'next/dynamic';
 
 import { useEffect, useMemo, useState } from 'react';
-import MasterSparepartListView from '@/components/MasterSparepartListView';
-import AddPersonnelModal from '@/components/AddPersonnelModal';
-import MasterPartCategoryManager from '@/components/MasterPartCategoryManager';
+
+const DynamicModuleLoader = () => (
+  <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-xs font-semibold text-slate-500 shadow-sm">
+    Memuat modul...
+  </div>
+);
+const MasterSparepartListView = dynamic(() => import('@/components/MasterSparepartListView'), { loading: DynamicModuleLoader });
+const AddPersonnelModal = dynamic(() => import('@/components/AddPersonnelModal'), { loading: () => null });
+const MasterPartCategoryManager = dynamic(() => import('@/components/MasterPartCategoryManager'), { loading: DynamicModuleLoader });
 
 interface MasterDataPayload {
   departemen: Array<{ id_departemen: number; nama_departemen: string }>;

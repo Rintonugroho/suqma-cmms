@@ -1,8 +1,8 @@
 'use client';
+import dynamic from 'next/dynamic';
 
 import { useRef as useScanRef } from 'react';
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
-import PurchaseOrderPanel from '@/components/PurchaseOrderPanel';
 
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
 
@@ -21,6 +21,13 @@ import { canApprovePp,
   type UserRole, canRegisterMasterPart, canEditMasterPart, canManageUsers } from '@/lib/roles';
 import PartEditModal, { type PartCategoryOption } from '@/components/PartEditModal';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
+
+const DynamicModuleLoader = () => (
+  <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-xs font-semibold text-slate-500 shadow-sm">
+    Memuat modul...
+  </div>
+);
+const PurchaseOrderPanel = dynamic(() => import('@/components/PurchaseOrderPanel'), { loading: DynamicModuleLoader });
 
 export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'PO_DOC' | 'OPNAME';
 
