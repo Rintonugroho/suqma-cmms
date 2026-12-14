@@ -17,13 +17,43 @@ const CATEGORIES = ['MECHANICAL', 'ELECTRICAL', 'CONSUMABLE', 'SERVICE'] as cons
 export default function MasterPartCategoryManager({
   canEdit,
   canAddSub,
+  canExport,
 }: {
   canEdit: boolean;
   canAddSub: boolean;
+  canExport?: boolean;
 }) {
   const [rows, setRows] = useState<MasterPartCatRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const allowExport = typeof canExport === 'boolean' ? canExport : canEdit;
+
+  async function handleExportExcel() {
+    setExporting(true);
+    setNotice(null);
+    try {
+      const qs = new URLSearchParams({ type: 'kategori_sparepart', category: catFilter });
+      if (search.trim()) qs.set('q', search.trim());
+      const res = await fetch('/api/master/export?' + qs.toString(), { cache: 'no-store' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setNotice({ type: 'err', text: err.error || 'Gagal mengekspor Kategori Sparepart.' });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Master_Kategori_Sparepart_SUQMA_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExporting(false);
+    }
+  }
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Filter
@@ -412,7 +442,17 @@ export default function MasterPartCategoryManager({
                 Ubah Nama Kelompok
               </button>
             )}
-            {canAddSub && (
+            {allowExport && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportExcel()}
+              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              {exporting ? 'Mengekspor...' : 'Export Excel (.xlsx)'}
+            </button>
+          )}
+          {canAddSub && (
               <button
                 type="button"
                 onClick={() => {

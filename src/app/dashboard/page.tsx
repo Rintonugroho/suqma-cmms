@@ -1581,6 +1581,7 @@ export default function DashboardPage() {
 
         {activeSection === 'master' && (
           <MasterDataView
+            isSystemAdmin={canManageUsers(currentUser.role_akses, currentUser.is_system_admin)}
             isAdmin={isCmmsAdmin(currentUser.role_akses)}
             canEditPartCategories={canEditMasterPart(currentUser.role_akses, currentUser.is_system_admin)}
             canAddPartSubCategories={canRegisterMasterPart(currentUser.role_akses, currentUser.is_system_admin)}

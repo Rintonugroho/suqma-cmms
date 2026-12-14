@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { canManageUsers } from '@/lib/roles';
 
 interface UsageEntry {
   equipment?: string | null;
@@ -48,6 +49,12 @@ export async function GET(req: NextRequest) {
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canManageUsers(user.role_akses, user.is_system_admin)) {
+      return NextResponse.json(
+        { error: 'Export Excel Master Sparepart hanya dapat diakses oleh Admin Sistem.' },
+        { status: 403 }
+      );
     }
 
     const { searchParams } = new URL(req.url);
