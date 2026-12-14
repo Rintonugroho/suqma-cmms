@@ -418,6 +418,8 @@ export default function SparepartModule({
   const [txQuery, setTxQuery] = useState('');
   const [txPage, setTxPage] = useState(1);
   const [txTotalPages, setTxTotalPages] = useState(1);
+  const [showTxForm, setShowTxForm] = useState(false);
+  const txFormRef = useRef<HTMLFormElement | null>(null);
   const [txForm, setTxForm] = useState({
     tx_type: allowInv ? 'IN' : 'OUT',
     item_id: '',
@@ -1213,6 +1215,7 @@ export default function SparepartModule({
   const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   async function handleScannedPartCode(rawText: string) {
+    setShowTxForm(true);
     const ticket = ++scanRun.current;
     setScanNotice(null);
     setTxPartSuggestions([]);
@@ -1357,6 +1360,7 @@ export default function SparepartModule({
   }
 
   function quickStartTx(part: PartRow, txType: 'IN' | 'OUT') {
+    setShowTxForm(true);
     selectPartForTx(part, txType);
     onChangeTab('TRANSAKSI');
   }
@@ -1401,6 +1405,7 @@ export default function SparepartModule({
   }
 
   function quickReceiveFromPo(po: PoRow) {
+    setShowTxForm(true);
     applyPoToTxForm(po);
     onChangeTab('TRANSAKSI');
   }
@@ -1651,6 +1656,7 @@ export default function SparepartModule({
   }
 
   function handleCancelTx() {
+    setShowTxForm(false);
     scanRun.current++;
     txPoLookupSeqRef.current++;
     txRequestIdRef.current = null;
@@ -2853,8 +2859,8 @@ export default function SparepartModule({
       {/* ===================================================================== */}
       {activeTab === 'TRANSAKSI' && (
         <div className="space-y-4">
-          {(allowInv || allowOut) && (
-            <form
+          {showTxForm && (allowInv || allowOut) && (
+            <form ref={txFormRef}
               onSubmit={handleSubmitTx}
               className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
             >
@@ -3625,7 +3631,7 @@ export default function SparepartModule({
                   onClick={handleCancelTx}
                   className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                 >
-                  Batal / Reset
+                  Batal / Tutup
                 </button>
                 <button
                   type="submit"
@@ -5368,23 +5374,62 @@ export default function SparepartModule({
 
       {portalReady &&
         createPortal(
-          <button
-            type="button"
-            onClick={() => {
-              setScanNotice(null);
-              scanRun.current++;
-              setScannerOpen(true);
-            }}
+          <div
             style={{ display: scannerOpen ? 'none' : undefined }}
-          aria-label="Scan QR Code atau Barcode Sparepart"
-            className="fixed bottom-24 right-4 z-50 flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
+            className="fixed bottom-24 right-5 z-[60] flex flex-col items-end gap-3"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
-              <path strokeLinecap="round" d="M7 12h10" />
-            </svg>
-            <span>Scan QR / Barcode</span>
-          </button>,
+            {activeTab === 'TRANSAKSI' && (allowInv || allowOut) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTxForm((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setTimeout(() => {
+                        txFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 60);
+                    }
+                    return next;
+                  });
+                }}
+                title={showTxForm ? 'Tutup Form Transaksi' : 'Catat Transaksi Barang (IN / OUT)'}
+                aria-label={showTxForm ? 'Tutup Form Transaksi Barang' : 'Buka Form Catat Transaksi Barang'}
+                className={`flex h-14 w-14 items-center justify-center rounded-full text-white shadow-2xl ring-4 ring-white/90 transition active:scale-95 ${
+                  showTxForm
+                    ? 'bg-slate-700 hover:bg-slate-800'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.6"
+                  className={`h-6 w-6 transition-transform duration-200 ${showTxForm ? 'rotate-45' : ''}`}
+                  aria-hidden="true"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setScanNotice(null);
+                scanRun.current++;
+                setScannerOpen(true);
+              }}
+              aria-label="Scan QR Code atau Barcode Sparepart"
+              className="flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+                <path strokeLinecap="round" d="M7 12h10" />
+              </svg>
+              <span>Scan QR / Barcode</span>
+            </button>
+          </div>,
           document.body
         )}
 
