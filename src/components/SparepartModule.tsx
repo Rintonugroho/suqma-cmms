@@ -180,6 +180,7 @@ interface PoRow {
   description: string;
   unit: string;
   current_stock: number;
+  location?: string | null;
   qty_ordered: number;
   qty_received: number;
   qty_remaining: number;
@@ -422,6 +423,17 @@ export default function SparepartModule({
   const txRequestIdRef = useRef<string | null>(null);
   const txDraftKeyRef = useRef<string>('');
   const [txPartSuggestions, setTxPartSuggestions] = useState<PartRow[]>([]);
+  const [txLinkedPo, setTxLinkedPo] = useState<PoRow | null>(null);
+  const [txPoLookupLoading, setTxPoLookupLoading] = useState(false);
+  const [txPoLookupNote, setTxPoLookupNote] = useState('');
+  const [txPoQuery, setTxPoQuery] = useState('');
+  const [txPoSuggestions, setTxPoSuggestions] = useState<PoRow[]>([]);
+  const [txPoDropdownOpen, setTxPoDropdownOpen] = useState(false);
+  const [txPoCandidates, setTxPoCandidates] = useState<PoRow[]>([]);
+  const [txPoGroupItems, setTxPoGroupItems] = useState<PoRow[]>([]);
+  const [txPoInlineMode, setTxPoInlineMode] = useState<'PO' | 'PP' | null>(null);
+  const [txPoInlineSuggestions, setTxPoInlineSuggestions] = useState<PoRow[]>([]);
+  const txPoLookupSeqRef = useRef(0);
   const [txPartUsages, setTxPartUsages] = useState<PartUsage[]>([]);
   const [teknisiOptions, setTeknisiOptions] = useState<TeknisiOption[]>([]);
   const [spkOptions, setSpkOptions] = useState<SpkOption[]>([]);
@@ -966,13 +978,181 @@ export default function SparepartModule({
     };
   }
 
+  async function fetchReceivablePos(params: {
+    q?: string;
+    item_id?: string;
+    po_no?: string;
+    pp_no?: string;
+    limit?: number;
+  }): Promise<PoRow[]> {
+    const qs = new URLSearchParams({
+      status: 'RECEIVABLE',
+      limit: String(params.limit || 25),
+    });
+    if (params.q?.trim()) qs.set('q', params.q.trim());
+    if (params.item_id?.trim()) qs.set('item_id', params.item_id.trim());
+    if (params.po_no?.trim()) qs.set('po_no', params.po_no.trim());
+    if (params.pp_no?.trim()) qs.set('pp_no', params.pp_no.trim());
+    const res = await fetch(`/api/sparepart/po?${qs.toString()}`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const d = await res.json();
+    return Array.isArray(d.data) ? (d.data as PoRow[]) : [];
+  }
+
+  async function refreshPoGroupItems(poNo: string, ppNo: string) {
+    const cleanPo = poNo.trim();
+    const cleanPp = ppNo.trim();
+    if (!cleanPo && !cleanPp) {
+      setTxPoGroupItems([]);
+      return;
+    }
+    try {
+      const list = cleanPo
+        ? await fetchReceivablePos({ po_no: cleanPo, limit: 40 })
+        : await fetchReceivablePos({ pp_no: cleanPp, limit: 40 });
+      const exact = cleanPo
+        ? list.filter((r) => (r.po_no || '').trim().toUpperCase() === cleanPo.toUpperCase())
+        : list.filter((r) => (r.pp_no || '').trim().toUpperCase() === cleanPp.toUpperCase());
+      setTxPoGroupItems(exact.length > 0 ? exact : list);
+    } catch {
+      setTxPoGroupItems([]);
+    }
+  }
+
+  function applyPoToTxForm(po: PoRow, noteText?: string, fallbackLocation?: string | null) {
+    scanRun.current++;
+    txPoLookupSeqRef.current++;
+    setTxLinkedPo(po);
+    setTxPoCandidates([]);
+    setTxPoDropdownOpen(false);
+    setTxPoInlineMode(null);
+    setTxPoInlineSuggestions([]);
+    setTxPoQuery('');
+    setTxSearchPart('');
+    setTxPartSuggestions([]);
+    setTxPartUsages([]);
+    setTxPoLookupNote(
+      noteText ||
+        `Tertaut ke ${po.po_no ? `PO ${po.po_no}` : `PP ${po.pp_no}`} • Sisa PO: ${po.qty_remaining} ${po.unit}`
+    );
+    setTxForm((prev) => ({
+      ...prev,
+      tx_type: 'IN',
+      item_id: po.item_id,
+      item_label: `${po.item_id} — ${po.description} (Sisa PO: ${po.qty_remaining} ${po.unit})`,
+      item_unit: po.unit || '',
+      qty: String(po.qty_remaining > 0 ? po.qty_remaining : po.qty_ordered),
+      no_spk: po.no_spk ? String(po.no_spk) : '',
+      equipment: po.equipment || 'GENERAL',
+      kode_equipment: po.kode_equipment || 'SMP-GEN',
+      kode_sub_equipment: po.kode_sub_equipment || '',
+      sub_equipment: po.sub_equipment || '',
+      purpose: 'Stock Replenishment',
+      po_no: po.po_no || '',
+      pp_no: po.pp_no || '',
+      supplier: po.supplier || prev.supplier || '',
+      location: po.location || fallbackLocation || prev.location || '',
+      remark: `Penerimaan PO ${po.po_no || po.pp_no}`,
+      id_monitoring: String(po.id_monitoring),
+    }));
+    void refreshPoGroupItems(po.po_no || '', po.pp_no || '');
+  }
+
+  function unlinkPoFromTx(clearNumbers = false) {
+    txPoLookupSeqRef.current++;
+    setTxLinkedPo(null);
+    setTxPoGroupItems([]);
+    setTxPoCandidates([]);
+    setTxPoLookupNote('Tautan PO dilepas — transaksi akan dicatat sebagai Barang Masuk Non-PO.');
+    setTxForm((prev) => ({
+      ...prev,
+      id_monitoring: '',
+      ...(clearNumbers ? { po_no: '', pp_no: '' } : {}),
+    }));
+  }
+
+  async function searchReceivablePosForInput(query: string) {
+    const seq = ++txPoLookupSeqRef.current;
+    setTxPoLookupLoading(true);
+    try {
+      const hits = await fetchReceivablePos({ q: query, limit: 25 });
+      if (seq !== txPoLookupSeqRef.current) return;
+      setTxPoSuggestions(hits);
+      setTxPoDropdownOpen(true);
+    } finally {
+      if (seq === txPoLookupSeqRef.current) setTxPoLookupLoading(false);
+    }
+  }
+
+  async function searchReceivablePosInline(mode: 'PO' | 'PP', value: string) {
+    const trimmed = value.trim();
+    if (trimmed.length < 2) {
+      setTxPoInlineMode(null);
+      setTxPoInlineSuggestions([]);
+      return;
+    }
+    const seq = ++txPoLookupSeqRef.current;
+    try {
+      const hits =
+        mode === 'PO'
+          ? await fetchReceivablePos({ po_no: trimmed, limit: 12 })
+          : await fetchReceivablePos({ pp_no: trimmed, limit: 12 });
+      if (seq !== txPoLookupSeqRef.current) return;
+      setTxPoInlineMode(hits.length > 0 ? mode : null);
+      setTxPoInlineSuggestions(hits);
+    } catch {
+      if (seq === txPoLookupSeqRef.current) {
+        setTxPoInlineMode(null);
+        setTxPoInlineSuggestions([]);
+      }
+    }
+  }
+
+  async function lookupReceivablePosForItem(itemId: string, fallbackLocation?: string | null) {
+    const seq = ++txPoLookupSeqRef.current;
+    setTxPoLookupLoading(true);
+    setTxPoLookupNote('');
+    setTxPoCandidates([]);
+    try {
+      const hits = await fetchReceivablePos({ item_id: itemId, limit: 20 });
+      if (seq !== txPoLookupSeqRef.current) return;
+      if (hits.length === 1) {
+        const hit = hits[0];
+        applyPoToTxForm(
+          hit,
+          `Otomatis tertaut ke ${hit.po_no ? `PO ${hit.po_no}` : `PP ${hit.pp_no}`} (Sisa: ${hit.qty_remaining} ${hit.unit})`,
+          fallbackLocation
+        );
+      } else if (hits.length > 1) {
+        setTxPoCandidates(hits);
+        setTxPoLookupNote(
+          `Ditemukan ${hits.length} pesanan siap terima untuk ${itemId}. Pilih No. PO di bawah agar status PO ikut terupdate.`
+        );
+      } else {
+        setTxPoLookupNote(
+          `Tidak ada PO aktif (In Order / Partial Received) untuk ${itemId} — akan dicatat sebagai Barang Masuk Non-PO.`
+        );
+      }
+    } finally {
+      if (seq === txPoLookupSeqRef.current) setTxPoLookupLoading(false);
+    }
+  }
+
   function selectPartForTx(part: PartRow, forcedType?: 'IN' | 'OUT') {
     scanRun.current++;
     const resolved = resolvePartEquipmentDefaults(part);
+    const effectiveType = forcedType || txForm.tx_type;
     setTxPartUsages(resolved.usages);
+    if (effectiveType === 'IN') {
+      setTxLinkedPo(null);
+      setTxPoGroupItems([]);
+      setTxPoCandidates([]);
+      setTxPoInlineMode(null);
+      setTxPoInlineSuggestions([]);
+    }
     setTxForm((prev) => ({
       ...prev,
-      tx_type: forcedType || prev.tx_type,
+      tx_type: effectiveType,
       item_id: part.item_id,
       item_label: `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${part.unit})`,
       item_unit: part.unit || '',
@@ -982,7 +1162,7 @@ export default function SparepartModule({
       kode_sub_equipment: resolved.kode_sub_equipment,
       sub_equipment: resolved.sub_equipment,
       location: part.location || prev.location,
-      ...(forcedType
+      ...(effectiveType === 'IN' || forcedType
         ? {
             po_no: '',
             pp_no: '',
@@ -995,6 +1175,9 @@ export default function SparepartModule({
     }));
     setTxSearchPart('');
     setTxPartSuggestions([]);
+    if (effectiveType === 'IN') {
+      void lookupReceivablePosForItem(part.item_id, part.location);
+    }
   }
 
   const [portalReady, setPortalReady] = useState(false);
@@ -1194,28 +1377,7 @@ export default function SparepartModule({
   }
 
   function quickReceiveFromPo(po: PoRow) {
-    setTxForm({
-      tx_type: 'IN',
-      item_id: po.item_id,
-      item_label: `${po.item_id} — ${po.description} (Sisa PO: ${po.qty_remaining} ${po.unit})`,
-      item_unit: po.unit || '',
-      qty: String(po.qty_remaining > 0 ? po.qty_remaining : po.qty_ordered),
-      no_spk: po.no_spk ? String(po.no_spk) : '',
-      equipment: po.equipment || 'GENERAL',
-      kode_equipment: po.kode_equipment || 'SMP-GEN',
-      kode_sub_equipment: po.kode_sub_equipment || '',
-      sub_equipment: po.sub_equipment || '',
-      technician_name: userName,
-      checked_by: userName,
-      purpose: 'Stock Replenishment',
-      po_no: po.po_no || '',
-      pp_no: po.pp_no || '',
-      supplier: po.supplier || '',
-      location: '',
-      remark: `Penerimaan PO ${po.po_no || po.pp_no}`,
-      id_monitoring: String(po.id_monitoring),
-    });
-    setTxPartUsages([]);
+    applyPoToTxForm(po);
     onChangeTab('TRANSAKSI');
   }
 
@@ -1494,7 +1656,17 @@ export default function SparepartModule({
       txRequestIdRef.current = null;
       txDraftKeyRef.current = '';
       setNotice({ type: 'ok', text: d.message || 'Transaksi berhasil dicatat.' });
+      const prevPoKey = txLinkedPo?.po_no?.trim() || txForm.po_no.trim() || '';
+      const prevPpKey = txLinkedPo?.pp_no?.trim() || txForm.pp_no.trim() || '';
       const hadMonitoring = Boolean(txForm.id_monitoring);
+      setTxLinkedPo(null);
+      setTxPoLookupNote('');
+      setTxPoCandidates([]);
+      if (hadMonitoring && (prevPoKey || prevPpKey)) {
+        void refreshPoGroupItems(prevPoKey, prevPpKey);
+      } else {
+        setTxPoGroupItems([]);
+      }
       setTxForm((prev) => ({
         ...prev,
         item_id: '',
@@ -2580,7 +2752,15 @@ export default function SparepartModule({
                   {allowOut && (
                     <button
                       type="button"
-                      onClick={() => setTxForm((f) => ({ ...f, tx_type: 'OUT', id_monitoring: '' }))}
+                      onClick={() => {
+                        setTxLinkedPo(null);
+                        setTxPoCandidates([]);
+                        setTxPoGroupItems([]);
+                        setTxPoLookupNote('');
+                        setTxPoDropdownOpen(false);
+                        setTxPoInlineMode(null);
+                        setTxForm((f) => ({ ...f, tx_type: 'OUT', id_monitoring: '' }));
+                      }}
                       className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
                         txForm.tx_type === 'OUT'
                           ? 'bg-rose-600 text-white'
@@ -2593,7 +2773,12 @@ export default function SparepartModule({
                   {allowInv && (
                     <button
                       type="button"
-                      onClick={() => setTxForm((f) => ({ ...f, tx_type: 'IN' }))}
+                      onClick={() => {
+                        setTxForm((f) => ({ ...f, tx_type: 'IN' }));
+                        if (txForm.item_id && !txForm.id_monitoring) {
+                          void lookupReceivablePosForItem(txForm.item_id, txForm.location);
+                        }
+                      }}
                       className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
                         txForm.tx_type === 'IN'
                           ? 'bg-emerald-600 text-white'
@@ -2605,6 +2790,193 @@ export default function SparepartModule({
                   )}
                 </div>
               </div>
+
+              {txForm.tx_type === 'IN' && (
+                <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-emerald-900">
+                      Prioritas 1: Cari &amp; Tautkan No. PO / No. PP (Siap Terima)
+                    </label>
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      Status: In Order / Partial Received
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      value={txPoQuery}
+                      onFocus={() => {
+                        if (!txPoDropdownOpen) void searchReceivablePosForInput(txPoQuery);
+                      }}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTxPoQuery(val);
+                        void searchReceivablePosForInput(val);
+                      }}
+                      placeholder="Ketik No. PO (prioritas), No. PP, supplier, atau klik untuk lihat daftar PO siap terima..."
+                      className="w-full flex-1 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (txPoDropdownOpen) {
+                          setTxPoDropdownOpen(false);
+                        } else {
+                          void searchReceivablePosForInput(txPoQuery);
+                        }
+                      }}
+                      className="shrink-0 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      {txPoLookupLoading
+                        ? 'Mencari...'
+                        : txPoDropdownOpen
+                          ? 'Tutup Daftar'
+                          : 'Daftar PO Aktif'}
+                    </button>
+                  </div>
+
+                  {txPoDropdownOpen && (
+                    <div className="max-h-56 overflow-y-auto rounded-lg border border-emerald-200 bg-white shadow">
+                      {txPoSuggestions.length === 0 ? (
+                        <p className="px-3 py-3 text-center text-xs text-slate-500">
+                          {txPoLookupLoading
+                            ? 'Memuat daftar PO siap terima...'
+                            : 'Tidak ada PO berstatus In Order / Partial Received yang cocok.'}
+                        </p>
+                      ) : (
+                        txPoSuggestions.map((po) => (
+                          <button
+                            key={po.id_monitoring}
+                            type="button"
+                            onClick={() => applyPoToTxForm(po)}
+                            className="flex w-full items-start justify-between gap-2 border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-emerald-50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded bg-emerald-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  {po.po_no ? `PO: ${po.po_no}` : 'Belum ada No. PO'}
+                                </span>
+                                <span className="font-mono text-[10px] font-semibold text-slate-600">
+                                  PP: {po.pp_no}
+                                </span>
+                                {po.no_spk && (
+                                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                    SPK #{po.no_spk}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate font-semibold text-slate-900">
+                                {po.item_id} — {po.description}
+                              </p>
+                              <p className="truncate text-[10px] text-slate-500">
+                                Supplier: {po.supplier || '-'} • {po.equipment || 'GENERAL'}
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <span className="block font-bold text-emerald-700">
+                                Sisa {po.qty_remaining} {po.unit}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                dari {po.qty_ordered} {po.unit}
+                              </span>
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {txLinkedPo && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            TERTAUT PO
+                          </span>
+                          <strong className="font-mono text-slate-900">
+                            {txLinkedPo.po_no || '(Tanpa No. PO)'}
+                          </strong>
+                          <span className="text-slate-500">• PP {txLinkedPo.pp_no}</span>
+                          {txLinkedPo.no_spk && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                              Ref SPK #{txLinkedPo.no_spk}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          Dipesan: <strong>{txLinkedPo.qty_ordered}</strong> • Sudah datang:{' '}
+                          <strong>{txLinkedPo.qty_received}</strong> • Sisa:{' '}
+                          <strong className="text-emerald-700">
+                            {txLinkedPo.qty_remaining} {txLinkedPo.unit}
+                          </strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => unlinkPoFromTx(false)}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        ✕ Lepas Link (Non-PO)
+                      </button>
+                    </div>
+                  )}
+
+                  {txPoGroupItems.length > 0 && (txPoGroupItems.length > 1 || !txLinkedPo) && (
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-bold text-emerald-900">
+                        Item sisa dalam {txPoGroupItems[0].po_no ? `PO ${txPoGroupItems[0].po_no}` : `PP ${txPoGroupItems[0].pp_no}`} ({txPoGroupItems.length} item — klik untuk terima):
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {txPoGroupItems.map((it) => {
+                          const active = txLinkedPo?.id_monitoring === it.id_monitoring;
+                          return (
+                            <button
+                              key={it.id_monitoring}
+                              type="button"
+                              onClick={() => applyPoToTxForm(it)}
+                              className={`rounded-lg border px-2.5 py-1 text-left text-[11px] font-semibold transition ${
+                                active
+                                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                                  : 'border-emerald-200 bg-white text-slate-800 hover:bg-emerald-100'
+                              }`}
+                            >
+                              <span className="font-mono font-bold">{it.item_id}</span> — {it.description.slice(0, 32)}
+                              {it.description.length > 32 ? '…' : ''} ({it.qty_remaining} {it.unit})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {!txLinkedPo && txPoCandidates.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                      <p className="text-[11px] font-bold text-amber-900">
+                        Ditemukan {txPoCandidates.length} PO/PP siap terima untuk {txForm.item_id} — klik salah satu untuk menautkan:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {txPoCandidates.map((po) => (
+                          <button
+                            key={po.id_monitoring}
+                            type="button"
+                            onClick={() => applyPoToTxForm(po)}
+                            className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-left text-[11px] font-semibold text-slate-800 hover:bg-amber-100"
+                          >
+                            <strong>{po.po_no ? `PO ${po.po_no}` : 'Tanpa No. PO'}</strong> • PP {po.pp_no} • Sisa{' '}
+                            <span className="text-emerald-700">
+                              {po.qty_remaining} {po.unit}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {!txLinkedPo && txPoCandidates.length === 0 && txPoLookupNote && (
+                    <p className="text-[11px] font-medium text-slate-600">{txPoLookupNote}</p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">Cari &amp; Pilih Sparepart *</label>
@@ -2690,6 +3062,11 @@ export default function SparepartModule({
                     onChange={(e) => setTxForm({ ...txForm, qty: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                   />
+                  {txForm.tx_type === 'IN' && txLinkedPo && Number(txForm.qty) > txLinkedPo.qty_remaining && (
+                    <p className="mt-1 text-[10px] font-bold text-rose-600">
+                      Melebihi sisa PO ({txLinkedPo.qty_remaining} {txLinkedPo.unit})
+                    </p>
+                  )}
                 </div>
 
                 {txForm.tx_type === 'OUT' ? (
@@ -2969,21 +3346,93 @@ export default function SparepartModule({
                   </>
                 ) : (
                   <>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700">No. PO</label>
+                    <div className="relative">
+                      <label className="block text-[11px] font-semibold text-slate-700">
+                        No. PO {txLinkedPo && <span className="ml-1 text-[10px] font-bold text-emerald-700">(Tertaut)</span>}
+                      </label>
                       <input
                         value={txForm.po_no}
-                        onChange={(e) => setTxForm({ ...txForm, po_no: e.target.value })}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const stillLinked =
+                            txLinkedPo && (txLinkedPo.po_no || '').trim() === val.trim();
+                          if (!stillLinked && txLinkedPo) {
+                            setTxLinkedPo(null);
+                            setTxPoGroupItems([]);
+                          }
+                          setTxForm({
+                            ...txForm,
+                            po_no: val,
+                            id_monitoring: stillLinked ? txForm.id_monitoring : '',
+                          });
+                          void searchReceivablePosInline('PO', val);
+                        }}
+                        placeholder="Ketik No. PO untuk tautkan otomatis..."
                         className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                       />
+                      {txPoInlineMode === 'PO' && txPoInlineSuggestions.length > 0 && (
+                        <div className="absolute left-0 right-0 z-20 mt-1 max-h-44 overflow-y-auto rounded-lg border border-emerald-200 bg-white shadow-lg">
+                          {txPoInlineSuggestions.map((po) => (
+                            <button
+                              key={`inpo-${po.id_monitoring}`}
+                              type="button"
+                              onClick={() => applyPoToTxForm(po)}
+                              className="block w-full border-b border-slate-100 px-2.5 py-1.5 text-left text-[11px] hover:bg-emerald-50"
+                            >
+                              <div className="font-mono font-bold text-emerald-800">
+                                {po.po_no || '(Tanpa No. PO)'} • {po.item_id}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-600">
+                                {po.description} (Sisa {po.qty_remaining} {po.unit})
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700">No. PP</label>
+                    <div className="relative">
+                      <label className="block text-[11px] font-semibold text-slate-700">
+                        No. PP {txLinkedPo && <span className="ml-1 text-[10px] font-bold text-emerald-700">(Tertaut)</span>}
+                      </label>
                       <input
                         value={txForm.pp_no}
-                        onChange={(e) => setTxForm({ ...txForm, pp_no: e.target.value })}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const stillLinked =
+                            txLinkedPo && (txLinkedPo.pp_no || '').trim() === val.trim();
+                          if (!stillLinked && txLinkedPo) {
+                            setTxLinkedPo(null);
+                            setTxPoGroupItems([]);
+                          }
+                          setTxForm({
+                            ...txForm,
+                            pp_no: val,
+                            id_monitoring: stillLinked ? txForm.id_monitoring : '',
+                          });
+                          void searchReceivablePosInline('PP', val);
+                        }}
+                        placeholder="Ketik No. PP untuk tautkan otomatis..."
                         className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                       />
+                      {txPoInlineMode === 'PP' && txPoInlineSuggestions.length > 0 && (
+                        <div className="absolute left-0 right-0 z-20 mt-1 max-h-44 overflow-y-auto rounded-lg border border-emerald-200 bg-white shadow-lg">
+                          {txPoInlineSuggestions.map((po) => (
+                            <button
+                              key={`inpp-${po.id_monitoring}`}
+                              type="button"
+                              onClick={() => applyPoToTxForm(po)}
+                              className="block w-full border-b border-slate-100 px-2.5 py-1.5 text-left text-[11px] hover:bg-emerald-50"
+                            >
+                              <div className="font-mono font-bold text-emerald-800">
+                                {po.pp_no} • {po.po_no || 'Tanpa PO'}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-600">
+                                {po.item_id} — {po.description} (Sisa {po.qty_remaining} {po.unit})
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700">Supplier</label>

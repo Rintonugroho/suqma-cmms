@@ -48,6 +48,12 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 60)));
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
+    const itemId = (searchParams.get('item_id') || '').trim();
+    const poNo = (searchParams.get('po_no') || '').trim();
+    const ppNo = (searchParams.get('pp_no') || '').trim();
+    const receivableOnly = status.toUpperCase() === 'RECEIVABLE';
+    const poNoPattern = poNo ? `%${poNo}%` : null;
+    const ppNoPattern = ppNo ? `%${ppNo}%` : null;
 
     const [rows, countRows, statusCounts] = await Promise.all([
       sql`
@@ -56,6 +62,7 @@ export async function GET(req: NextRequest) {
           m.kode_equipment, m.equipment, pr.kode_sub_equipment, pr.sub_equipment, m.item_id, m.description,
           COALESCE(NULLIF(TRIM(pr.unit), ''), p.unit, 'pcs') AS unit,
           COALESCE(p.current_stock, 0)::float8 AS current_stock,
+          p.location AS location,
           m.qty_ordered::float8 AS qty_ordered,
           m.qty_received::float8 AS qty_received,
           m.qty_remaining::float8 AS qty_remaining,
@@ -72,7 +79,13 @@ export async function GET(req: NextRequest) {
         FROM purchase_orders_monitoring m
         LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
         LEFT JOIN master_parts p ON p.item_id = m.item_id
-        WHERE (${status} = 'ALL' OR m.current_status = ${status})
+        WHERE (
+            (${receivableOnly}::boolean AND m.current_status IN ('In Order', 'Partial Received') AND COALESCE(m.qty_remaining, 0) > 0)
+            OR (NOT ${receivableOnly}::boolean AND (${status} = 'ALL' OR m.current_status = ${status}))
+          )
+          AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
+          AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
+          AND (${ppNoPattern}::text IS NULL OR m.pp_no ILIKE ${ppNoPattern})
           AND (
             ${qPattern}::text IS NULL
             OR m.pp_no ILIKE ${qPattern}
@@ -85,6 +98,8 @@ export async function GET(req: NextRequest) {
             OR COALESCE(m.pic_purchasing, '') ILIKE ${qPattern}
           )
         ORDER BY
+          CASE WHEN ${receivableOnly}::boolean AND NULLIF(TRIM(COALESCE(m.po_no, '')), '') IS NOT NULL THEN 0 ELSE 1 END,
+          CASE WHEN ${receivableOnly}::boolean AND pr.no_spk IS NOT NULL THEN 0 ELSE 1 END,
           CASE m.current_status
             WHEN 'Siap Dibuat PO' THEN 1
             WHEN 'PO Diajukan Direksi' THEN 2
@@ -102,7 +117,13 @@ export async function GET(req: NextRequest) {
         SELECT COUNT(*)::int AS total
         FROM purchase_orders_monitoring m
         LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
-        WHERE (${status} = 'ALL' OR m.current_status = ${status})
+        WHERE (
+            (${receivableOnly}::boolean AND m.current_status IN ('In Order', 'Partial Received') AND COALESCE(m.qty_remaining, 0) > 0)
+            OR (NOT ${receivableOnly}::boolean AND (${status} = 'ALL' OR m.current_status = ${status}))
+          )
+          AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
+          AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
+          AND (${ppNoPattern}::text IS NULL OR m.pp_no ILIKE ${ppNoPattern})
           AND (
             ${qPattern}::text IS NULL
             OR m.pp_no ILIKE ${qPattern}
