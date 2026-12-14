@@ -24,7 +24,7 @@ export async function GET(request: Request) {
            pr.item_id, pr.description, pr.qty, COALESCE(NULLIF(trim(pr.unit), ''), p.unit) AS unit,
            to_char(pr.required_date, 'DD-MM-YYYY') AS eta, p.min_stock, pr.stock_at_request,
            pr.kategori_pembelian, pr.urgency, pr.remark, pr.equipment, pr.purpose,
-           pr.created_by, pr.checked_by, pr.approved_by
+           pr.created_by, pr.created_at, pr.checked_by, pr.checked_at, pr.approved_by, pr.approved_at
     FROM document pr
     LEFT JOIN master_parts p ON p.item_id = pr.item_id
     WHERE (NOT ${purchasing}::boolean OR pr.approval_status = 'APPROVED_PLANT_MGR')
