@@ -389,6 +389,83 @@ export default function SparepartModule({
   const [partTotalPages, setPartTotalPages] = useState(1);
   const [partTotal, setPartTotal] = useState(0);
   const [showNewPart, setShowNewPart] = useState(false);
+  const [partExportingTpl, setPartExportingTpl] = useState(false);
+  const [showPartImportModal, setShowPartImportModal] = useState(false);
+  const [partImportFile, setPartImportFile] = useState<File | null>(null);
+  const [partImportMode, setPartImportMode] = useState<'SKIP' | 'UPDATE'>('SKIP');
+  const [partImportBusy, setPartImportBusy] = useState(false);
+  const [partImportReport, setPartImportReport] = useState<{
+    insertedCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    errorCount: number;
+    errors: Array<{ row: number; item_id: string; reason: string }>;
+  } | null>(null);
+  const partImportFileRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleDownloadPartTemplate() {
+    setPartExportingTpl(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/sparepart/parts/template', { cache: 'no-store' });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setNotice({ type: 'err', text: d.error || 'Gagal mengunduh template Excel sparepart.' });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Template_Import_Sparepart_SUQMA_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setPartExportingTpl(false);
+    }
+  }
+
+  async function handleImportPartsExcel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!partImportFile) {
+      setNotice({ type: 'err', text: 'Pilih file Excel (.xlsx) terlebih dahulu.' });
+      return;
+    }
+    setPartImportBusy(true);
+    setNotice(null);
+    setPartImportReport(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', partImportFile);
+      fd.append('duplicate_mode', allowEditPart ? partImportMode : 'SKIP');
+
+      const res = await fetch('/api/sparepart/parts/import', {
+        method: 'POST',
+        body: fd,
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNotice({ type: 'err', text: d.error || 'Gagal mengimpor file Excel sparepart.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: d.message || 'Import sparepart dari Excel selesai.' });
+      setPartImportReport({
+        insertedCount: Number(d.insertedCount ?? 0),
+        updatedCount: Number(d.updatedCount ?? 0),
+        skippedCount: Number(d.skippedCount ?? 0),
+        errorCount: Number(d.errorCount ?? 0),
+        errors: Array.isArray(d.errors) ? d.errors : [],
+      });
+      setPartImportFile(null);
+      if (partImportFileRef.current) partImportFileRef.current.value = '';
+      await loadParts(false);
+    } finally {
+      setPartImportBusy(false);
+    }
+  }
+
   const [editingPart, setEditingPart] = useState<PartRow | null>(null);
   const [showInactive, setShowInactive] = useState(false);
   const [generatingId, setGeneratingId] = useState(false);
@@ -483,6 +560,7 @@ export default function SparepartModule({
   const [txPoGroupItems, setTxPoGroupItems] = useState<PoRow[]>([]);
   const [txPoInlineMode, setTxPoInlineMode] = useState<'PO' | 'PP' | null>(null);
   const [txPoInlineSuggestions, setTxPoInlineSuggestions] = useState<PoRow[]>([]);
+  const txPoBlockedRef = useRef('');
   const txPoLookupSeqRef = useRef(0);
   const [txPartUsages, setTxPartUsages] = useState<PartUsage[]>([]);
   const [teknisiOptions, setTeknisiOptions] = useState<TeknisiOption[]>([]);
@@ -1044,12 +1122,30 @@ export default function SparepartModule({
     if (params.po_no?.trim()) qs.set('po_no', params.po_no.trim());
     if (params.pp_no?.trim()) qs.set('pp_no', params.pp_no.trim());
     const res = await fetch(`/api/sparepart/po?${qs.toString()}`, { cache: 'no-store' });
+    if (!res.ok && params.item_id) {
+      throw new Error('PO HTTP ' + res.status);
+    }
     if (!res.ok) return [];
     const d = await res.json();
+    if (
+      params.item_id &&
+      (
+        !Array.isArray(d?.data) ||
+        d.error ||
+        !Number.isSafeInteger(d.pagination?.total) ||
+        d.data.length !== Math.min(
+          d.pagination.total,
+          params.limit || 25
+        )
+      )
+    ) {
+      throw new Error('Respons PO tidak valid');
+    }
     return Array.isArray(d.data) ? (d.data as PoRow[]) : [];
   }
 
   async function refreshPoGroupItems(poNo: string, ppNo: string) {
+    const seq = txPoLookupSeqRef.current;
     const cleanPo = poNo.trim();
     const cleanPp = ppNo.trim();
     if (!cleanPo && !cleanPp) {
@@ -1063,15 +1159,22 @@ export default function SparepartModule({
       const exact = cleanPo
         ? list.filter((r) => (r.po_no || '').trim().toUpperCase() === cleanPo.toUpperCase())
         : list.filter((r) => (r.pp_no || '').trim().toUpperCase() === cleanPp.toUpperCase());
-      setTxPoGroupItems(exact.length > 0 ? exact : list);
+      if (seq === txPoLookupSeqRef.current) {
+        setTxPoGroupItems(exact);
+      }
     } catch {
-      setTxPoGroupItems([]);
+      if (seq === txPoLookupSeqRef.current) {
+        setTxPoGroupItems([]);
+      }
     }
   }
 
   function applyPoToTxForm(po: PoRow, noteText?: string, fallbackLocation?: string | null) {
     scanRun.current++;
     txPoLookupSeqRef.current++;
+    setTxPoLookupLoading(false);
+    txPoBlockedRef.current = '';
+    setTxPoGroupItems([]);
     setTxLinkedPo(po);
     setTxPoCandidates([]);
     setTxPoDropdownOpen(false);
@@ -1110,6 +1213,7 @@ export default function SparepartModule({
 
   function unlinkPoFromTx(clearNumbers = false) {
     txPoLookupSeqRef.current++;
+    setTxPoLookupLoading(false);
     setTxLinkedPo(null);
     setTxPoGroupItems([]);
     setTxPoCandidates([]);
@@ -1162,12 +1266,23 @@ export default function SparepartModule({
 
   async function lookupReceivablePosForItem(itemId: string, fallbackLocation?: string | null) {
     const seq = ++txPoLookupSeqRef.current;
+    txPoBlockedRef.current = itemId;
     setTxPoLookupLoading(true);
     setTxPoLookupNote('');
     setTxPoCandidates([]);
     try {
       const hits = await fetchReceivablePos({ item_id: itemId, limit: 20 });
       if (seq !== txPoLookupSeqRef.current) return;
+      if (hits.some(p =>
+        p?.item_id?.trim().toUpperCase() !== itemId.trim().toUpperCase() ||
+        !(Number(p.id_monitoring) > 0) ||
+        !(Number(p.qty_remaining) > 0)
+      )) {
+        throw new Error('Detail PO tidak valid');
+      }
+
+      txPoBlockedRef.current = '';
+
       if (hits.length === 1) {
         const hit = hits[0];
         applyPoToTxForm(
@@ -1185,6 +1300,14 @@ export default function SparepartModule({
           `Tidak ada PO aktif (In Order / Partial Received) untuk ${itemId} — akan dicatat sebagai Barang Masuk Non-PO.`
         );
       }
+    } catch {
+      if (seq !== txPoLookupSeqRef.current) return;
+
+      txPoBlockedRef.current = itemId;
+
+      setTxPoLookupNote(
+        'PO gagal diperiksa. Pilih ulang sparepart sebelum menyimpan.'
+      );
     } finally {
       if (seq === txPoLookupSeqRef.current) setTxPoLookupLoading(false);
     }
@@ -1194,6 +1317,12 @@ export default function SparepartModule({
     scanRun.current++;
     const resolved = resolvePartEquipmentDefaults(part);
     const effectiveType = forcedType || txForm.tx_type;
+    if (effectiveType === 'OUT') {
+      txPoLookupSeqRef.current++;
+      setTxPoLookupLoading(false);
+      txPoBlockedRef.current = '';
+    }
+
     setTxPartUsages(resolved.usages);
     if (effectiveType === 'IN') {
       setTxLinkedPo(null);
@@ -1700,6 +1829,8 @@ export default function SparepartModule({
     setShowTxForm(false);
     scanRun.current++;
     txPoLookupSeqRef.current++;
+    setTxPoLookupLoading(false);
+    txPoBlockedRef.current = '';
     txRequestIdRef.current = null;
     txDraftKeyRef.current = '';
     setTxLinkedPo(null);
@@ -1766,6 +1897,17 @@ export default function SparepartModule({
       setNotice({ type: 'err', text: 'Pilih sparepart terlebih dahulu.' });
       return;
     }
+    if (
+      txForm.tx_type === 'IN' &&
+      txPoBlockedRef.current === txForm.item_id
+    ) {
+      setNotice({
+        type: 'err',
+        text: 'PO belum terverifikasi. Tunggu atau pilih ulang sparepart.',
+      });
+      return;
+    }
+
     const draftKey = JSON.stringify({
       tx_type: txForm.tx_type,
       item_id: txForm.item_id,
@@ -5541,6 +5683,148 @@ export default function SparepartModule({
         </div>
       )}
     
+      {showPartImportModal && allowRegisterPart && (
+        <div
+          data-testid="part-import-popup-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !partImportBusy) setShowPartImportModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3"
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-indigo-600" />
+                <span className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                  Import Sparepart dari Excel (.xlsx)
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={partImportBusy}
+                onClick={() => setShowPartImportModal(false)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                ✕ Tutup
+              </button>
+            </div>
+
+            <form onSubmit={handleImportPartsExcel} className="space-y-4 p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-emerald-950">Langkah 1: Gunakan Template Resmi</p>
+                  <p className="text-[11px] text-emerald-800">
+                    Template sudah memuat dropdown Kategori, referensi Kode Mesin/Sub-Mesin, dan Master Kategori.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={partExportingTpl}
+                  onClick={() => void handleDownloadPartTemplate()}
+                  className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {partExportingTpl ? 'Mengunduh...' : 'Unduh Template (.xlsx)'}
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-bold text-slate-700">
+                  Langkah 2: Pilih File Excel (.xlsx) *
+                </label>
+                <input
+                  ref={partImportFileRef}
+                  type="file"
+                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  onChange={(e) => setPartImportFile(e.target.files?.[0] || null)}
+                  className="block w-full rounded-lg border border-slate-300 bg-white p-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-indigo-700 hover:file:bg-indigo-100"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Kolom <strong>Item ID</strong> boleh dikosongkan agar sistem menomori otomatis (M/E/C/S-xxxx).
+                </p>
+              </div>
+
+              {allowEditPart && (
+                <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <label className="block font-bold text-slate-700">
+                    Jika Item ID Sudah Terdaftar di Katalog:
+                  </label>
+                  <div className="flex flex-col gap-1.5 sm:flex-row sm:gap-4">
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-700">
+                      <input
+                        type="radio"
+                        name="part_import_mode"
+                        checked={partImportMode === 'SKIP'}
+                        onChange={() => setPartImportMode('SKIP')}
+                      />
+                      Lewati (Aman — hanya tambah part baru)
+                    </label>
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-700">
+                      <input
+                        type="radio"
+                        name="part_import_mode"
+                        checked={partImportMode === 'UPDATE'}
+                        onChange={() => setPartImportMode('UPDATE')}
+                      />
+                      Perbarui metadata (tanpa ubah stok)
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {partImportReport && (
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
+                      Ditambah: {partImportReport.insertedCount}
+                    </span>
+                    {partImportReport.updatedCount > 0 && (
+                      <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-sky-800">
+                        Diperbarui: {partImportReport.updatedCount}
+                      </span>
+                    )}
+                    <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-slate-700">
+                      Dilewati: {partImportReport.skippedCount}
+                    </span>
+                    {partImportReport.errorCount > 0 && (
+                      <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">
+                        Gagal: {partImportReport.errorCount}
+                      </span>
+                    )}
+                  </div>
+                  {partImportReport.errors.length > 0 && (
+                    <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-rose-200 bg-white p-2 text-[11px] text-rose-800">
+                      {partImportReport.errors.map((err, idx) => (
+                        <p key={`${err.row}-${idx}`}>
+                          <strong>Baris {err.row}</strong> ({err.item_id}): {err.reason}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  disabled={partImportBusy}
+                  onClick={() => setShowPartImportModal(false)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="submit"
+                  disabled={partImportBusy || !partImportFile}
+                  className="rounded-lg bg-indigo-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
+                >
+                  {partImportBusy ? 'Memproses Import...' : 'Proses Import Excel'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <PartEditModal
         part={editingPart}
         equipOptions={equipOptions}
