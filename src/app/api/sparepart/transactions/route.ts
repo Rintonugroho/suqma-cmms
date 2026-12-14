@@ -464,7 +464,7 @@ export async function POST(req: NextRequest) {
         `;
         const row = diag[0];
         if (!row) {
-          return NextResponse.json({ error: `Baris Monitoring PO #${idMonitoring} tidak ditemukan.` }, { status: 404 });
+          return NextResponse.json({ error: `Baris Proses Purchasing #${idMonitoring} tidak ditemukan.` }, { status: 404 });
         }
         if (String(row.item_id) !== itemId) {
           return NextResponse.json(

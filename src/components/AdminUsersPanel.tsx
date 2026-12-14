@@ -368,8 +368,8 @@ export default function AdminUsersPanel({
           <li>
             <strong>{tr('Peran Alur Perusahaan (6 Peran):', 'Operational Roles (6 Levels):')}</strong>{' '}
             {tr(
-              'Menentukan tugas operasional (SPK, PM, Gudang, Check PP, Approve PP, Monitoring PO).',
-              'Controls daily operations (Work Orders, PM, Inventory, PR Check/Approve, PO Monitoring).'
+              'Menentukan tugas operasional (SPK, PM, Gudang, Check PP, Approve PP, Proses Purchasing).',
+              'Controls daily operations (Work Orders, PM, Inventory, PR Check/Approve, Purchasing Process).'
             )}
           </li>
           <li>

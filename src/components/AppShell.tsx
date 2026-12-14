@@ -103,7 +103,7 @@ const NAV_ITEMS: NavItem[] = [
       { key: 'KATALOG', labelId: 'Katalog & Stok', labelEn: 'Catalog & Stock' },
       { key: 'TRANSAKSI', labelId: 'Masuk / Keluar', labelEn: 'Stock IN / OUT' },
       { key: 'PR', labelId: 'Purchase Request (PP)', labelEn: 'Purchase Request (PR)' },
-      { key: 'PO', labelId: 'Monitoring PO', labelEn: 'PO Monitoring' },
+      { key: 'PO', labelId: 'Proses Purchasing', labelEn: 'Purchasing Process' },
       { key: 'OPNAME', labelId: 'Stock Opname', labelEn: 'Stock Opname' },
     ],
   },

@@ -475,7 +475,7 @@ export default function SparepartModule({
   const prSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [prPartSuggestions, setPrPartSuggestions] = useState<PartRow[]>([]);
 
-  // 4. PO Monitoring state
+  // 4. Purchasing Process state
   const [poList, setPoList] = useState<PoRow[]>([]);
   const [poCounts, setPoCounts] = useState<Record<string, number>>({});
   const [poLoading, setPoLoading] = useState(false);
@@ -2093,7 +2093,7 @@ export default function SparepartModule({
             ? summary.menunggu_check_mgr
             : (summary.menunggu_check_mgr || 0) + (summary.menunggu_approve_pm || 0),
     },
-    { key: 'PO', label: 'Monitoring PO', badge: summary.siap_po },
+    { key: 'PO', label: 'Proses Purchasing', badge: summary.siap_po },
     { key: 'OPNAME', label: 'Stock Opname' },
   ];
 
@@ -4488,7 +4488,7 @@ export default function SparepartModule({
           </div>
 
           {poLoading ? (
-            <p className="py-8 text-center text-xs text-slate-500">Memuat antrean Monitoring PO...</p>
+            <p className="py-8 text-center text-xs text-slate-500">Memuat antrean Proses Purchasing...</p>
           ) : poList.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500">Tidak ada data PO pada filter ini.</p>
           ) : (

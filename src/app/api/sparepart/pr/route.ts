@@ -463,7 +463,7 @@ export async function POST(req: NextRequest) {
       await sendRolePushNotification({
         roles: ['PURCHASING'],
         title: `PP Disetujui (Siap PO) — ${savedPpNo}`,
-        body: `${finalItems.length} item disetujui ${user.nama_karyawan} dan masuk antrean Monitoring PO.`,
+        body: `${finalItems.length} item disetujui ${user.nama_karyawan} dan masuk antrean Proses Purchasing.`,
         tag: `pp-po-${savedPpNo}`,
       }).catch(() => {});
     } else if (initialStatusForActor === 'MGR_MAINTENANCE') {

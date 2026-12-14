@@ -153,7 +153,7 @@ export function canApprovePp(role?: string | null): boolean {
   return normalizeRole(role) === 'PLANT_MANAGER';
 }
 
-/** Akses memperbarui Monitoring PO (No PO, Tgl PO, Supplier, ETA, Status) */
+/** Akses memperbarui Proses Purchasing (No PO, Tgl PO, Supplier, ETA, Status) */
 export function canManagePo(role?: string | null): boolean {
   const r = normalizeRole(role);
   return r === 'PURCHASING' || r === 'PLANT_MANAGER' || r === 'MGR_MAINTENANCE';

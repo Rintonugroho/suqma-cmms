@@ -160,7 +160,7 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal memuat Purchase Monitoring';
+    const message = error instanceof Error ? error.message : 'Gagal memuat Proses Purchasing';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
@@ -197,7 +197,7 @@ export async function PATCH(req: NextRequest) {
     `;
     const cur = curRows[0];
     if (!cur) {
-      return NextResponse.json({ error: 'Data Purchase Monitoring tidak ditemukan.' }, { status: 404 });
+      return NextResponse.json({ error: 'Data Proses Purchasing tidak ditemukan.' }, { status: 404 });
     }
     if (Number(cur.version) !== expectedVersion) {
       return NextResponse.json(
@@ -283,7 +283,7 @@ export async function PATCH(req: NextRequest) {
       message: `Data PO untuk PP ${updated[0].pp_no} berhasil diperbarui (v${updated[0].version}).`,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal memperbarui Purchase Monitoring';
+    const message = error instanceof Error ? error.message : 'Gagal memperbarui Proses Purchasing';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
