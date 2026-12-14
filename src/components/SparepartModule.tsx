@@ -1067,6 +1067,8 @@ export default function SparepartModule({
     setTxForm((prev) => ({
       ...prev,
       id_monitoring: '',
+      no_spk: '',
+      remark: prev.remark.startsWith('Penerimaan PO ') ? '' : prev.remark,
       ...(clearNumbers ? { po_no: '', pp_no: '' } : {}),
     }));
   }
@@ -1164,9 +1166,11 @@ export default function SparepartModule({
       location: part.location || prev.location,
       ...(effectiveType === 'IN' || forcedType
         ? {
+            no_spk: '',
             po_no: '',
             pp_no: '',
             supplier: part.default_supplier || '',
+            remark: prev.remark.startsWith('Penerimaan PO ') ? '' : prev.remark,
             id_monitoring: '',
           }
         : {
@@ -1600,6 +1604,93 @@ export default function SparepartModule({
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleCancelNewPart() {
+    setNewPartForm({
+      item_id: '',
+      category: 'MECHANICAL',
+      descriptions: '',
+      unit: 'pcs',
+      type_name: '',
+      sub_category: '',
+      equipment: 'GENERAL',
+      kode_equipment: 'SMP-GEN',
+      kode_sub_equipment: '',
+      sub_equipment: '',
+      location: '',
+      min_stock: '1',
+      current_stock: '0',
+      lead_time_days: '7',
+      local_import: 'Local',
+      is_critical: false,
+    });
+    setNewPartUsages([]);
+    setShowNewPart(false);
+    setNotice(null);
+  }
+
+  function handleCancelTx() {
+    scanRun.current++;
+    txPoLookupSeqRef.current++;
+    txRequestIdRef.current = null;
+    txDraftKeyRef.current = '';
+    setTxLinkedPo(null);
+    setTxPoLookupNote('');
+    setTxPoQuery('');
+    setTxPoSuggestions([]);
+    setTxPoDropdownOpen(false);
+    setTxPoCandidates([]);
+    setTxPoGroupItems([]);
+    setTxPoInlineMode(null);
+    setTxPoInlineSuggestions([]);
+    setTxSearchPart('');
+    setTxPartSuggestions([]);
+    setTxPartUsages([]);
+    setSpkSearch('');
+    setSpkDropdownOpen(false);
+    setSelectedSpkInfo(null);
+    setScanNotice(null);
+    setNotice(null);
+    setTxForm((prev) => ({
+      ...prev,
+      item_id: '',
+      item_label: '',
+      item_unit: '',
+      qty: '1',
+      no_spk: '',
+      equipment: 'GENERAL',
+      kode_equipment: 'SMP-GEN',
+      kode_sub_equipment: '',
+      sub_equipment: '',
+      purpose: prev.tx_type === 'IN' ? 'Stock Replenishment' : 'Repair',
+      po_no: '',
+      pp_no: '',
+      supplier: '',
+      location: '',
+      remark: '',
+      id_monitoring: '',
+    }));
+  }
+
+  function handleCancelPr() {
+    setPrHeader({
+      no_spk: '',
+      purpose: 'Stock Replenishment',
+      urgency: 'Normal',
+      local_import: 'Local',
+      required_date: '',
+      kategori_pembelian: 'Spare Part',
+      remark: '',
+    });
+    setPrLines([]);
+    setPrSearchPart('');
+    setPrPartSuggestions([]);
+    setPrSpkSearch('');
+    setPrSpkDropdownOpen(false);
+    setSelectedPrSpkInfo(null);
+    setShowNewPr(false);
+    setNotice(null);
   }
 
   async function handleSubmitTx(e: React.FormEvent) {
@@ -2517,13 +2608,23 @@ export default function SparepartModule({
                     Part Kritis
                   </label>
                 )}
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {newPartForm.category === 'SERVICE' ? 'Simpan Jasa' : 'Simpan Part'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleCancelNewPart}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Batal / Tutup
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {newPartForm.category === 'SERVICE' ? 'Simpan Jasa' : 'Simpan Part'}
+                  </button>
+                </div>
               </div>
             </form>
           )}
@@ -3488,7 +3589,15 @@ export default function SparepartModule({
                 </div>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleCancelTx}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Batal / Reset
+                </button>
                 <button
                   type="submit"
                   disabled={busy}
@@ -4132,13 +4241,23 @@ export default function SparepartModule({
                 >
                   + Tambah Item Lain
                 </button>
-                <button
-                  type="submit"
-                  disabled={busy || prLines.length === 0}
-                  className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
-                >
-                  Kirim PP ke Manager Maintenance ({prLines.length} item)
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleCancelPr}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Batal / Tutup
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || prLines.length === 0}
+                    className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                  >
+                    Kirim PP ke Manager Maintenance ({prLines.length} item)
+                  </button>
+                </div>
               </div>
             </form>
           )}
