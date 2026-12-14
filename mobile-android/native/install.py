@@ -8,16 +8,150 @@ main = here.parent / "android/app/src/main"
 java = main / "java/com/suqma/cmms"
 activity = java / "MainActivity.java"
 source = activity.read_text()
-marker = "extends BridgeActivity {"
-if "registerPlugin(SpkBadgePlugin.class)" not in source:
-    if source.count(marker) != 1:
-        raise SystemExit("Unexpected MainActivity template")
-    activity.write_text(source.replace(marker, marker + """
-    @Override public void onCreate(android.os.Bundle state) {
-        registerPlugin(SpkBadgePlugin.class);
-        super.onCreate(state);
+import re
+
+body = """
+    private android.webkit.PermissionRequest pending;
+    private boolean asking;
+
+    private boolean trusted(android.net.Uri u) {
+        return u != null
+            && "https".equalsIgnoreCase(u.getScheme())
+            && "suqma-cmms-ss1p.vercel.app".equalsIgnoreCase(u.getHost())
+            && (u.getPort() == -1 || u.getPort() == 443);
     }
-"""))
+
+    private boolean allowed(android.webkit.PermissionRequest r) {
+        String[] resources = r.getResources();
+        String url = getBridge().getWebView().getUrl();
+
+        return url != null
+            && trusted(android.net.Uri.parse(url))
+            && trusted(r.getOrigin())
+            && resources != null
+            && resources.length == 1
+            && android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                .equals(resources[0]);
+    }
+
+    private boolean cameraGranted() {
+        return androidx.core.content.ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void finishCamera(boolean granted) {
+        android.webkit.PermissionRequest r = pending;
+
+        pending = null;
+        asking = false;
+
+        if (r == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        if (granted && cameraGranted() && allowed(r)) {
+            r.grant(new String[]{
+                android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE
+            });
+        } else {
+            r.deny();
+        }
+    }
+
+    private final androidx.activity.result.ActivityResultLauncher<String> camera =
+        registerForActivityResult(
+            new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            result -> finishCamera(Boolean.TRUE.equals(result))
+        );
+
+    @Override
+    public void onCreate(android.os.Bundle state) {
+        registerPlugin(SpkBadgePlugin.class);
+
+        super.onCreate(state);
+
+        final com.getcapacitor.Bridge cap = getBridge();
+
+        if (cap == null || cap.getWebView() == null) {
+            return;
+        }
+
+        cap.getWebView().setWebChromeClient(
+            new com.getcapacitor.BridgeWebChromeClient(cap) {
+
+                @Override
+                public void onPermissionRequest(
+                    android.webkit.PermissionRequest r
+                ) {
+                    if (r == null || r == pending) {
+                        return;
+                    }
+
+                    if (asking || !allowed(r)) {
+                        r.deny();
+                        return;
+                    }
+
+                    pending = r;
+
+                    if (cameraGranted()) {
+                        finishCamera(true);
+                        return;
+                    }
+
+                    asking = true;
+
+                    try {
+                        camera.launch(
+                            android.Manifest.permission.CAMERA
+                        );
+                    } catch (RuntimeException e) {
+                        finishCamera(false);
+                    }
+                }
+
+                @Override
+                public void onPermissionRequestCanceled(
+                    android.webkit.PermissionRequest r
+                ) {
+                    if (pending == r) {
+                        pending = null;
+                    }
+                }
+            }
+        );
+    }
+"""
+
+if body not in source:
+    pattern = r"(public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{)\s*\}"
+
+    source, n = re.subn(
+        pattern,
+        lambda m: m[1] + body + "}",
+        source
+    )
+
+    if n != 1:
+        raise SystemExit(
+            "MainActivity bukan template kosong. "
+            "Build ulang dari cap add android."
+        )
+
+if len(re.findall(r"\bvoid\s+onCreate\s*\(", source)) != 1:
+    raise SystemExit("Jumlah onCreate tidak sesuai")
+
+if "android.permission.CAMERA" not in (
+    main / "AndroidManifest.xml"
+).read_text():
+    raise SystemExit("Izin CAMERA belum ada di manifest")
+
+activity.write_text(source)
+
+print("[R3] MainActivity OK")
+
 for name in ("SpkBadgePlugin.java", "SpkMessagingService.java"):
     copyfile(here / name, java / name)
 
