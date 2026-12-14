@@ -4454,7 +4454,7 @@ export default function SparepartModule({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 4: MONITORING PO (PURCHASING)                                     */}
+      {/* TAB 4: Proses Purchasing (PURCHASING)                                     */}
       {/* ===================================================================== */}
       {activeTab === 'PO' && (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
