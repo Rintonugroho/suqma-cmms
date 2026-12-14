@@ -2527,15 +2527,6 @@ export default function SparepartModule({
                 <>
                   <button
                     type="button"
-                    data-testid="btn-export-part-template"
-                    disabled={partExportingTpl}
-                    onClick={() => void handleDownloadPartTemplate()}
-                    className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                  >
-                    {partExportingTpl ? 'Mengunduh...' : 'Export Template'}
-                  </button>
-                  <button
-                    type="button"
                     data-testid="btn-import-part-excel"
                     onClick={() => {
                       setNotice(null);
