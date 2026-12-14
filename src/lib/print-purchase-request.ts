@@ -26,6 +26,14 @@ const importedCreators = new Map<string, string>([
   ['013/170/SMP/XII/2026', 'Handy Octafianto'],
 ]);
 
+function fmtNum(value: number | string | null | undefined) {
+  if (value === null || value === undefined || value === '') return '';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  const cleaned = Number(num.toFixed(4));
+  return Object.is(cleaned, -0) ? '0' : String(cleaned);
+}
+
 function esc(value: unknown) {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
@@ -56,7 +64,7 @@ export function renderPurchaseRequest(rows: PrintLine[], purchasing = false) {
   const lines = rows.map(row => {
     const status = head.fully_approved ? '' : 'Status: ' + row.approval_status;
     const note = [status, row.remark, row.equipment && 'Equipment: ' + row.equipment, row.purpose && 'Purpose: ' + row.purpose].filter(Boolean).join('\n');
-    const values = [row.line_no, row.item_id, row.description, row.qty, row.unit, row.eta, row.min_stock, row.stock_at_request, note];
+    const values = [row.line_no, row.item_id, row.description, fmtNum(row.qty), row.unit, row.eta, fmtNum(row.min_stock), fmtNum(row.stock_at_request), note];
     return '<tr>' + values.map(value => '<td>' + esc(value) + '</td>').join('') + '</tr>';
   }).join('');
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PP ${esc(head.pp_no)}</title><style>
@@ -68,6 +76,6 @@ export function renderPurchaseRequest(rows: PrintLine[], purchasing = false) {
   <header><div class="brand"><img src="/suqma-cable-print.png" alt="SUQMA Cable"><b>PT. SUMMA MAKMUR PERSADA</b></div><h1>PERMINTAAN<br>PEMBELIAN</h1><table class="control"><tr><th>No Dokumen</th><td>FR.003.01.01.1</td></tr><tr><th>No Revisi</th><td>00</td></tr><tr><th>Tanggal terbit</th><td>05-01-2024</td></tr></table></header>
   <div class="metadata"><dl><div><dt>Tanggal Permintaan</dt><span>:</span><dd>${esc(head.request_date)}</dd></div><div><dt>Departemen</dt><span>:</span><dd>${costCenter === '013' ? 'Maintenance' : ''}</dd></div><div><dt>Cost Center</dt><span>:</span><dd>${esc(costCenter)}</dd></div><div><dt>Lampiran</dt><span>:</span><dd></dd></div></dl><section><b>No PP &nbsp;: &nbsp; ${esc(head.pp_no)}</b>${choices('Jenis Pembelian', ['Barang / Material', 'Sparepart', 'Jasa'], categories)}${choices('Sifat Pembelian', ['Regular','Urgent'], priorities)}</section></div>
   ${head.fully_approved ? '' : rows.some(r => r.approval_status === 'APPROVED_PLANT_MGR') ? '<p>Persetujuan sebagian. ' + (purchasing ? 'Hanya item yang disetujui Plant Manager ditampilkan.' : 'Lihat status setiap item pada kolom Keterangan.') + '</p>' : '<p>Menunggu persetujuan digital (dapat digunakan untuk tanda tangan basah). Lihat status setiap item pada kolom Keterangan.</p>'}
-  <table class="grid"><colgroup>${[5,12,33,5,7,10,7,7,14].map(n => '<col style="width:'+n+'%">').join('')}</colgroup><thead><tr>${['No Urut','Kode Barang','Nama Barang / Jasa &amp; Spesifikasi','Qty','Satuan','ETA','Min Stock','Sisa Stock','Keterangan'].map(label => '<th>'+label+'</th>').join('')}</tr></thead><tbody>${lines}</tbody></table>
+  <table class="grid"><colgroup>${[5,12,31,6,8,10,7,7,14].map(n => '<col style="width:'+n+'%">').join('')}</colgroup><thead><tr>${['No Urut','Kode Barang','Nama Barang / Jasa &amp; Spesifikasi','Qty','Satuan','ETA','Min Stock','Sisa Stock','Keterangan'].map(label => '<th>'+label+'</th>').join('')}</tr></thead><tbody>${lines}</tbody></table>
   <footer class="signatures">${signatures.map(([label,name]) => '<div class="signature"><b>'+label+'</b><span class="name">'+esc(name)+'</span></div>').join('')}</footer></main><script>window.addEventListener('load',()=>window.print(),{once:true})</script></body></html>`;
 }
