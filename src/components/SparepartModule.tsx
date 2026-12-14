@@ -295,15 +295,6 @@ function fmtDateTime(val?: string | null): string {
   }
 }
 
-function escapeHtml(val: unknown): string {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function ppStatusMeta(status: string): { label: string; cls: string } {
   switch (status) {
     case 'MENUNGGU_CHECK_MGR':
@@ -1613,149 +1604,6 @@ export default function SparepartModule({
       await Promise.all([loadPr(), loadParts(false)]);
     } finally {
       setBusy(false);
-    }
-  }
-
-  function printApprovedPp(ppNo: string) {
-    const allItems = prList.filter((r) => r.pp_no === ppNo);
-    if (allItems.length === 0) return;
-    const activeItems = allItems.filter((r) => r.approval_status !== 'REJECTED');
-    const items = activeItems.length > 0 ? activeItems : allItems;
-    const first = items[0];
-
-    const checkedItem = items.find((r) => Boolean(r.checked_by));
-    const approvedItem = items.find((r) => Boolean(r.approved_by));
-    const checkedBy = checkedItem?.checked_by || null;
-    const checkedAt = checkedItem?.checked_at || null;
-    const approvedBy = approvedItem?.approved_by || null;
-    const approvedAt = approvedItem?.approved_at || null;
-    const isFullyApproved = items.every((r) => r.approval_status === 'APPROVED_PLANT_MGR');
-
-    const docStatusLabel = isFullyApproved
-      ? 'APPROVED DIGITAL'
-      : checkedBy
-        ? 'MENUNGGU APPROVE PLANT MGR (OPSIONAL TTD BASAH)'
-        : 'MENUNGGU CHECK MANAGER (OPSIONAL TTD BASAH)';
-    const docStatusCls = isFullyApproved ? 'ok' : 'wait';
-
-    const rowsHtml = items
-      .map(
-        (it, idx) => `
-          <tr>
-            <td style="text-align:center;">${idx + 1}</td>
-            <td>${escapeHtml(it.item_id)}</td>
-            <td>${escapeHtml(it.description)}</td>
-            <td>${escapeHtml(it.equipment || 'GENERAL')}</td>
-            <td style="text-align:right;font-weight:bold;">${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</td>
-            <td>${escapeHtml(it.urgency)} / ${escapeHtml(it.local_import)}</td>
-            <td>${escapeHtml(it.remark || '-')}</td>
-          </tr>
-        `
-      )
-      .join('');
-
-    const mgrStampHtml = checkedBy
-      ? `
-      <div class="badge ok">CHECKED DIGITAL</div>
-      <div><strong>${escapeHtml(checkedBy)}</strong></div>
-      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(checkedAt))}</div>`
-      : `
-      <div class="badge wait">TTD BASAH / BELUM CHECK</div>
-      <div class="sign-space"></div>
-      <div class="sign-line">Nama: _______________________</div>
-      <div class="sign-date">Tgl : ____ / ____ / ________</div>`;
-
-    const pmStampHtml = approvedBy
-      ? `
-      <div class="badge ok">APPROVED DIGITAL</div>
-      <div><strong>${escapeHtml(approvedBy)}</strong></div>
-      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(approvedAt))}</div>`
-      : `
-      <div class="badge wait">TTD BASAH / BELUM APPROVE</div>
-      <div class="sign-space"></div>
-      <div class="sign-line">Nama: _______________________</div>
-      <div class="sign-date">Tgl : ____ / ____ / ________</div>`;
-
-    const footerNote = isFullyApproved
-      ? 'Dokumen ini diterbitkan dan disetujui secara elektronik oleh SUQMA CMMS sebagai lampiran resmi pengajuan PO ke Direksi.'
-      : 'Lembar PP ini dicetak sebagai opsi pemeriksaan / persetujuan tanda tangan basah (fisik). Setelah disetujui fisik, pastikan status PP tetap dikonfirmasi di SUQMA CMMS agar otomatis masuk ke antrean Monitoring PO Purchasing.';
-
-    const html = `<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="utf-8" />
-  <title>PP ${escapeHtml(ppNo)}</title>
-  <style>
-    body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; font-size: 12px; }
-    h1 { font-size: 18px; margin: 0; }
-    .meta { width: 100%; border-collapse: collapse; margin: 14px 0; }
-    .meta td { padding: 4px 6px; }
-    table.items { width: 100%; border-collapse: collapse; margin-top: 12px; }
-    table.items th, table.items td { border: 1px solid #cbd5e1; padding: 6px 8px; }
-    table.items th { background: #f1f5f9; text-align: left; }
-    .stamps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 28px; }
-    .stamp { border: 1px solid #94a3b8; border-radius: 8px; padding: 10px; min-height: 118px; display: flex; flex-direction: column; }
-    .badge { display: inline-block; width: fit-content; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: bold; margin: 6px 0; }
-    .ok { background: #dcfce7; color: #166534; }
-    .wait { background: #fef3c7; color: #92400e; }
-    .sign-space { height: 48px; }
-    .sign-line { font-size: 11px; color: #334155; }
-    .sign-date { font-size: 10px; color: #64748b; margin-top: 4px; }
-  </style>
-</head>
-<body>
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:10px;">
-    <div>
-      <h1>PERMINTAAN PEMBELIAN (PURCHASE REQUEST)</h1>
-      <div style="color:#475569;margin-top:2px;">PT Summa Makmur Persada — SUQMA CMMS</div>
-      <div class="badge ${docStatusCls}" style="margin-top:6px;">${docStatusLabel}</div>
-    </div>
-    <div style="text-align:right;">
-      <div style="font-weight:bold;font-size:14px;">No. PP: ${escapeHtml(ppNo)}</div>
-      <div>Tanggal PP: ${escapeHtml(fmtDate(first.pp_date))}</div>
-      ${first.no_spk ? `<div>Ref. SPK: #${escapeHtml(first.no_spk)}</div>` : ''}
-    </div>
-  </div>
-  <table class="items">
-    <thead>
-      <tr>
-        <th style="width:32px;text-align:center;">No</th>
-        <th style="width:82px;">Item ID</th>
-        <th>Deskripsi Barang</th>
-        <th style="width:130px;">Mesin / Area</th>
-        <th style="width:80px;text-align:right;">Qty</th>
-        <th style="width:110px;">Urgensi / Asal</th>
-        <th>Catatan</th>
-      </tr>
-    </thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-  <div class="stamps">
-    <div class="stamp">
-      <div style="font-weight:bold;">1. Dibuat Oleh (Staff / Supervisor)</div>
-      <div class="badge ok">SUBMITTED</div>
-      <div><strong>${escapeHtml(first.created_by)}</strong></div>
-      <div style="color:#475569;font-size:11px;">${escapeHtml(fmtDateTime(first.created_at))}</div>
-    </div>
-    <div class="stamp">
-      <div style="font-weight:bold;">2. Diperiksa (Manager Maintenance)</div>
-      ${mgrStampHtml}
-    </div>
-    <div class="stamp">
-      <div style="font-weight:bold;">3. Disetujui (Plant Manager)</div>
-      ${pmStampHtml}
-    </div>
-  </div>
-  <p style="margin-top:18px;font-size:10px;color:#64748b;">${footerNote}</p>
-  <script>window.onload = function(){ window.print(); };</script>
-</body>
-</html>`;
-
-    const win = window.open('', '_blank', 'width=960,height=720');
-    if (win) {
-      win.document.open();
-      win.document.write(html);
-      win.document.close();
     }
   }
 
@@ -3902,18 +3750,19 @@ export default function SparepartModule({
                           </button>
                         )}
                         {items.some((it) => it.approval_status !== 'REJECTED') && (
-                          <button
-                            type="button"
-                            onClick={() => printApprovedPp(ppNo)}
+                          <a
+                            href={`/api/sparepart/pr/print?pp_no=${encodeURIComponent(ppNo)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             title={
                               hasApproved
-                                ? 'Cetak Lembar PP (stempel digital)'
-                                : 'Cetak Lembar PP untuk opsi persetujuan tanda tangan basah'
+                                ? 'Cetak Lembar PP Resmi A4 (SUQMA Cable)'
+                                : 'Cetak Lembar PP Resmi A4 (opsi tanda tangan basah)'
                             }
                             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
                           >
                             Cetak Lembar PP
-                          </button>
+                          </a>
                         )}
                       </div>
                     </div>
