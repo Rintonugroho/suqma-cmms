@@ -203,7 +203,7 @@ export async function GET(req: NextRequest) {
             CASE WHEN pr.no_spk IS NOT NULL THEN 0 ELSE 1 END,
             m.updated_at DESC,
             m.id_monitoring DESC
-          LIMIT 200
+          LIMIT 1000
         `,
         sql`
           WITH v AS (

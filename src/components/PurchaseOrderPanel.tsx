@@ -178,6 +178,8 @@ export default function PurchaseOrderPanel({
   const [queueLoading, setQueueLoading] = useState(false);
   const [queueSearch, setQueueSearch] = useState('');
   const [queueDropdownOpen, setQueueDropdownOpen] = useState(false);
+  const [pickMode, setPickMode] = useState<'BY_PP' | 'BY_ITEM'>('BY_PP');
+  const [selectedPpDropdown, setSelectedPpDropdown] = useState('');
 
   // Reject dialog state
   const [rejectTarget, setRejectTarget] = useState<PoDocRow | null>(null);
@@ -250,6 +252,8 @@ export default function PurchaseOrderPanel({
     setEditingStatus('');
     setLines([]);
     setQueueSearch('');
+    setSelectedPpDropdown('');
+    setPickMode('BY_PP');
     setQueueDropdownOpen(true);
     setHeader({
       tax_type: 'PPN',
@@ -314,6 +318,7 @@ export default function PurchaseOrderPanel({
       }))
     );
     setQueueSearch('');
+    setSelectedPpDropdown('');
     setQueueDropdownOpen(false);
     setFormOpen(true);
     void loadAvailableItems(po.id_po);
@@ -325,6 +330,7 @@ export default function PurchaseOrderPanel({
     setEditingStatus('');
     setLines([]);
     setQueueSearch('');
+    setSelectedPpDropdown('');
     setQueueDropdownOpen(false);
   }
 
@@ -354,6 +360,65 @@ export default function PurchaseOrderPanel({
         delivery_date: prev.delivery_date || String(item.required_date).slice(0, 10),
       }));
     }
+  }
+
+  function addAllItemsFromPp(ppNo: string) {
+    const targetPp = ppNo.trim();
+    if (!targetPp) return;
+    const ppItems = availableItems.filter((it) => it.pp_no.trim() === targetPp);
+    if (ppItems.length === 0) return;
+
+    const existingMonIds = new Set(
+      lines.map((l) => l.id_monitoring).filter((id): id is number => id !== null)
+    );
+    const toAdd = ppItems.filter((it) => !existingMonIds.has(it.id_monitoring));
+    if (toAdd.length === 0) {
+      setNotice({
+        type: 'ok',
+        text: `Seluruh ${ppItems.length} item dari PP ${targetPp} sudah masuk di daftar item PO.`,
+      });
+      return;
+    }
+
+    setLines((prev) => [
+      ...prev,
+      ...toAdd.map((item) => ({
+        key: `mon-${item.id_monitoring}`,
+        id_monitoring: item.id_monitoring,
+        pp_no: item.pp_no,
+        item_id: item.item_id,
+        description: item.description,
+        qty: String(item.qty_ordered),
+        unit: item.unit || 'Pcs',
+        unit_price: '0',
+        equipment: item.equipment || 'GENERAL',
+        qty_received: Number(item.qty_received ?? 0),
+      })),
+    ]);
+
+    const firstSupplier = toAdd.find(
+      (it) => it.supplier && it.supplier.trim() && it.supplier.trim() !== '-'
+    )?.supplier;
+    if (!header.vendor_name.trim() && firstSupplier) {
+      handleVendorNameChange(firstSupplier.trim());
+    }
+    const firstReqDate = toAdd.find((it) => it.required_date)?.required_date;
+    if (!header.delivery_date && firstReqDate) {
+      setHeader((prev) => ({
+        ...prev,
+        delivery_date: prev.delivery_date || String(firstReqDate).slice(0, 10),
+      }));
+    }
+
+    setNotice({
+      type: 'ok',
+      text: `${toAdd.length} item dari PP ${targetPp} berhasil dimasukkan ke PO yang sama.`,
+    });
+  }
+
+  function clearUnreceivedLines() {
+    setLines((prev) => prev.filter((l) => l.qty_received > 0));
+    setSelectedPpDropdown('');
   }
 
   function addManualLine() {
@@ -401,6 +466,57 @@ export default function PurchaseOrderPanel({
         (it.supplier || '').toLowerCase().includes(q)
     );
   }, [availableItems, queueSearch]);
+
+  const groupedQueueByPp = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        pp_no: string;
+        items: AvailableQueueItem[];
+        spks: number[];
+        equipments: string[];
+        supplier: string | null;
+      }
+    >();
+    for (const it of availableItems) {
+      const key = it.pp_no.trim() || '-';
+      let grp = map.get(key);
+      if (!grp) {
+        grp = {
+          pp_no: key,
+          items: [],
+          spks: [],
+          equipments: [],
+          supplier: null,
+        };
+        map.set(key, grp);
+      }
+      grp.items.push(it);
+      if (it.no_spk && !grp.spks.includes(it.no_spk)) grp.spks.push(it.no_spk);
+      const eq = (it.equipment || '').trim();
+      if (eq && !grp.equipments.includes(eq)) grp.equipments.push(eq);
+      if (!grp.supplier && it.supplier && it.supplier.trim() && it.supplier.trim() !== '-') {
+        grp.supplier = it.supplier.trim();
+      }
+    }
+    return Array.from(map.values());
+  }, [availableItems]);
+
+  const filteredPpGroups = useMemo(() => {
+    const q = queueSearch.trim().toLowerCase();
+    if (!q) return groupedQueueByPp;
+    return groupedQueueByPp.filter(
+      (g) =>
+        g.pp_no.toLowerCase().includes(q) ||
+        g.equipments.some((eq) => eq.toLowerCase().includes(q)) ||
+        (g.supplier || '').toLowerCase().includes(q) ||
+        g.items.some(
+          (it) =>
+            it.item_id.toLowerCase().includes(q) ||
+            it.description.toLowerCase().includes(q)
+        )
+    );
+  }, [groupedQueueByPp, queueSearch]);
 
   const totals = useMemo(() => {
     const subtotal = roundMoney(
@@ -773,23 +889,49 @@ export default function PurchaseOrderPanel({
           </div>
 
           {/* Dropdown Item dari Proses Purchasing (Belum PO) */}
-          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+          <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold text-amber-950">
-                  Pilih Item dari Menu Proses Purchasing (Status: Belum PO)
+                  Pilih Sumber Item dari Proses Purchasing (Status: Belum PO)
                 </p>
                 <p className="text-[11px] text-amber-800">
-                  Bisa memilih beberapa item sekaligus, termasuk lintas No. PP dalam 1 dokumen PO.
+                  {pickMode === 'BY_PP'
+                    ? 'Mode Per PP: pilih 1 No. PP agar seluruh item di dalamnya langsung masuk ke PO yang sama.'
+                    : 'Mode Per Item: pilih item satu per satu (bisa lintas No. PP).'}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-lg border border-amber-300 bg-white p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPickMode('BY_PP')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                      pickMode === 'BY_PP'
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'text-amber-900 hover:bg-amber-50'
+                    }`}
+                  >
+                    Per No. PP ({groupedQueueByPp.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickMode('BY_ITEM')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                      pickMode === 'BY_ITEM'
+                        ? 'bg-amber-600 text-white shadow-sm'
+                        : 'text-amber-900 hover:bg-amber-50'
+                    }`}
+                  >
+                    Per Item ({availableItems.length})
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setQueueDropdownOpen((o) => !o)}
                   className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
                 >
-                  {queueDropdownOpen ? 'Sembunyikan Daftar' : `Tampilkan Daftar (${availableItems.length})`}
+                  {queueDropdownOpen ? 'Sembunyikan Daftar' : 'Tampilkan Daftar'}
                 </button>
                 <button
                   type="button"
@@ -798,8 +940,56 @@ export default function PurchaseOrderPanel({
                 >
                   + Baris Manual
                 </button>
+                {lines.some((l) => l.qty_received === 0) && (
+                  <button
+                    type="button"
+                    onClick={clearUnreceivedLines}
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    Kosongkan Item
+                  </button>
+                )}
               </div>
             </div>
+
+            {pickMode === 'BY_PP' && (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <select
+                  value={selectedPpDropdown}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedPpDropdown(val);
+                    if (val) addAllItemsFromPp(val);
+                  }}
+                  className="w-full flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="">
+                    -- Pilih No. PP untuk masukkan semua item sekaligus ({groupedQueueByPp.length} PP tersedia) --
+                  </option>
+                  {groupedQueueByPp.map((grp) => {
+                    const unpicked = grp.items.filter((it) => !selectedMonIds.has(it.id_monitoring)).length;
+                    const eqLabel =
+                      grp.equipments.length > 0 ? ` • ${grp.equipments.slice(0, 2).join(', ')}` : '';
+                    return (
+                      <option key={grp.pp_no} value={grp.pp_no}>
+                        {grp.pp_no} — {grp.items.length} item
+                        {unpicked === 0 ? ' (Sudah masuk semua)' : ` (${unpicked} belum masuk)`}
+                        {eqLabel}
+                      </option>
+                    );
+                  })}
+                </select>
+                {selectedPpDropdown && (
+                  <button
+                    type="button"
+                    onClick={() => addAllItemsFromPp(selectedPpDropdown)}
+                    className="shrink-0 rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800"
+                  >
+                    + Tarik Semua Item PP Ini
+                  </button>
+                )}
+              </div>
+            )}
 
             <input
               type="text"
@@ -809,14 +999,100 @@ export default function PurchaseOrderPanel({
                 setQueueSearch(e.target.value);
                 setQueueDropdownOpen(true);
               }}
-              placeholder="Cari No. PP, Item ID, nama barang, atau mesin dari antrean Proses Purchasing..."
+              placeholder={
+                pickMode === 'BY_PP'
+                  ? 'Cari No. PP, nama barang di dalamnya, atau mesin...'
+                  : 'Cari No. PP, Item ID, nama barang, atau mesin dari antrean Proses Purchasing...'
+              }
               className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs"
             />
 
             {queueDropdownOpen && (
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-amber-200 bg-white shadow-sm">
+              <div className="max-h-60 overflow-y-auto rounded-lg border border-amber-200 bg-white shadow-sm">
                 {queueLoading ? (
                   <p className="py-4 text-center text-xs text-slate-500">Memuat antrean item Belum PO...</p>
+                ) : pickMode === 'BY_PP' ? (
+                  filteredPpGroups.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-slate-500">
+                      Tidak ada No. PP berstatus Belum PO yang cocok.
+                    </p>
+                  ) : (
+                    filteredPpGroups.map((grp) => {
+                      const unpickedCount = grp.items.filter(
+                        (it) => !selectedMonIds.has(it.id_monitoring)
+                      ).length;
+                      const allPicked = unpickedCount === 0;
+                      return (
+                        <button
+                          key={grp.pp_no}
+                          type="button"
+                          disabled={allPicked}
+                          onClick={() => {
+                            setSelectedPpDropdown(grp.pp_no);
+                            addAllItemsFromPp(grp.pp_no);
+                          }}
+                          className={`flex w-full items-start justify-between gap-2 border-b border-slate-100 px-3 py-2.5 text-left text-xs transition ${
+                            allPicked ? 'bg-emerald-50/70 opacity-65' : 'hover:bg-amber-50'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                                {grp.pp_no}
+                              </span>
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                {grp.items.length} item
+                              </span>
+                              {grp.spks.map((spk) => (
+                                <span
+                                  key={`${grp.pp_no}-spk-${spk}`}
+                                  className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700"
+                                >
+                                  SPK #{spk}
+                                </span>
+                              ))}
+                              {grp.equipments.length > 0 && (
+                                <span className="truncate text-[10px] text-slate-500">
+                                  Mesin: {grp.equipments.slice(0, 2).join(', ')}
+                                  {grp.equipments.length > 2 ? ` +${grp.equipments.length - 2}` : ''}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {grp.items.slice(0, 4).map((it) => (
+                                <span
+                                  key={it.id_monitoring}
+                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-700"
+                                >
+                                  <strong className="font-mono">{it.item_id}</strong> —{' '}
+                                  {it.description.slice(0, 26)}
+                                  {it.description.length > 26 ? '…' : ''} ({it.qty_ordered} {it.unit})
+                                </span>
+                              ))}
+                              {grp.items.length > 4 && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  +{grp.items.length - 4} item lainnya
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <span
+                              className={`inline-block rounded-lg px-2.5 py-1 text-[10px] font-bold ${
+                                allPicked ? 'bg-emerald-600 text-white' : 'bg-indigo-700 text-white'
+                              }`}
+                            >
+                              {allPicked
+                                ? '✓ Semua Masuk'
+                                : unpickedCount === grp.items.length
+                                  ? `+ Semua (${grp.items.length} item)`
+                                  : `+ Sisa (${unpickedCount}/${grp.items.length})`}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )
                 ) : filteredQueueItems.length === 0 ? (
                   <p className="py-4 text-center text-xs text-slate-500">
                     Tidak ada item Belum PO yang cocok.
