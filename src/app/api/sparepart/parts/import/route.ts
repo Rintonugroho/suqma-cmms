@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
-import { canEditMasterPart, canRegisterMasterPart } from '@/lib/roles';
+import { canManageUsers } from '@/lib/roles';
 
 const ALLOWED_CATEGORIES = new Set(['MECHANICAL', 'ELECTRICAL', 'CONSUMABLE', 'SERVICE']);
 const CATEGORY_PREFIX: Record<string, string> = {
@@ -58,11 +58,9 @@ export async function POST(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
     }
-    const allowRegister = canRegisterMasterPart(user.role_akses, user.is_system_admin);
-    const allowEdit = canEditMasterPart(user.role_akses, user.is_system_admin);
-    if (!allowRegister) {
+    if (!canManageUsers(user.role_akses, user.is_system_admin)) {
       return NextResponse.json(
-        { error: 'Import sparepart dari Excel khusus Admin Sistem atau Manager Maintenance.' },
+        { error: 'Import sparepart dari Excel hanya dapat diakses oleh Admin Sistem.' },
         { status: 403 }
       );
     }
@@ -71,13 +69,6 @@ export async function POST(req: NextRequest) {
     const file = formData.get('file');
     const duplicateModeRaw = String(formData.get('duplicate_mode') || 'SKIP').trim().toUpperCase();
     const duplicateMode: 'SKIP' | 'UPDATE' = duplicateModeRaw === 'UPDATE' ? 'UPDATE' : 'SKIP';
-
-    if (duplicateMode === 'UPDATE' && !allowEdit) {
-      return NextResponse.json(
-        { error: 'Mode perbarui data part yang sudah ada khusus Admin Sistem.' },
-        { status: 403 }
-      );
-    }
 
     if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json({ error: 'File Excel (.xlsx) wajib dipilih.' }, { status: 400 });
@@ -104,7 +95,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Petakan indeks kolom dari baris header
     const headerMap = new Map<string, number>();
     ws.getRow(1).eachCell((cell, colNumber) => {
       const key = normHeader(cellToText(cell.value));
@@ -147,7 +137,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Muat referensi master_parts & master_equipment_sub sekali untuk validasi cepat
     const [existingPartsRows, eqSubRows] = await Promise.all([
       sql`SELECT item_id FROM master_parts`,
       sql`
@@ -228,7 +217,6 @@ export async function POST(req: NextRequest) {
       const desc = getVal(idxDesc);
       const unitRaw = getVal(idxUnit);
 
-      // Lewati baris kosong atau baris contoh bawaan template
       if (!rawId && !rawCat && !desc && !unitRaw) continue;
       if (rawId === 'CONTOH-HAPUS') {
         skippedCount++;
@@ -297,7 +285,6 @@ export async function POST(req: NextRequest) {
               : 'Medium';
       const isCritical = isService ? false : parseBoolFlag(getVal(idxCritical));
 
-      // Resolusi Equipment & Sub-Equipment
       const rawEq = getVal(idxEq);
       const rawSubEq = getVal(idxSubEq);
       let kodeEquipment = 'SMP-GEN';
@@ -343,7 +330,6 @@ export async function POST(req: NextRequest) {
             skippedCount++;
             continue;
           }
-          // Mode UPDATE (khusus Admin Sistem): update metadata tanpa menimpa current_stock
           await sql`
             UPDATE master_parts
             SET
@@ -401,7 +387,6 @@ export async function POST(req: NextRequest) {
           insertedCount++;
         }
 
-        // Sinkronkan relasi part_equipment_usages bila menunjuk mesin spesifik
         if (kodeEquipment && kodeEquipment !== 'SMP-GEN') {
           try {
             await sql`
@@ -424,7 +409,7 @@ export async function POST(req: NextRequest) {
               )
             `;
           } catch {
-            // Abaikan jika tabel part_equipment_usages belum terinisialisasi
+            // Abaikan jika tabel part_equipment_usages belum tersedia
           }
         }
       } catch (rowErr: unknown) {

@@ -5683,7 +5683,7 @@ export default function SparepartModule({
         </div>
       )}
     
-      {showPartImportModal && allowRegisterPart && (
+      {showPartImportModal && allowEditPart && (
         <div
           data-testid="part-import-popup-backdrop"
           onClick={(e) => {
@@ -5855,7 +5855,7 @@ export default function SparepartModule({
                 display:
                   scannerOpen ||
                   (activeTab === 'TRANSAKSI' && showTxForm) ||
-                  (activeTab === 'KATALOG' && showNewPart) ||
+                  (activeTab === 'KATALOG' && (showNewPart || showPartImportModal)) ||
                   (activeTab === 'PR' && showNewPr) ||
                   (activeTab === 'PO_DOC' && poDocFormOpen)
                     ? 'none'

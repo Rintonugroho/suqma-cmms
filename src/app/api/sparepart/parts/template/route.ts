@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
-import { canRegisterMasterPart } from '@/lib/roles';
+import { canManageUsers } from '@/lib/roles';
 
 function todayWib(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -46,9 +46,9 @@ export async function GET() {
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
     }
-    if (!canRegisterMasterPart(user.role_akses, user.is_system_admin)) {
+    if (!canManageUsers(user.role_akses, user.is_system_admin)) {
       return NextResponse.json(
-        { error: 'Export template import sparepart khusus Admin Sistem atau Manager Maintenance.' },
+        { error: 'Export template import sparepart hanya dapat diakses oleh Admin Sistem.' },
         { status: 403 }
       );
     }
@@ -70,7 +70,6 @@ export async function GET() {
     wb.creator = 'SUQMA CMMS';
     wb.created = new Date();
 
-    // Sheet 1: Template Import Part
     const ws = wb.addWorksheet('TEMPLATE_IMPORT_PART');
     ws.columns = [
       { header: 'Item ID', key: 'item_id', width: 15 },
@@ -93,7 +92,6 @@ export async function GET() {
     ];
     styleHeaderRow(ws, [2, 3, 4]);
 
-    // Baris contoh (otomatis dilewati oleh parser jika masih bertanda CONTOH-HAPUS)
     const sampleRow = ws.addRow({
       item_id: 'CONTOH-HAPUS',
       category: 'MECHANICAL',
@@ -118,7 +116,6 @@ export async function GET() {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
     });
 
-    // Pasang dropdown validasi Excel pada baris 2..500
     for (let r = 2; r <= 500; r++) {
       ws.getCell(r, 2).dataValidation = {
         type: 'list',
@@ -142,7 +139,6 @@ export async function GET() {
       };
     }
 
-    // Sheet 2: Referensi Equipment & Sub-Equipment
     const wsEq = wb.addWorksheet('REF_EQUIPMENT');
     wsEq.columns = [
       { header: 'Kode Equipment', key: 'kode_equipment', width: 18 },
@@ -159,7 +155,6 @@ export async function GET() {
     });
     equipRows.forEach((r) => wsEq.addRow(r));
 
-    // Sheet 3: Referensi Kategori Sparepart
     const wsCat = wb.addWorksheet('REF_KATEGORI');
     wsCat.columns = [
       { header: 'Category', key: 'category', width: 16 },
@@ -169,10 +164,9 @@ export async function GET() {
     styleHeaderRow(wsCat);
     catRows.forEach((r) => wsCat.addRow(r));
 
-    // Sheet 4: Petunjuk Pengisian
     const wsGuide = wb.addWorksheet('PETUNJUK');
     wsGuide.columns = [
-      { header: 'Aturan Pengisian Template Import Sparepart SUQMA CMMS', key: 'info', width: 96 },
+      { header: 'Aturan Pengisian Template Import Sparepart SUQMA CMMS (Khusus Admin Sistem)', key: 'info', width: 96 },
     ];
     styleHeaderRow(wsGuide, [1]);
     [
@@ -181,7 +175,7 @@ export async function GET() {
       '3. Kolom "Item ID" boleh dikosongkan — sistem otomatis membuat nomor urut sesuai kategori (M-xxxx, E-xxxx, C-xxxx, S-xxxx).',
       '4. Jika "Kode Equipment" dikosongkan, otomatis diisi SMP-GEN (GENERAL). Gunakan referensi dari sheet "REF_EQUIPMENT".',
       '5. Untuk item bertipe SERVICE / JASA, Current Stock dan Min Stock otomatis disetel 0.',
-      '6. Saat mengunggah file: mode "Lewati jika Item ID sudah ada" aman untuk penambahan massal; mode "Perbarui metadata" (khusus Admin Sistem) memperbarui data master TANPA mengubah stok berjalan.',
+      '6. Mode "Lewati jika Item ID sudah ada" aman untuk penambahan massal; mode "Perbarui metadata" memperbarui data master TANPA mengubah stok berjalan.',
     ].forEach((text) => wsGuide.addRow({ info: text }));
 
     const filename = `Template_Import_Sparepart_SUQMA_${todayWib()}.xlsx`;
