@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { canRejectPurchaseOrder, type UserRole } from '@/lib/roles';
 
 const DEFAULT_DELIVERY_NAME = 'PT. Summa Makmur Persada';
@@ -96,6 +96,8 @@ interface PurchaseOrderPanelProps {
   userName: string;
   isSystemAdmin?: boolean;
   onPoChanged?: () => void;
+  externalCreateTrigger?: number;
+  onFormOpenChange?: (open: boolean) => void;
 }
 
 function todayWib(): string {
@@ -131,6 +133,8 @@ export default function PurchaseOrderPanel({
   userName,
   isSystemAdmin,
   onPoChanged,
+  externalCreateTrigger,
+  onFormOpenChange,
 }: PurchaseOrderPanelProps) {
   const allowReject = canRejectPurchaseOrder(userRole, isSystemAdmin);
 
@@ -246,6 +250,35 @@ export default function PurchaseOrderPanel({
     }
   }, []);
 
+  const lastCreateTriggerRef = useRef<number>(externalCreateTrigger ?? 0);
+  const openCreateRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    onFormOpenChange?.(formOpen);
+  }, [formOpen, onFormOpenChange]);
+
+  useEffect(() => {
+    if (!formOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        closeForm();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [formOpen, busy]);
+
+  useEffect(() => {
+    if (
+      typeof externalCreateTrigger === 'number' &&
+      externalCreateTrigger > 0 &&
+      externalCreateTrigger !== lastCreateTriggerRef.current
+    ) {
+      lastCreateTriggerRef.current = externalCreateTrigger;
+      openCreateRef.current();
+    }
+  }, [externalCreateTrigger]);
+
   function openCreateForm() {
     setNotice(null);
     setEditingPoId(null);
@@ -277,6 +310,8 @@ export default function PurchaseOrderPanel({
     setFormOpen(true);
     void Promise.all([fetchNextPoNumber('PPN'), loadAvailableItems(null)]);
   }
+
+  openCreateRef.current = openCreateForm;
 
   function openEditForm(po: PoDocRow) {
     setNotice(null);
@@ -731,9 +766,56 @@ export default function PurchaseOrderPanel({
 
       {/* Form Buat / Edit PO */}
       {formOpen && (
+        <div
+          data-testid="po-popup-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) closeForm();
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2 sm:p-4"
+        >
+          <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-indigo-600" />
+                <span className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                  {editingPoId
+                    ? editingStatus === 'REJECTED'
+                      ? `Revisi & Terbitkan Ulang PO — ${header.po_no}`
+                      : `Edit Purchase Order — ${header.po_no}`
+                    : 'Buat Purchase Order (PO) Baru'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={closeForm}
+                aria-label="Tutup Pop-up Purchase Order"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                ✕ Tutup
+              </button>
+            </div>
+            {notice && (
+              <div
+                className={`mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                  notice.type === 'ok'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                <span>{notice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  className="rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
         <form
           onSubmit={handleSavePo}
-          className="space-y-4 rounded-xl border-2 border-indigo-200 bg-white p-4 shadow-sm"
+          className="space-y-4 bg-white p-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3">
             <div>
@@ -1401,6 +1483,8 @@ export default function PurchaseOrderPanel({
             </button>
           </div>
         </form>
+          </div>
+        </div>
       )}
 
       {/* Daftar Dokumen Purchase Order */}

@@ -420,6 +420,8 @@ export default function SparepartModule({
   const [txTotalPages, setTxTotalPages] = useState(1);
   const [showTxForm, setShowTxForm] = useState(false);
   const [txFabMenuOpen, setTxFabMenuOpen] = useState(false);
+  const [poDocFormOpen, setPoDocFormOpen] = useState(false);
+  const [poCreateTrigger, setPoCreateTrigger] = useState(0);
 
   function openTxPopup(mode?: 'IN' | 'OUT') {
     setTxFabMenuOpen(false);
@@ -1240,15 +1242,17 @@ export default function SparepartModule({
   const [scannerOpen, setScannerOpen] = useState(false);
 
   useEffect(() => {
-    if (!showTxForm || scannerOpen) return;
+    if ((!showTxForm && !showNewPart && !showNewPr) || scannerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
-        setShowTxForm(false);
+        if (showTxForm) setShowTxForm(false);
+        if (showNewPart) setShowNewPart(false);
+        if (showNewPr) setShowNewPr(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showTxForm, scannerOpen, busy]);
+  }, [showTxForm, showNewPart, showNewPr, scannerOpen, busy]);
   const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   async function handleScannedPartCode(rawText: string) {
@@ -2392,6 +2396,49 @@ export default function SparepartModule({
           </div>
 
           {showNewPart && allowInv && (
+            <div
+              data-testid="newpart-popup-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget && !busy) setShowNewPart(false);
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2 sm:p-4"
+            >
+              <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-block h-2.5 w-2.5 rounded-full bg-sky-600" />
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                      Tambah Sparepart / Jasa Baru
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setShowNewPart(false)}
+                    aria-label="Tutup Pop-up Tambah Sparepart / Jasa Baru"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    ✕ Tutup
+                  </button>
+                </div>
+                {notice && (
+                  <div
+                    className={`mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      notice.type === 'ok'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-rose-200 bg-rose-50 text-rose-800'
+                    }`}
+                  >
+                    <span>{notice.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotice(null)}
+                      className="rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
             <form
               onSubmit={handleSaveNewPart}
               className="grid grid-cols-1 gap-2.5 rounded-xl border border-sky-200 bg-sky-50/50 p-3 sm:grid-cols-3"
@@ -2699,6 +2746,8 @@ export default function SparepartModule({
                 </div>
               </div>
             </form>
+              </div>
+            </div>
           )}
 
           <div className="text-[11px] text-slate-500">
@@ -3897,6 +3946,49 @@ export default function SparepartModule({
           </div>
 
           {showNewPr && allowCreatePr && (
+            <div
+              data-testid="newpr-popup-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget && !busy) setShowNewPr(false);
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-2 sm:p-4"
+            >
+              <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-600" />
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                      Buat Purchase Request (PP) Baru
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setShowNewPr(false)}
+                    aria-label="Tutup Pop-up Buat Purchase Request (PP) Baru"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    ✕ Tutup
+                  </button>
+                </div>
+                {notice && (
+                  <div
+                    className={`mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      notice.type === 'ok'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-rose-200 bg-rose-50 text-rose-800'
+                    }`}
+                  >
+                    <span>{notice.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotice(null)}
+                      className="rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
             <form
               onSubmit={handleSubmitPr}
               className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3.5"
@@ -4384,6 +4476,8 @@ export default function SparepartModule({
                 </div>
               </div>
             </form>
+              </div>
+            </div>
           )}
 
           {prLoading ? (
@@ -5009,6 +5103,8 @@ export default function SparepartModule({
             void loadParts(false);
             void loadPo();
           }}
+                  externalCreateTrigger={poCreateTrigger}
+          onFormOpenChange={setPoDocFormOpen}
         />
       )}
 
@@ -5473,10 +5569,38 @@ export default function SparepartModule({
             <div
               style={{
                 display:
-                  scannerOpen || (activeTab === 'TRANSAKSI' && showTxForm) ? 'none' : undefined,
+                  scannerOpen ||
+                  (activeTab === 'TRANSAKSI' && showTxForm) ||
+                  (activeTab === 'KATALOG' && showNewPart) ||
+                  (activeTab === 'PR' && showNewPr) ||
+                  (activeTab === 'PO_DOC' && poDocFormOpen)
+                    ? 'none'
+                    : undefined,
               }}
               className="fixed bottom-24 right-5 z-[60] flex flex-col items-end gap-2.5"
             >
+              {/* FAB + untuk Tab Katalog & Stok (Tambah Part Baru) */}
+              {activeTab === 'KATALOG' && allowRegisterPart && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(null);
+                    setShowNewPart(true);
+                    if (!newPartForm.item_id) {
+                      void fetchNextItemId(newPartForm.category || 'MECHANICAL');
+                    }
+                  }}
+                  title="Tambah Sparepart / Jasa Baru"
+                  aria-label="Tambah Sparepart atau Jasa Baru"
+                  className="flex h-14 w-14 items-center justify-center rounded-full bg-sky-600 text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="h-6 w-6" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+              )}
+
+              {/* FAB + untuk Tab Masuk / Keluar (Pilihan Cepat IN / OUT) */}
               {activeTab === 'TRANSAKSI' && (allowInv || allowOut) && (
                 <>
                   {txFabMenuOpen && (
@@ -5543,6 +5667,39 @@ export default function SparepartModule({
                     </svg>
                   </button>
                 </>
+              )}
+
+              {/* FAB + untuk Tab Purchase Request (Buat PP Baru) */}
+              {activeTab === 'PR' && allowCreatePr && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(null);
+                    setShowNewPr(true);
+                  }}
+                  title="Buat Purchase Request (PP) Baru"
+                  aria-label="Buat Purchase Request PP Baru"
+                  className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-600 text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-amber-700 active:scale-95"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="h-6 w-6" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+              )}
+
+              {/* FAB + untuk Tab Purchase Order (Buat PO Baru) */}
+              {activeTab === 'PO_DOC' && allowPoDoc && (
+                <button
+                  type="button"
+                  onClick={() => setPoCreateTrigger((n) => n + 1)}
+                  title="Buat Purchase Order (PO) Baru"
+                  aria-label="Buat Purchase Order PO Baru"
+                  className="flex h-14 w-14 items-center justify-center rounded-full bg-indigo-700 text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-indigo-800 active:scale-95"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="h-6 w-6" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
               )}
 
               <button
