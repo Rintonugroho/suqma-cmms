@@ -18,7 +18,7 @@ import { canApprovePp,
   canPostOpname,
   getRoleLabel,
   normalizeRole,
-  type UserRole, canRegisterMasterPart, canEditMasterPart } from '@/lib/roles';
+  type UserRole, canRegisterMasterPart, canEditMasterPart, canManageUsers } from '@/lib/roles';
 import PartEditModal, { type PartCategoryOption } from '@/components/PartEditModal';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
@@ -361,6 +361,7 @@ export default function SparepartModule({
   const allowInv = canManageInventory(role);
   const allowRegisterPart = canRegisterMasterPart(userRole, isSystemAdmin);
   const allowEditPart = canEditMasterPart(userRole, isSystemAdmin);
+  const allowPartExcelAdmin = canManageUsers(userRole, isSystemAdmin);
   const allowOut = canExecuteMaintenance(role);
   const allowCreatePr = canCreatePp(role);
   const allowCheckPr = canCheckPp(role);
@@ -2521,6 +2522,33 @@ export default function SparepartModule({
                   />
                   Nonaktif
                 </label>
+              )}
+              {allowPartExcelAdmin && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="btn-export-part-template"
+                    disabled={partExportingTpl}
+                    onClick={() => void handleDownloadPartTemplate()}
+                    className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    {partExportingTpl ? 'Mengunduh...' : 'Export Template'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-import-part-excel"
+                    onClick={() => {
+                      setNotice(null);
+                      setPartImportReport(null);
+                      setPartImportFile(null);
+                      if (partImportFileRef.current) partImportFileRef.current.value = '';
+                      setShowPartImportModal(true);
+                    }}
+                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                  >
+                    Import Excel
+                  </button>
+                </>
               )}
               {allowRegisterPart && (
               <button
@@ -5683,7 +5711,7 @@ export default function SparepartModule({
         </div>
       )}
     
-      {showPartImportModal && allowEditPart && (
+      {showPartImportModal && allowPartExcelAdmin && (
         <div
           data-testid="part-import-popup-backdrop"
           onClick={(e) => {
