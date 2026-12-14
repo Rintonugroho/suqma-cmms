@@ -3,7 +3,7 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { getRoleLabel } from '@/lib/roles';
+import { getRoleLabel , canAccessPurchaseOrder } from '@/lib/roles';
 import type { SparepartSubTab } from '@/components/SparepartModule';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 
@@ -104,6 +104,7 @@ const NAV_ITEMS: NavItem[] = [
       { key: 'TRANSAKSI', labelId: 'Masuk / Keluar', labelEn: 'Stock IN / OUT' },
       { key: 'PR', labelId: 'Purchase Request (PP)', labelEn: 'Purchase Request (PR)' },
       { key: 'PO', labelId: 'Proses Purchasing', labelEn: 'Purchasing Process' },
+      { key: 'PO_DOC', labelId: 'Purchase Order', labelEn: 'Purchase Order' },
       { key: 'OPNAME', labelId: 'Stock Opname', labelEn: 'Stock Opname' },
     ],
   },
@@ -267,6 +268,7 @@ interface AppShellProps {
   onSelectSparepartSubTab?: (sub: SparepartSubTab) => void;
   userName: string;
   userRole: string;
+  isSystemAdmin?: boolean;
   userAvatarUrl?: string | null;
   badgeCount: number;
   sparepartBadgeCount?: number;
@@ -289,6 +291,7 @@ export default function AppShell({
   onSelectSparepartSubTab,
   userName,
   userRole,
+  isSystemAdmin,
   userAvatarUrl,
   badgeCount,
   sparepartBadgeCount = 0,
@@ -468,7 +471,7 @@ export default function AppShell({
               <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
               </p>
-              {item.sparepartSubItems.map((sub) => {
+              {item.sparepartSubItems.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => {
                 const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
                 return (
                   <motion.button
@@ -1176,7 +1179,7 @@ export default function AppShell({
                     {tr('Sub-Menu Sparepart & Procurement', 'Spareparts & Procurement Sub-Menu')}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.map((sub) => (
+                    {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => (
                       <motion.button
                         key={sub.key}
                         type="button"

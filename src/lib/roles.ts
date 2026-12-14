@@ -168,3 +168,17 @@ export function canPostOpname(role?: string | null): boolean {
 export function isReadOnlyRole(role?: string | null): boolean {
   return normalizeRole(role) === 'VIEWER';
 }
+
+/** Akses menu & pengelolaan dokumen Purchase Order (PO): khusus Purchasing, Plant Manager, atau Admin Sistem */
+export function canAccessPurchaseOrder(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (isSystemAdmin) return true;
+  const r = normalizeRole(role);
+  return r === 'PURCHASING' || r === 'PLANT_MANAGER' || r === 'ADMIN';
+}
+
+/** Akses menolak / meminta revisi dokumen Purchase Order: khusus Plant Manager atau Admin Sistem */
+export function canRejectPurchaseOrder(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (isSystemAdmin) return true;
+  const r = normalizeRole(role);
+  return r === 'PLANT_MANAGER' || r === 'ADMIN';
+}

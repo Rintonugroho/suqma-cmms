@@ -1499,6 +1499,7 @@ export default function DashboardPage() {
         }}
       />
       <AppShell
+        isSystemAdmin={Boolean(currentUser.is_system_admin)}
         activeSection={activeSection}
         analisisSubTab={analisisSubTab}
         sparepartSubTab={sparepartSubTab}

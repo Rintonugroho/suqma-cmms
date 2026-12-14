@@ -2,6 +2,7 @@
 
 import { useRef as useScanRef } from 'react';
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
+import PurchaseOrderPanel from '@/components/PurchaseOrderPanel';
 
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
 
@@ -13,6 +14,7 @@ import { canApprovePp,
   canExecuteMaintenance,
   canManageInventory,
   canManagePo,
+  canAccessPurchaseOrder,
   canPostOpname,
   getRoleLabel,
   normalizeRole,
@@ -20,7 +22,7 @@ import { canApprovePp,
 import PartEditModal, { type PartCategoryOption } from '@/components/PartEditModal';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
-export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'OPNAME';
+export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'PO_DOC' | 'OPNAME';
 
 interface SparepartModuleProps {
   isSystemAdmin?: boolean;
@@ -2098,6 +2100,14 @@ export default function SparepartModule({
     return Array.from(map.entries());
   }, [prList]);
 
+  const allowPoDoc = canAccessPurchaseOrder(role, isSystemAdmin);
+
+  useEffect(() => {
+    if (activeTab === 'PO_DOC' && !allowPoDoc) {
+      onChangeTab('PO');
+    }
+  }, [activeTab, allowPoDoc, onChangeTab]);
+
   const tabs: Array<{ key: SparepartSubTab; label: string; badge?: number }> = [
     { key: 'KATALOG', label: 'Katalog & Stok' },
     { key: 'TRANSAKSI', label: 'Masuk / Keluar' },
@@ -2112,6 +2122,7 @@ export default function SparepartModule({
             : (summary.menunggu_check_mgr || 0) + (summary.menunggu_approve_pm || 0),
     },
     { key: 'PO', label: 'Proses Purchasing', badge: summary.siap_po },
+    ...(allowPoDoc ? [{ key: 'PO_DOC' as SparepartSubTab, label: 'Purchase Order' }] : []),
     { key: 'OPNAME', label: 'Stock Opname' },
   ];
 
@@ -4894,6 +4905,18 @@ export default function SparepartModule({
       {/* ===================================================================== */}
       {/* TAB 5: STOCK OPNAME & AUDIT TRAIL                                     */}
       {/* ===================================================================== */}
+      {activeTab === 'PO_DOC' && allowPoDoc && (
+        <PurchaseOrderPanel
+          isSystemAdmin={isSystemAdmin}
+          userName={userName}
+          userRole={role}
+          onPoChanged={() => {
+            void loadParts(false);
+            void loadPo();
+          }}
+        />
+      )}
+
       {activeTab === 'OPNAME' && (
         <div className="space-y-4">
           {allowInv && (
