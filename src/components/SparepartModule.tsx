@@ -419,6 +419,32 @@ export default function SparepartModule({
   const [txPage, setTxPage] = useState(1);
   const [txTotalPages, setTxTotalPages] = useState(1);
   const [showTxForm, setShowTxForm] = useState(false);
+  const [txFabMenuOpen, setTxFabMenuOpen] = useState(false);
+
+  function openTxPopup(mode?: 'IN' | 'OUT') {
+    setTxFabMenuOpen(false);
+    setNotice(null);
+    if (mode === 'IN') {
+      setTxForm((prev) => ({
+        ...prev,
+        tx_type: 'IN',
+        purpose: 'Stock Replenishment',
+      }));
+    } else if (mode === 'OUT') {
+      setTxForm((prev) => ({
+        ...prev,
+        tx_type: 'OUT',
+        id_monitoring: '',
+        purpose: prev.purpose === 'Stock Replenishment' ? 'Repair' : prev.purpose || 'Repair',
+      }));
+    }
+    setShowTxForm(true);
+  }
+
+  useEffect(() => {
+    setTxFabMenuOpen(false);
+  }, [activeTab]);
+
   const txFormRef = useRef<HTMLFormElement | null>(null);
   const [txForm, setTxForm] = useState({
     tx_type: allowInv ? 'IN' : 'OUT',
@@ -1212,6 +1238,17 @@ export default function SparepartModule({
   }, []);
   const scanRun = useScanRef(0);
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!showTxForm || scannerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        setShowTxForm(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showTxForm, scannerOpen, busy]);
   const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   async function handleScannedPartCode(rawText: string) {
@@ -2860,9 +2897,59 @@ export default function SparepartModule({
       {activeTab === 'TRANSAKSI' && (
         <div className="space-y-4">
           {showTxForm && (allowInv || allowOut) && (
+            <div
+              data-testid="tx-popup-backdrop"
+              style={{ display: scannerOpen ? 'none' : undefined }}
+              onClick={(e) => {
+                if (e.target === e.currentTarget && !busy) setShowTxForm(false);
+              }}
+              className="fixed inset-0 z-[55] flex items-center justify-center bg-slate-950/60 p-2 sm:p-4"
+            >
+              <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-block h-2.5 w-2.5 rounded-full ${
+                        txForm.tx_type === 'IN' ? 'bg-emerald-600' : 'bg-rose-600'
+                      }`}
+                    />
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                      {txForm.tx_type === 'IN'
+                        ? 'Transaksi Barang Masuk (IN)'
+                        : 'Transaksi Barang Keluar (OUT)'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setShowTxForm(false)}
+                    aria-label="Tutup Pop-up Transaksi Barang"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    ✕ Tutup
+                  </button>
+                </div>
+                {notice && (
+                  <div
+                    className={`mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      notice.type === 'ok'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-rose-200 bg-rose-50 text-rose-800'
+                    }`}
+                  >
+                    <span>{notice.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotice(null)}
+                      className="rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
             <form ref={txFormRef}
               onSubmit={handleSubmitTx}
-              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              className="space-y-3 bg-white p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -3646,6 +3733,8 @@ export default function SparepartModule({
                 </button>
               </div>
             </form>
+              </div>
+            </div>
           )}
 
           {/* Riwayat Mutasi */}
@@ -5374,62 +5463,107 @@ export default function SparepartModule({
 
       {portalReady &&
         createPortal(
-          <div
-            style={{ display: scannerOpen ? 'none' : undefined }}
-            className="fixed bottom-24 right-5 z-[60] flex flex-col items-end gap-3"
-          >
-            {activeTab === 'TRANSAKSI' && (allowInv || allowOut) && (
+          <>
+            {txFabMenuOpen && !showTxForm && !scannerOpen && (
+              <div
+                onClick={() => setTxFabMenuOpen(false)}
+                className="fixed inset-0 z-[58] bg-slate-950/20"
+              />
+            )}
+            <div
+              style={{
+                display:
+                  scannerOpen || (activeTab === 'TRANSAKSI' && showTxForm) ? 'none' : undefined,
+              }}
+              className="fixed bottom-24 right-5 z-[60] flex flex-col items-end gap-2.5"
+            >
+              {activeTab === 'TRANSAKSI' && (allowInv || allowOut) && (
+                <>
+                  {txFabMenuOpen && (
+                    <div className="mb-1 flex flex-col items-end gap-2">
+                      {allowInv && (
+                        <button
+                          type="button"
+                          onClick={() => openTxPopup('IN')}
+                          className="flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xl ring-2 ring-white transition hover:bg-emerald-700 active:scale-95"
+                        >
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-sm leading-none">
+                            +
+                          </span>
+                          <span>Barang Masuk (IN)</span>
+                        </button>
+                      )}
+                      {allowOut && (
+                        <button
+                          type="button"
+                          onClick={() => openTxPopup('OUT')}
+                          className="flex items-center gap-2 rounded-full bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xl ring-2 ring-white transition hover:bg-rose-700 active:scale-95"
+                        >
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-sm leading-none">
+                            −
+                          </span>
+                          <span>Barang Keluar (OUT)</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (allowInv && allowOut) {
+                        setTxFabMenuOpen((prev) => !prev);
+                      } else {
+                        openTxPopup(allowInv ? 'IN' : 'OUT');
+                      }
+                    }}
+                    title={
+                      txFabMenuOpen
+                        ? 'Tutup Pilihan Transaksi'
+                        : 'Catat Transaksi Barang (Masuk / Keluar)'
+                    }
+                    aria-label="Catat Transaksi Barang Masuk atau Keluar"
+                    className={`flex h-14 w-14 items-center justify-center rounded-full text-white shadow-2xl ring-4 ring-white/90 transition active:scale-95 ${
+                      txFabMenuOpen
+                        ? 'bg-slate-700 hover:bg-slate-800'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.6"
+                      className={`h-6 w-6 transition-transform duration-200 ${
+                        txFabMenuOpen ? 'rotate-45' : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                    </svg>
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
-                  setShowTxForm((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      setTimeout(() => {
-                        txFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }, 60);
-                    }
-                    return next;
-                  });
+                  setTxFabMenuOpen(false);
+                  setScanNotice(null);
+                  scanRun.current++;
+                  setScannerOpen(true);
                 }}
-                title={showTxForm ? 'Tutup Form Transaksi' : 'Catat Transaksi Barang (IN / OUT)'}
-                aria-label={showTxForm ? 'Tutup Form Transaksi Barang' : 'Buka Form Catat Transaksi Barang'}
-                className={`flex h-14 w-14 items-center justify-center rounded-full text-white shadow-2xl ring-4 ring-white/90 transition active:scale-95 ${
-                  showTxForm
-                    ? 'bg-slate-700 hover:bg-slate-800'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}
+                aria-label="Scan QR Code atau Barcode Sparepart"
+                className="flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.6"
-                  className={`h-6 w-6 transition-transform duration-200 ${showTxForm ? 'rotate-45' : ''}`}
-                  aria-hidden="true"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
+                  <path strokeLinecap="round" d="M7 12h10" />
                 </svg>
+                <span>Scan QR / Barcode</span>
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setScanNotice(null);
-                scanRun.current++;
-                setScannerOpen(true);
-              }}
-              aria-label="Scan QR Code atau Barcode Sparepart"
-              className="flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
-                <path strokeLinecap="round" d="M7 12h10" />
-              </svg>
-              <span>Scan QR / Barcode</span>
-            </button>
-          </div>,
+            </div>
+          </>,
           document.body
         )}
 
