@@ -330,6 +330,24 @@ function poStatusCls(status: string): string {
   }
 }
 
+function formatPoStatusLabel(status: string): string {
+  switch (status) {
+    case 'Siap Dibuat PO':
+    case 'PO Diajukan Direksi':
+      return 'Belum PO';
+    case 'In Order':
+      return 'Sudah PO';
+    case 'Partial Received':
+      return 'Sudah PO (Parsial)';
+    case 'Delivered':
+      return 'Sudah PO (Selesai)';
+    case 'Cancelled':
+      return 'Dibatalkan';
+    default:
+      return status || '-';
+  }
+}
+
 export default function SparepartModule({
   isSystemAdmin = false,
   activeTab,
@@ -4458,6 +4476,143 @@ export default function SparepartModule({
       {/* ===================================================================== */}
       {activeTab === 'PO' && (
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          {(() => {
+            const belumPoCount =
+              Number(poCounts.siap_po ?? 0) + Number(poCounts.diajukan_direksi ?? 0);
+            const sudahPoCount = Number(poCounts.in_order ?? 0);
+            const parsialCount = Number(poCounts.partial_received ?? 0);
+            const selesaiCount = Number(poCounts.delivered ?? 0);
+            const batalCount = Number(poCounts.cancelled ?? 0);
+            const totalSudahPo = sudahPoCount + parsialCount + selesaiCount;
+            const totalSemua = belumPoCount + totalSudahPo + batalCount;
+
+            return (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                {/* Blok 1: Belum PO */}
+                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 lg:col-span-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-900">
+                        1. Belum PO (Antrean PP)
+                      </p>
+                      <p className="text-[10px] text-amber-800/80">
+                        PP disetujui Plant Manager • belum terbit No. PO
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-amber-200 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-950">
+                      {belumPoCount}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPoFilterStatus('Siap Dibuat PO');
+                        setPoPage(1);
+                      }}
+                      className={`rounded-xl border px-3 py-2 text-left transition ${
+                        poFilterStatus === 'Siap Dibuat PO'
+                          ? 'border-amber-600 bg-amber-600 text-white shadow-sm'
+                          : 'border-amber-200 bg-white text-slate-800 hover:border-amber-400 hover:bg-amber-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-bold">Belum PO</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                            poFilterStatus === 'Siap Dibuat PO'
+                              ? 'bg-white/20 text-white'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {belumPoCount}
+                        </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPoFilterStatus('ALL');
+                        setPoPage(1);
+                      }}
+                      className={`rounded-xl border px-3 py-2 text-left transition ${
+                        poFilterStatus === 'ALL'
+                          ? 'border-slate-800 bg-slate-800 text-white shadow-sm'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-bold">Semua</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                            poFilterStatus === 'ALL'
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-100 text-slate-800'
+                          }`}
+                        >
+                          {totalSemua}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Blok 2: Sudah PO & Pengiriman */}
+                <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 lg:col-span-8">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-950">
+                        2. Sudah PO &amp; Pengiriman
+                      </p>
+                      <p className="text-[10px] text-indigo-800/80">
+                        Sudah memiliki No. PO • siap diterima Gudang (IN) hingga selesai
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-indigo-200 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-950">
+                      {totalSudahPo} PO
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      { value: 'In Order', label: 'Sudah PO', count: sudahPoCount },
+                      { value: 'Partial Received', label: 'Parsial', count: parsialCount },
+                      { value: 'Delivered', label: 'Selesai', count: selesaiCount },
+                      { value: 'Cancelled', label: 'Dibatalkan', count: batalCount },
+                    ].map((tile) => {
+                      const active = poFilterStatus === tile.value;
+                      return (
+                        <button
+                          key={tile.value}
+                          type="button"
+                          onClick={() => {
+                            setPoFilterStatus(tile.value);
+                            setPoPage(1);
+                          }}
+                          className={`rounded-xl border px-3 py-2 text-left transition ${
+                            active
+                              ? 'border-indigo-700 bg-indigo-700 text-white shadow-sm'
+                              : 'border-indigo-200 bg-white text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-[11px] font-bold">{tile.label}</span>
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                active ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-900'
+                              }`}
+                            >
+                              {tile.count}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="flex flex-wrap gap-2">
             <input
               type="text"
@@ -4470,20 +4625,21 @@ export default function SparepartModule({
               className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
             <select
-              value={poFilterStatus}
+              value={poFilterStatus === 'PO Diajukan Direksi' ? 'Siap Dibuat PO' : poFilterStatus}
               onChange={(e) => {
                 setPoFilterStatus(e.target.value);
                 setPoPage(1);
               }}
               className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
             >
-              <option value="ALL">Semua Status PO</option>
-              <option value="Siap Dibuat PO">Siap Dibuat PO ({poCounts.siap_po ?? 0})</option>
-              <option value="PO Diajukan Direksi">PO Diajukan Direksi ({poCounts.diajukan_direksi ?? 0})</option>
-              <option value="In Order">In Order ({poCounts.in_order ?? 0})</option>
-              <option value="Partial Received">Partial Received ({poCounts.partial_received ?? 0})</option>
-              <option value="Delivered">Delivered ({poCounts.delivered ?? 0})</option>
-              <option value="Cancelled">Cancelled ({poCounts.cancelled ?? 0})</option>
+              <option value="ALL">Semua Status</option>
+              <option value="Siap Dibuat PO">
+                Belum PO ({Number(poCounts.siap_po ?? 0) + Number(poCounts.diajukan_direksi ?? 0)})
+              </option>
+              <option value="In Order">Sudah PO ({poCounts.in_order ?? 0})</option>
+              <option value="Partial Received">Sudah PO — Parsial ({poCounts.partial_received ?? 0})</option>
+              <option value="Delivered">Sudah PO — Selesai ({poCounts.delivered ?? 0})</option>
+              <option value="Cancelled">Dibatalkan ({poCounts.cancelled ?? 0})</option>
             </select>
           </div>
 
@@ -4504,8 +4660,17 @@ export default function SparepartModule({
                         <span className="whitespace-nowrap rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
                           {po.item_id}
                         </span>
+                        {po.po_no ? (
+                          <span className="whitespace-nowrap rounded bg-indigo-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                            No. PO: {po.po_no}
+                          </span>
+                        ) : (
+                          <span className="whitespace-nowrap rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            Belum Ada No. PO
+                          </span>
+                        )}
                         <span className={`whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-bold ${poStatusCls(po.current_status)}`}>
-                          {po.current_status}
+                          {formatPoStatusLabel(po.current_status)}
                         </span>
                         {po.no_spk && (
                           <span className="whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
@@ -4605,39 +4770,62 @@ export default function SparepartModule({
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700">Status Proses PO</label>
+                <label className="block text-[11px] font-semibold text-slate-700">Status PO</label>
                 <select
-                      value={poEditForm.current_status}
-                      disabled={
-                        editingPo?.current_status === 'Partial Received' ||
-                        editingPo?.current_status === 'Delivered'
-                      }
-                      onChange={(e) => setPoEditForm({ ...poEditForm, current_status: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-500"
-                    >
-                      {(editingPo?.current_status === 'Partial Received' ||
-                        editingPo?.current_status === 'Delivered') && (
-                        <option value={editingPo.current_status}>
-                          {editingPo.current_status} (Otomatis dari Gudang)
-                        </option>
-                      )}
-                      {PO_MANUAL_STATUS_OPTIONS.filter(
-                        (st) => !(st === 'Cancelled' && (editingPo?.qty_received ?? 0) > 0)
-                      ).map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
+                  value={
+                    poEditForm.current_status === 'PO Diajukan Direksi'
+                      ? 'Siap Dibuat PO'
+                      : poEditForm.current_status
+                  }
+                  disabled={
+                    editingPo?.current_status === 'Partial Received' ||
+                    editingPo?.current_status === 'Delivered'
+                  }
+                  onChange={(e) => setPoEditForm({ ...poEditForm, current_status: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-500"
+                >
+                  {(editingPo?.current_status === 'Partial Received' ||
+                    editingPo?.current_status === 'Delivered') && (
+                    <option value={editingPo.current_status}>
+                      {formatPoStatusLabel(editingPo.current_status)} (Otomatis dari Gudang)
+                    </option>
+                  )}
+                  {(['Siap Dibuat PO', 'In Order', 'Cancelled'] as const)
+                    .filter((st) => !(st === 'Cancelled' && (editingPo?.qty_received ?? 0) > 0))
+                    .map((st) => (
+                      <option key={st} value={st}>
+                        {formatPoStatusLabel(st)}
+                      </option>
+                    ))}
+                </select>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">No. PO</label>
                 <input
                   value={poEditForm.po_no}
-                  onChange={(e) => setPoEditForm({ ...poEditForm, po_no: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const locked =
+                      editingPo?.current_status === 'Partial Received' ||
+                      editingPo?.current_status === 'Delivered';
+                    setPoEditForm((prev) => {
+                      let nextSt = prev.current_status;
+                      if (!locked && prev.current_status !== 'Cancelled') {
+                        if (val.trim()) {
+                          nextSt = 'In Order';
+                        } else if ((editingPo?.qty_received ?? 0) === 0) {
+                          nextSt = 'Siap Dibuat PO';
+                        }
+                      }
+                      return { ...prev, po_no: val, current_status: nextSt };
+                    });
+                  }}
                   placeholder="Contoh: PO/PPN/0421"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                 />
+                <p className="mt-0.5 text-[10px] text-slate-500">
+                  Mengisi No. PO otomatis mengubah status menjadi <strong>Sudah PO</strong>.
+                </p>
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-700">Supplier</label>

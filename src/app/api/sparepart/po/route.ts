@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
         LEFT JOIN master_parts p ON p.item_id = m.item_id
         WHERE (
             (${receivableOnly}::boolean AND m.current_status IN ('In Order', 'Partial Received') AND COALESCE(m.qty_remaining, 0) > 0)
-            OR (NOT ${receivableOnly}::boolean AND (${status} = 'ALL' OR m.current_status = ${status}))
+            OR (NOT ${receivableOnly}::boolean AND (${status} = 'ALL' OR m.current_status = ${status} OR (${status} = 'Siap Dibuat PO' AND m.current_status = 'PO Diajukan Direksi')))
           )
           AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
           AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
@@ -119,7 +119,7 @@ export async function GET(req: NextRequest) {
         LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
         WHERE (
             (${receivableOnly}::boolean AND m.current_status IN ('In Order', 'Partial Received') AND COALESCE(m.qty_remaining, 0) > 0)
-            OR (NOT ${receivableOnly}::boolean AND (${status} = 'ALL' OR m.current_status = ${status}))
+            OR (NOT ${receivableOnly}::boolean AND (${status} = 'ALL' OR m.current_status = ${status} OR (${status} = 'Siap Dibuat PO' AND m.current_status = 'PO Diajukan Direksi')))
           )
           AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
           AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
@@ -190,7 +190,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const curRows = await sql`
-      SELECT id_monitoring, pp_no, current_status, qty_received::float8 AS qty_received, version
+      SELECT id_monitoring, pp_no, po_no, current_status, qty_received::float8 AS qty_received, version
       FROM purchase_orders_monitoring
       WHERE id_monitoring = ${idMonitoring}
       LIMIT 1
@@ -211,23 +211,18 @@ export async function PATCH(req: NextRequest) {
     }
 
     const curStatus = String(cur.current_status || '');
+    const curPoNo = cur.po_no ? String(cur.po_no).trim() : null;
+    const hasPoNoInput = body.po_no !== undefined;
+    const rawNextPoNo = hasPoNoInput ? (String(body.po_no || '').trim() || null) : curPoNo;
+    const isReceiptLocked = SYSTEM_RECEIPT_STATUSES.includes(curStatus as (typeof SYSTEM_RECEIPT_STATUSES)[number]);
+    const nextPoNo = isReceiptLocked ? (rawNextPoNo || curPoNo) : rawNextPoNo;
     const qtyReceived = Number(cur.qty_received ?? 0);
-    const requestedStatus = body.current_status ? String(body.current_status).trim() : null;
+    const rawRequested = body.current_status ? String(body.current_status).trim() : null;
+    const requestedStatus = rawRequested === 'PO Diajukan Direksi' ? 'Siap Dibuat PO' : rawRequested;
     let nextStatusToSave: string | null = null;
 
-    if (requestedStatus && requestedStatus !== curStatus) {
-      if (SYSTEM_RECEIPT_STATUSES.includes(requestedStatus as (typeof SYSTEM_RECEIPT_STATUSES)[number])) {
-        return NextResponse.json(
-          {
-            error: `Status "${requestedStatus}" ditentukan otomatis oleh sistem dari transaksi Barang Masuk (IN) Gudang dan tidak dapat diubah manual.`,
-          },
-          { status: 400 }
-        );
-      }
-      if (!MANUAL_PO_STATUSES.includes(requestedStatus as (typeof MANUAL_PO_STATUSES)[number])) {
-        return NextResponse.json({ error: `Status PO tidak valid: ${requestedStatus}` }, { status: 400 });
-      }
-      if (SYSTEM_RECEIPT_STATUSES.includes(curStatus as (typeof SYSTEM_RECEIPT_STATUSES)[number])) {
+    if (isReceiptLocked) {
+      if (requestedStatus && requestedStatus !== curStatus) {
         return NextResponse.json(
           {
             error: `Status penerimaan "${curStatus}" dikelola otomatis oleh transaksi Gudang dan tidak dapat diubah manual.`,
@@ -235,13 +230,48 @@ export async function PATCH(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (requestedStatus === 'Cancelled' && qtyReceived > 0) {
+    } else {
+      if (requestedStatus && SYSTEM_RECEIPT_STATUSES.includes(requestedStatus as (typeof SYSTEM_RECEIPT_STATUSES)[number])) {
         return NextResponse.json(
-          { error: `PO yang sudah memiliki penerimaan barang (${qtyReceived}) tidak dapat dibatalkan.` },
+          {
+            error: `Status "${requestedStatus}" ditentukan otomatis oleh sistem dari transaksi Barang Masuk (IN) Gudang dan tidak dapat diubah manual.`,
+          },
           { status: 400 }
         );
       }
-      nextStatusToSave = requestedStatus;
+      if (requestedStatus && !MANUAL_PO_STATUSES.includes(requestedStatus as (typeof MANUAL_PO_STATUSES)[number])) {
+        return NextResponse.json({ error: `Status PO tidak valid: ${requestedStatus}` }, { status: 400 });
+      }
+      if (requestedStatus === 'Cancelled') {
+        if (qtyReceived > 0) {
+          return NextResponse.json(
+            { error: `PO yang sudah memiliki penerimaan barang (${qtyReceived}) tidak dapat dibatalkan.` },
+            { status: 400 }
+          );
+        }
+        nextStatusToSave = 'Cancelled';
+      } else if (requestedStatus === 'In Order') {
+        if (!nextPoNo) {
+          return NextResponse.json(
+            { error: 'Isi No. PO terlebih dahulu sebelum mengubah status menjadi Sudah PO.' },
+            { status: 400 }
+          );
+        }
+        nextStatusToSave = 'In Order';
+      } else if (requestedStatus === 'Siap Dibuat PO') {
+        if (nextPoNo && (curStatus === 'Siap Dibuat PO' || curStatus === 'PO Diajukan Direksi')) {
+          nextStatusToSave = 'In Order';
+        } else if (nextPoNo && curStatus === 'In Order') {
+          return NextResponse.json(
+            { error: 'Kosongkan No. PO terlebih dahulu jika ingin mengembalikan status menjadi Belum PO.' },
+            { status: 400 }
+          );
+        } else {
+          nextStatusToSave = 'Siap Dibuat PO';
+        }
+      } else if (!requestedStatus && nextPoNo && (curStatus === 'Siap Dibuat PO' || curStatus === 'PO Diajukan Direksi')) {
+        nextStatusToSave = 'In Order';
+      }
     }
 
     const poDate = body.po_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.po_date)) ? String(body.po_date) : null;
@@ -251,7 +281,7 @@ export async function PATCH(req: NextRequest) {
       UPDATE purchase_orders_monitoring
       SET
         supplier                = COALESCE(${body.supplier !== undefined ? (body.supplier ? String(body.supplier).trim() : null) : null}::text, supplier),
-        po_no                   = COALESCE(${body.po_no !== undefined ? (body.po_no ? String(body.po_no).trim() : null) : null}::text, po_no),
+        po_no                   = CASE WHEN ${hasPoNoInput}::boolean THEN ${nextPoNo}::text ELSE po_no END,
         po_date                 = COALESCE(${poDate}::date, po_date),
         eta_date                = COALESCE(${etaDate}::date, eta_date),
         local_import            = COALESCE(${body.local_import ? String(body.local_import).trim() : null}::text, local_import),
