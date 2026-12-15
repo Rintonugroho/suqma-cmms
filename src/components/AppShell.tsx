@@ -1,6 +1,6 @@
 'use client';
 
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { getRoleLabel , canAccessPurchaseOrder } from '@/lib/roles';
@@ -305,6 +305,15 @@ export default function AppShell({
 }: AppShellProps) {
   const { theme, toggleTheme, lang, toggleLang, tr } = useAppPreferences();
   const [openMenu, setOpenMenu] = useState<OpenMenuKey>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const [switcherOrigin, setSwitcherOrigin] = useState<{
+    x: number;
+    y: number;
+    source: 'top_dots' | 'bottom_menu';
+  }>({ x: 28, y: 24, source: 'top_dots' });
+  const morphSpring = prefersReducedMotion
+    ? { duration: 0.12 }
+    : { type: 'spring' as const, stiffness: 440, damping: 32, mass: 0.72 };
   const [isFullscreen, setIsFullscreen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
@@ -517,22 +526,39 @@ export default function AppShell({
                 transition={macSpring}
                 aria-label={tr('Buka App Switcher', 'Open App Switcher')}
                 aria-expanded={openMenu === 'apps' || openMenu === 'mobile_menu'}
-                onClick={() =>
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setSwitcherOrigin({
+                    x: rect.left + rect.width / 2,
+                    y: rect.top + rect.height / 2,
+                    source: 'top_dots',
+                  });
                   setOpenMenu((prev) =>
                     prev === 'apps' || prev === 'mobile_menu'
                       ? null
                       : typeof window !== 'undefined' && window.innerWidth < 1024
                         ? 'mobile_menu'
                         : 'apps'
-                  )
-                }
+                  );
+                }}
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
                   openMenu === 'apps' || openMenu === 'mobile_menu'
                     ? 'bg-sky-600 text-white shadow-sm'
                     : 'text-slate-600 hover:bg-sky-50 hover:text-sky-700'
                 }`}
               >
-                <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                <motion.svg
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="h-4 w-4"
+                  aria-hidden="true"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : { rotate: openMenu === 'apps' || openMenu === 'mobile_menu' ? 90 : 0 }
+                  }
+                  transition={morphSpring}
+                >
                   <circle cx="4" cy="4" r="1.7" />
                   <circle cx="10" cy="4" r="1.7" />
                   <circle cx="16" cy="4" r="1.7" />
@@ -542,18 +568,19 @@ export default function AppShell({
                   <circle cx="4" cy="16" r="1.7" />
                   <circle cx="10" cy="16" r="1.7" />
                   <circle cx="16" cy="16" r="1.7" />
-                </svg>
+                </motion.svg>
               </motion.button>
 
               <AnimatePresence>
                 {openMenu === 'apps' && (
                   <motion.div
                     key="apps-panel"
-                    initial={{ opacity: 0, scale: 0.84, y: -10 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.88, y: -8 }}
-                    transition={{ type: 'spring', stiffness: 380, damping: 26, mass: 0.75 }}
-                    className="origin-top-left absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl backdrop-blur-xl lg:block"
+                    style={{ transformOrigin: '16px -24px' }}
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
+                    transition={morphSpring}
+                    className="absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl backdrop-blur-xl will-change-transform lg:block"
                   >
                     <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
                       <div>
@@ -573,13 +600,21 @@ export default function AppShell({
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {NAV_ITEMS.map((item) => {
+                      {NAV_ITEMS.map((item, idx) => {
                         const isActive = activeSection === item.key;
                         const count = itemBadge(item.key);
                         return (
                           <motion.button
                             key={item.key}
                             type="button"
+                            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                            animate={{
+                              opacity: 1,
+                              y: 0,
+                              transition: prefersReducedMotion
+                                ? { duration: 0.1 }
+                                : { duration: 0.18, delay: 0.03 + Math.min(idx * 0.015, 0.15), ease: [0.22, 1, 0.36, 1] },
+                            }}
                             whileHover={{ scale: 1.06, y: -2 }}
                             whileTap={{ scale: 0.96 }}
                             transition={macSpring}
@@ -1046,7 +1081,12 @@ export default function AppShell({
       {/* MOBILE MENU SHEET */}
       <AnimatePresence>
         {openMenu === 'mobile_menu' && (
-          <div key="mobile-menu-wrap" className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
+          <div
+            key="mobile-menu-wrap"
+            className={`fixed inset-0 z-50 flex flex-col lg:hidden ${
+              switcherOrigin.source === 'top_dots' ? 'justify-start px-3 pt-[56px]' : 'justify-end'
+            }`}
+          >
             <motion.button
               type="button"
               initial={{ opacity: 0 }}
@@ -1058,13 +1098,37 @@ export default function AppShell({
               className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px]"
             />
             <motion.div
-              initial={{ opacity: 0, y: 80, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 80, scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.8 }}
-              className="relative z-10 max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-4 pb-6 pt-3 shadow-2xl"
+              style={{
+                transformOrigin:
+                  switcherOrigin.source === 'top_dots'
+                    ? `${Math.round(switcherOrigin.x - 12)}px ${Math.round(switcherOrigin.y - 56)}px`
+                    : `${Math.round(switcherOrigin.x)}px 100%`,
+              }}
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : switcherOrigin.source === 'top_dots'
+                    ? { opacity: 0, scale: 0.08 }
+                    : { opacity: 0, scale: 0.16, y: 20 }
+              }
+              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : switcherOrigin.source === 'top_dots'
+                    ? { opacity: 0, scale: 0.08 }
+                    : { opacity: 0, scale: 0.16, y: 20 }
+              }
+              transition={morphSpring}
+              className={`relative z-10 overflow-y-auto bg-white shadow-2xl will-change-transform ${
+                switcherOrigin.source === 'top_dots'
+                  ? 'max-h-[calc(100dvh-72px)] rounded-2xl border border-slate-200 px-4 pb-5 pt-3.5'
+                  : 'max-h-[85vh] rounded-t-3xl border-t border-slate-200 px-4 pb-6 pt-3'
+              }`}
             >
-              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
+              {switcherOrigin.source === 'bottom_menu' && (
+                <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
+              )}
               <div className="mb-3 flex items-center justify-between">
                 <div>
                   <p className="text-sm font-extrabold text-slate-900">
@@ -1108,13 +1172,21 @@ export default function AppShell({
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                {NAV_ITEMS.map((item) => {
+                {NAV_ITEMS.map((item, idx) => {
                   const isActive = activeSection === item.key;
                   const count = itemBadge(item.key);
                   return (
                     <motion.button
                       key={item.key}
                       type="button"
+                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                      animate={{
+                        opacity: 1,
+                        y: 0,
+                        transition: prefersReducedMotion
+                          ? { duration: 0.1 }
+                          : { duration: 0.18, delay: 0.03 + Math.min(idx * 0.015, 0.15), ease: [0.22, 1, 0.36, 1] },
+                      }}
                       whileTap={{ scale: 0.95 }}
                       transition={macSpring}
                       onClick={() => chooseMenu(item.key)}
@@ -1263,7 +1335,15 @@ export default function AppShell({
             type="button"
             whileTap={{ scale: 0.88 }}
             transition={macSpring}
-            onClick={() => setOpenMenu((prev) => (prev === 'mobile_menu' ? null : 'mobile_menu'))}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setSwitcherOrigin({
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2,
+                source: 'bottom_menu',
+              });
+              setOpenMenu((prev) => (prev === 'mobile_menu' ? null : 'mobile_menu'));
+            }}
             className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition-colors ${
               openMenu === 'mobile_menu' ||
               !['beranda', 'spk', 'pm', 'sparepart'].includes(activeSection)
