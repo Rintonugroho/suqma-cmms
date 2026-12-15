@@ -46,11 +46,29 @@ function esc(value: unknown): string {
     .replaceAll("'", '&#39;');
 }
 
-function fmtDateSlash(val?: string | null): string {
+function fmtDateSlash(val?: string | Date | null): string {
   if (!val) return '-';
-  const s = String(val).slice(0, 10);
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(val);
+  }
+  const raw = String(val).trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(parsed);
+  }
+  return raw;
 }
 
 function fmtQty(val: number | string): string {
@@ -137,7 +155,8 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     nav { max-width: 210mm; margin: 0 auto; padding: 10px 14px; display: flex; justify-content: flex-end; gap: 8px; }
     nav button { padding: 7px 14px; font-weight: 700; border: 1px solid #0284c7; background: #0284c7; color: #fff; border-radius: 6px; cursor: pointer; }
     main { max-width: 210mm; min-height: 270mm; margin: 0 auto 20px; background: #fff; padding: 12mm 14mm 14mm; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
-    .top-bar { display: grid; grid-template-columns: 44% 56%; gap: 4mm; align-items: start; border-bottom: 1.6px solid #0f172a; padding-bottom: 3.5mm; }
+    .top-bar { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); gap: 4mm; width: 100%; align-items: start; border-bottom: 1.6px solid #0f172a; padding-bottom: 3.5mm; }
+    .top-bar > *, .title-row > * { min-width: 0; }
     .brand img { width: 48mm; max-width: 100%; height: auto; display: block; }
     .brand .co-name { margin-top: 1mm; font-size: 9.5pt; font-weight: 700; color: #0f172a; }
     .office-info { font-size: 7.8pt; line-height: 1.35; }
@@ -145,7 +164,8 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     .office-info td { padding: .5mm 0; vertical-align: top; }
     .office-info td:first-child { width: 22mm; font-weight: 700; }
     .office-info td:nth-child(2) { width: 3mm; }
-    .title-row { display: grid; grid-template-columns: 52% 48%; gap: 4mm; margin-top: 4.5mm; align-items: start; }
+    .office-info td:last-child { overflow-wrap: anywhere; }
+    .title-row { display: grid; grid-template-columns: minmax(0, 52fr) minmax(0, 48fr); gap: 4mm; width: 100%; margin-top: 4.5mm; align-items: start; }
     .po-title { text-align: right; font-size: 17pt; font-weight: 800; letter-spacing: .5px; color: #0f172a; margin: 0 0 2mm; }
     .po-meta-right { margin-left: auto; border-collapse: collapse; font-size: 9pt; margin-bottom: 2.5mm; }
     .po-meta-right td { padding: .8mm 1.5mm; }
@@ -165,7 +185,7 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     .items-tbl .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .items-tbl .desc { text-align: left; }
     .sub-code { margin-top: 1mm; font-size: 7.4pt; color: #475569; }
-    .totals-grid { display: grid; grid-template-columns: 56% 44%; gap: 0; border: 1px solid #1e293b; border-top: none; break-inside: avoid; }
+    .totals-grid { display: grid; grid-template-columns: minmax(0, 56fr) minmax(0, 44fr); gap: 0; width: 100%; border: 1px solid #1e293b; border-top: none; break-inside: avoid; }
     .notes-cell { padding: 2.5mm; border-right: 1px solid #1e293b; font-size: 8.5pt; white-space: pre-line; }
     .notes-cell b { display: block; margin-bottom: 1mm; font-size: 8pt; text-transform: uppercase; }
     .sum-tbl { width: 100%; border-collapse: collapse; font-size: 9pt; }
@@ -174,7 +194,7 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     .sum-tbl .lbl { font-weight: 700; width: 42%; }
     .sum-tbl .cur { width: 16%; text-align: center; font-weight: 700; }
     .sum-tbl .val { width: 42%; text-align: right; font-variant-numeric: tabular-nums; }
-    .sigs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; margin-top: 12mm; text-align: center; font-size: 8.5pt; break-inside: avoid; }
+    .sigs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4mm; width: 100%; margin-top: 12mm; text-align: center; font-size: 8.5pt; break-inside: avoid; }
     .sig-col { display: flex; flex-direction: column; justify-content: space-between; min-height: 28mm; }
     .sig-line { border-bottom: 1px solid #1e293b; margin-top: 16mm; padding-bottom: 1mm; font-weight: 700; min-height: 5mm; }
     .sig-role { margin-top: 1mm; font-weight: 700; color: #0f172a; }
@@ -183,7 +203,7 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     @media print {
       nav { display: none; }
       body { background: #fff; }
-      main { margin: 0; padding: 0; max-width: none; min-height: 0; box-shadow: none; }
+      main { margin: 0; padding: 0; width: 100%; max-width: none; min-height: 0; box-shadow: none; }
       .items-tbl th, .meta-strip th, .sum-tbl tr:last-child td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
   </style>
