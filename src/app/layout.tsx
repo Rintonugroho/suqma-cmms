@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AppPreferencesProvider } from "@/components/AppPreferencesProvider";
+import GlobalOriginExpand from "@/components/GlobalOriginExpand";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -31,7 +32,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: PREF_INIT_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col">
-        <AppPreferencesProvider>{children}</AppPreferencesProvider>
+        <AppPreferencesProvider>
+          <GlobalOriginExpand />
+          {children}
+        </AppPreferencesProvider>
       </body>
     </html>
   );

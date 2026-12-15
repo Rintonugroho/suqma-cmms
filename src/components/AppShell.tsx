@@ -319,10 +319,10 @@ export default function AppShell({
 
   const macSpring = { type: 'spring' as const, stiffness: 420, damping: 26, mass: 0.7 };
   const macPopover = {
-    initial: { opacity: 0, scale: 0.88, y: -8 },
-    animate: { opacity: 1, scale: 1, y: 0 },
-    exit: { opacity: 0, scale: 0.92, y: -6 },
-    transition: { type: 'spring' as const, stiffness: 390, damping: 27, mass: 0.75 },
+    initial: prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 },
+    animate: prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 },
+    exit: prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 },
+    transition: morphSpring,
   };
   const macPageSpring = { type: 'spring' as const, stiffness: 360, damping: 30, mass: 0.8 };
 
@@ -439,8 +439,9 @@ export default function AppShell({
           {item.analisisSubItems && isSubOpen && (
             <motion.div
               key="analisis-sub"
+              style={{ transformOrigin: '28px -18px' }}
               {...macPopover}
-              className="origin-top-left absolute left-0 top-full z-40 mt-1 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl"
+              className="absolute left-0 top-full z-40 mt-1 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
             >
               <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {tr('Analisis Maintenance', 'Maintenance Analytics')}
@@ -474,8 +475,9 @@ export default function AppShell({
           {item.sparepartSubItems && isSubOpen && (
             <motion.div
               key="sparepart-sub"
+              style={{ transformOrigin: '28px -18px' }}
               {...macPopover}
-              className="origin-top-left absolute left-0 top-full z-40 mt-1 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl"
+              className="absolute left-0 top-full z-40 mt-1 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
             >
               <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
@@ -719,8 +721,9 @@ export default function AppShell({
                   {openMenu === 'more' && (
                     <motion.div
                       key="more-panel"
+                      style={{ transformOrigin: '28px -18px' }}
                       {...macPopover}
-                      className="origin-top-left absolute left-0 top-full z-40 mt-1 w-48 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl"
+                      className="absolute left-0 top-full z-40 mt-1 w-48 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
                     >
                       {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) => {
                         const isActive = activeSection === item.key;
@@ -863,8 +866,9 @@ export default function AppShell({
                 {notifications && openMenu === 'notif' && (
                   <motion.div
                     key="notif-panel"
+                    style={{ transformOrigin: 'calc(100% - 20px) -22px' }}
                     {...macPopover}
-                    className="origin-top-right fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88"
+                    className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl backdrop-blur-xl will-change-transform sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88"
                   >
                     <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
                       <div>
@@ -985,8 +989,9 @@ export default function AppShell({
                 {openMenu === 'user' && (
                   <motion.div
                     key="user-panel"
+                    style={{ transformOrigin: 'calc(100% - 24px) -22px' }}
                     {...macPopover}
-                    className="origin-top-right absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-xl"
+                    className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-xl will-change-transform"
                   >
                     <div className="border-b border-slate-100 px-2.5 py-2">
                       <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
@@ -1083,6 +1088,7 @@ export default function AppShell({
         {openMenu === 'mobile_menu' && (
           <div
             key="mobile-menu-wrap"
+            data-origin-expand-skip="true"
             className={`fixed inset-0 z-50 flex flex-col lg:hidden ${
               switcherOrigin.source === 'top_dots' ? 'justify-start px-3 pt-[56px]' : 'justify-end'
             }`}
