@@ -1088,9 +1088,7 @@ export default function AppShell({
             key="mobile-menu-wrap"
                     data-suqma-popup="true"
             data-origin-expand-skip="true"
-            className={`fixed inset-0 z-50 flex flex-col lg:hidden ${
-              switcherOrigin.source === 'top_dots' ? 'justify-start px-3 pt-[56px]' : 'justify-end'
-            }`}
+            className="fixed inset-0 z-50 flex flex-col lg:hidden"
           >
             <motion.button
               type="button"
@@ -1104,37 +1102,15 @@ export default function AppShell({
             />
             <motion.div
               style={{
-                transformOrigin:
-                  switcherOrigin.source === 'top_dots'
-                    ? `${Math.round(switcherOrigin.x - 12)}px ${Math.round(switcherOrigin.y - 56)}px`
-                    : `${Math.round(switcherOrigin.x)}px 100%`,
+                transformOrigin: `${Math.round(switcherOrigin.x)}px ${Math.round(switcherOrigin.y)}px`,
               }}
-              initial={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : switcherOrigin.source === 'top_dots'
-                    ? { opacity: 0, scale: 0.08 }
-                    : { opacity: 0, scale: 0.16, y: 20 }
-              }
-              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
-              exit={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : switcherOrigin.source === 'top_dots'
-                    ? { opacity: 0, scale: 0.08 }
-                    : { opacity: 0, scale: 0.16, y: 20 }
-              }
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
               transition={morphSpring}
-              className={`relative z-10 overflow-y-auto bg-white shadow-2xl will-change-transform ${
-                switcherOrigin.source === 'top_dots'
-                  ? 'max-h-[calc(100dvh-72px)] rounded-2xl border border-slate-200 px-4 pb-5 pt-3.5'
-                  : 'max-h-[85vh] rounded-t-3xl border-t border-slate-200 px-4 pb-6 pt-3'
-              }`}
+              className="relative z-10 flex h-[100dvh] w-full flex-col overflow-y-auto bg-white px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] shadow-2xl will-change-transform"
             >
-              {switcherOrigin.source === 'bottom_menu' && (
-                <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300" />
-              )}
-              <div className="mb-3 flex items-center justify-between">
+              <div className="sticky top-0 z-20 -mx-4 mb-3 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 pb-3 pt-1 backdrop-blur">
                 <div>
                   <p className="text-sm font-extrabold text-slate-900">
                     {tr('Semua Modul SUQMA', 'All SUQMA Modules')}
@@ -1159,7 +1135,7 @@ export default function AppShell({
                   whileTap={{ scale: 0.96 }}
                   transition={macSpring}
                   onClick={toggleLang}
-                  className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
+                  className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-[11px] font-bold text-slate-800"
                 >
                   <span>🌐</span>
                   <span>{lang === 'id' ? 'Bahasa: Indonesia' : 'Language: English'}</span>
@@ -1169,7 +1145,7 @@ export default function AppShell({
                   whileTap={{ scale: 0.96 }}
                   transition={macSpring}
                   onClick={toggleTheme}
-                  className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-800"
+                  className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-[11px] font-bold text-slate-800"
                 >
                   <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
                   <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
@@ -1195,21 +1171,21 @@ export default function AppShell({
                       whileTap={{ scale: 0.95 }}
                       transition={macSpring}
                       onClick={() => chooseMenu(item.key)}
-                      className={`relative flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
+                      className={`relative flex items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left transition-colors ${
                         isActive
                           ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500/25'
                           : 'border-slate-200 bg-white active:bg-slate-50'
                       }`}
                     >
                       <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
                           isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
                         }`}
                       >
                         <NavIcon name={item.key} className="h-4 w-4" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className={`truncate text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
+                        <p className={`leading-tight break-words text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
                           {tr(item.labelId, item.labelEn)}
                         </p>
                         <p className="truncate text-[10px] text-slate-500">
@@ -1217,7 +1193,7 @@ export default function AppShell({
                         </p>
                       </div>
                       {count > 0 && (
-                        <span className="absolute right-2 top-2 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        <span className="ml-auto shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                           {count > 99 ? '99+' : count}
                         </span>
                       )}
