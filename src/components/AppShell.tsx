@@ -313,7 +313,7 @@ export default function AppShell({
   }>({ x: 28, y: 24, source: 'top_dots' });
   const morphSpring = prefersReducedMotion
     ? { duration: 0.12 }
-    : { type: 'spring' as const, stiffness: 440, damping: 32, mass: 0.72 };
+    : { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.72 };
   const [isFullscreen, setIsFullscreen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
@@ -439,6 +439,7 @@ export default function AppShell({
           {item.analisisSubItems && isSubOpen && (
             <motion.div
               key="analisis-sub"
+                    data-suqma-popup="true"
               style={{ transformOrigin: '28px -18px' }}
               {...macPopover}
               className="absolute left-0 top-full z-40 mt-1 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
@@ -452,7 +453,6 @@ export default function AppShell({
                   <motion.button
                     key={sub.key}
                     type="button"
-                    whileHover={{ scale: 1.04, x: 3 }}
                     whileTap={{ scale: 0.97 }}
                     transition={macSpring}
                     onClick={() => chooseMenu('analisis', sub.key)}
@@ -475,6 +475,7 @@ export default function AppShell({
           {item.sparepartSubItems && isSubOpen && (
             <motion.div
               key="sparepart-sub"
+                    data-suqma-popup="true"
               style={{ transformOrigin: '28px -18px' }}
               {...macPopover}
               className="absolute left-0 top-full z-40 mt-1 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
@@ -488,7 +489,6 @@ export default function AppShell({
                   <motion.button
                     key={sub.key}
                     type="button"
-                    whileHover={{ scale: 1.04, x: 3 }}
                     whileTap={{ scale: 0.97 }}
                     transition={macSpring}
                     onClick={() => chooseSparepartSub(sub.key)}
@@ -577,6 +577,7 @@ export default function AppShell({
                 {openMenu === 'apps' && (
                   <motion.div
                     key="apps-panel"
+                    data-suqma-popup="true"
                     style={{ transformOrigin: '16px -24px' }}
                     initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
                     animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
@@ -617,7 +618,6 @@ export default function AppShell({
                                 ? { duration: 0.1 }
                                 : { duration: 0.18, delay: 0.03 + Math.min(idx * 0.015, 0.15), ease: [0.22, 1, 0.36, 1] },
                             }}
-                            whileHover={{ scale: 1.06, y: -2 }}
                             whileTap={{ scale: 0.96 }}
                             transition={macSpring}
                             onClick={() => chooseMenu(item.key)}
@@ -721,6 +721,7 @@ export default function AppShell({
                   {openMenu === 'more' && (
                     <motion.div
                       key="more-panel"
+                    data-suqma-popup="true"
                       style={{ transformOrigin: '28px -18px' }}
                       {...macPopover}
                       className="absolute left-0 top-full z-40 mt-1 w-48 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
@@ -731,7 +732,6 @@ export default function AppShell({
                           <motion.button
                             key={item.key}
                             type="button"
-                            whileHover={{ scale: 1.04, x: 3 }}
                             whileTap={{ scale: 0.97 }}
                             transition={macSpring}
                             onClick={() => chooseMenu(item.key)}
@@ -866,6 +866,7 @@ export default function AppShell({
                 {notifications && openMenu === 'notif' && (
                   <motion.div
                     key="notif-panel"
+                    data-suqma-popup="true"
                     style={{ transformOrigin: 'calc(100% - 20px) -22px' }}
                     {...macPopover}
                     className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl backdrop-blur-xl will-change-transform sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88"
@@ -903,7 +904,6 @@ export default function AppShell({
                           <motion.button
                             key={item.id}
                             type="button"
-                            whileHover={{ scale: 1.02, x: 2 }}
                             whileTap={{ scale: 0.98 }}
                             transition={macSpring}
                             onClick={() => {
@@ -989,6 +989,7 @@ export default function AppShell({
                 {openMenu === 'user' && (
                   <motion.div
                     key="user-panel"
+                    data-suqma-popup="true"
                     style={{ transformOrigin: 'calc(100% - 24px) -22px' }}
                     {...macPopover}
                     className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-xl will-change-transform"
@@ -1001,7 +1002,6 @@ export default function AppShell({
                     <div className="mt-1 space-y-0.5">
                       <motion.button
                         type="button"
-                        whileHover={{ scale: 1.04, x: 3 }}
                         whileTap={{ scale: 0.97 }}
                         transition={macSpring}
                         onClick={() => chooseMenu('shift')}
@@ -1012,7 +1012,6 @@ export default function AppShell({
                       </motion.button>
                       <motion.button
                         type="button"
-                        whileHover={{ scale: 1.04, x: 3 }}
                         whileTap={{ scale: 0.97 }}
                         transition={macSpring}
                         onClick={() => chooseMenu('pengaturan')}
@@ -1023,7 +1022,6 @@ export default function AppShell({
                       </motion.button>
                       <motion.button
                         type="button"
-                        whileHover={{ scale: 1.04, x: 3 }}
                         whileTap={{ scale: 0.97 }}
                         transition={macSpring}
                         onClick={() => {
@@ -1088,6 +1086,7 @@ export default function AppShell({
         {openMenu === 'mobile_menu' && (
           <div
             key="mobile-menu-wrap"
+                    data-suqma-popup="true"
             data-origin-expand-skip="true"
             className={`fixed inset-0 z-50 flex flex-col lg:hidden ${
               switcherOrigin.source === 'top_dots' ? 'justify-start px-3 pt-[56px]' : 'justify-end'

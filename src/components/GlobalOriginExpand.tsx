@@ -59,6 +59,7 @@ function findPanelInsideOverlay(overlay: HTMLElement): HTMLElement | null {
 function animateOriginExpand(overlay: HTMLElement, origin: ClickOrigin | null) {
   if (overlay.dataset.originExpanded === '1') return;
   overlay.dataset.originExpanded = '1';
+  overlay.setAttribute('data-suqma-popup', 'true');
 
   const panel = findPanelInsideOverlay(overlay);
   if (!panel || panel.dataset.originExpanded === '1') return;
@@ -100,7 +101,7 @@ function animateOriginExpand(overlay: HTMLElement, origin: ClickOrigin | null) {
       ],
       {
         duration: 300,
-        easing: 'cubic-bezier(0.22, 1.06, 0.36, 1)',
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
       }
     );
 
