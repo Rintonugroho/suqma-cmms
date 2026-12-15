@@ -206,10 +206,16 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
       main { margin: 0; padding: 0; width: 100%; max-width: none; min-height: 0; box-shadow: none; }
       .items-tbl th, .meta-strip th, .sum-tbl tr:last-child td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
+  
+    .suqma-print-nav { display: flex !important; justify-content: space-between !important; align-items: center !important; gap: 8px; position: sticky; top: 0; z-index: 50; background: #e2e8f0; border-bottom: 1px solid #cbd5e1; }
+    .suqma-back-btn, nav button.suqma-back-btn { padding: 7px 14px; font-weight: 700; font-size: 13px; border: 1px solid #94a3b8 !important; background: #ffffff !important; color: #0f172a !important; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .suqma-back-btn:hover, nav button.suqma-back-btn:hover { background: #f1f5f9 !important; }
+    @media print { .suqma-print-nav, .suqma-back-btn { display: none !important; } }
   </style>
 </head>
 <body>
-  <nav>
+  <nav class="suqma-print-nav">
+    <button type="button" class="suqma-back-btn" onclick="suqmaPrintBack()">&larr; Kembali</button>
     <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
   </nav>
   <main>
@@ -350,6 +356,38 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     </div>
   </main>
   <script>window.addEventListener('load', () => window.print(), { once: true });</script>
+
+  <script>
+    function suqmaPrintBack() {
+      var fallback = '/dashboard';
+      try {
+        if (document.referrer && document.referrer.indexOf('http') === 0) {
+          fallback = document.referrer;
+        } else if (window.opener && !window.opener.closed && window.opener.location && window.opener.location.href) {
+          fallback = window.opener.location.href;
+        } else if (window.location && window.location.origin && window.location.origin !== 'null') {
+          fallback = window.location.origin + '/dashboard';
+        }
+      } catch (e) {}
+
+      if (window.opener && !window.opener.closed) {
+        try { window.opener.focus(); } catch (e) {}
+        try { window.close(); } catch (e) {}
+      }
+
+      setTimeout(function () {
+        if (document.hidden) return;
+        if (window.history.length > 1 && window.location.href !== 'about:blank' && window.location.href.indexOf('blob:') !== 0) {
+          window.history.back();
+          setTimeout(function () {
+            if (!document.hidden) window.location.href = fallback;
+          }, 350);
+        } else {
+          window.location.href = fallback;
+        }
+      }, 120);
+    }
+  </script>
 </body>
 </html>`;
 }
