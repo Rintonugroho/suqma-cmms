@@ -4868,7 +4868,37 @@ export default function SparepartModule({
             const totalSemua = belumPoCount + totalSudahPo + batalCount;
 
             return (
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    Filter cakupan antrean Purchasing:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPoFilterStatus('ALL');
+                      setPoPage(1);
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                      poFilterStatus === 'ALL'
+                        ? 'border-slate-800 bg-slate-800 text-white shadow-sm'
+                        : 'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>Semua</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                        poFilterStatus === 'ALL'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 text-slate-800'
+                      }`}
+                    >
+                      {totalSemua}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                 {/* Blok 1: Belum PO */}
                 <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 lg:col-span-4">
                   <div className="flex items-center justify-between gap-2">
@@ -4884,7 +4914,7 @@ export default function SparepartModule({
                       {belumPoCount}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -4907,31 +4937,6 @@ export default function SparepartModule({
                           }`}
                         >
                           {belumPoCount}
-                        </span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPoFilterStatus('ALL');
-                        setPoPage(1);
-                      }}
-                      className={`rounded-xl border px-3 py-2 text-left transition ${
-                        poFilterStatus === 'ALL'
-                          ? 'border-slate-800 bg-slate-800 text-white shadow-sm'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[11px] font-bold">Semua</span>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
-                            poFilterStatus === 'ALL'
-                              ? 'bg-white/20 text-white'
-                              : 'bg-slate-100 text-slate-800'
-                          }`}
-                        >
-                          {totalSemua}
                         </span>
                       </div>
                     </button>
@@ -4991,6 +4996,7 @@ export default function SparepartModule({
                   </div>
                 </div>
               </div>
+                </div>
             );
           })()}
 
