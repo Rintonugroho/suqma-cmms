@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { getRoleLabel } from '@/lib/roles';
+import SignatureSettingsCard from '@/components/SignatureSettingsCard';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 
 interface PushDeviceRow {
@@ -274,6 +275,8 @@ export default function PengaturanView({
           </div>
         )}
       </div>
+
+      <SignatureSettingsCard userName={userName} userRole={userRole} />
 
       {/* PREFERENSI TAMPILAN (LIGHT/DARK) & BAHASA (ID/EN) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
