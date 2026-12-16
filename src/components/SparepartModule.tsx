@@ -1,4 +1,5 @@
 'use client';
+import DraggableFabDock from '@/components/DraggableFabDock';
 import { fetchMasterCached, getCachedPartCategories, invalidateMasterCache, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
@@ -2336,7 +2337,7 @@ export default function SparepartModule({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       {/* Header Modul */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -5888,7 +5889,7 @@ export default function SparepartModule({
                 className="fixed inset-0 z-[58] bg-slate-950/20"
               />
             )}
-            <div
+            <DraggableFabDock storageKey="suqma_sparepart_fab_pos"
               style={{
                 display:
                   scannerOpen ||
@@ -5899,7 +5900,7 @@ export default function SparepartModule({
                     ? 'none'
                     : undefined,
               }}
-              className="fixed bottom-24 right-5 z-[60] flex flex-col items-end gap-2.5"
+              className="fixed z-[60] flex flex-col gap-2.5"
             >
               {/* FAB + untuk Tab Katalog & Stok (Tambah Part Baru) */}
               {activeTab === 'KATALOG' && allowRegisterPart && (
@@ -6041,7 +6042,7 @@ export default function SparepartModule({
                 </svg>
                 <span>Scan QR / Barcode</span>
               </button>
-            </div>
+            </DraggableFabDock>
           </>,
           document.body
         )}

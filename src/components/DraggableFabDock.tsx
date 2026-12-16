@@ -93,6 +93,7 @@ export default function DraggableFabDock({
   const [side, setSide] = useState<DockSide>('right');
   const [vertical, setVertical] = useState<DockVertical>('bottom');
   const [isDragging, setIsDragging] = useState(false);
+  const isHidden = incomingStyle?.display === 'none' || /\bhidden\b/.test(className);
 
   const applySavedPosition = useCallback((pos: SavedDockPos, animate = false) => {
     const el = dockRef.current;
@@ -172,7 +173,7 @@ export default function DraggableFabDock({
       window.removeEventListener('touchmove', onTouchMove);
       ro?.disconnect();
     };
-  }, [storageKey, applySavedPosition, incomingStyle?.display]);
+  }, [storageKey, applySavedPosition, incomingStyle?.display, isHidden]);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -279,6 +280,7 @@ export default function DraggableFabDock({
 
   const mergedStyle: CSSProperties = {
     ...incomingStyle,
+    ...(isHidden ? { display: 'none' } : {}),
     position: 'fixed',
     left: coords ? `${coords.left}px` : undefined,
     top: coords ? `${coords.top}px` : undefined,
