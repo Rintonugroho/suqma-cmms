@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { findSignatureByName, type SignatureMapEntry } from '@/lib/signature';
 
 export interface PrintablePoHeader {
   id_po: number;
@@ -101,7 +102,7 @@ function fmtWibNow(): string {
   return `${get('day')}-${get('month')}-${get('year')} ${get('hour')}:${get('minute')} WIB`;
 }
 
-export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoItem[]): string {
+export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoItem[], signatureEntries: SignatureMapEntry[] = []): string {
   const currency = (po.currency || 'IDR').toUpperCase();
   const ppnRate = Number(po.ppn_rate ?? 0);
   const ppNumbers = [...new Set(items.map((i) => (i.pp_no || '').trim()).filter(Boolean))];
@@ -196,7 +197,9 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     .sum-tbl .val { width: 42%; text-align: right; font-variant-numeric: tabular-nums; }
     .sigs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4mm; width: 100%; margin-top: 12mm; text-align: center; font-size: 8.5pt; break-inside: avoid; }
     .sig-col { display: flex; flex-direction: column; justify-content: space-between; min-height: 28mm; }
-    .sig-line { border-bottom: 1px solid #1e293b; margin-top: 16mm; padding-bottom: 1mm; font-weight: 700; min-height: 5mm; }
+    .sig-box { height: 16mm; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 1mm; }
+    .sig-img { max-height: 14.5mm; max-width: 100%; object-fit: contain; display: block; }
+    .sig-line { border-bottom: 1px solid #1e293b; padding-bottom: 1mm; font-weight: 700; min-height: 5mm; }
     .sig-role { margin-top: 1mm; font-weight: 700; color: #0f172a; }
     .footer-contact { margin-top: 8mm; padding-top: 2.5mm; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; gap: 4mm; font-size: 7.5pt; color: #475569; break-inside: avoid; }
     .verify { text-align: right; font-family: ui-monospace, Consolas, monospace; font-size: 7pt; color: #0f172a; }
@@ -329,22 +332,21 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     </div>
 
     <footer class="sigs">
-      <div class="sig-col">
-        <div class="sig-line">${esc(po.prepared_by || '')}</div>
-        <div class="sig-role">Prepared By</div>
-      </div>
-      <div class="sig-col">
-        <div class="sig-line">${esc(po.checked_by || '')}</div>
-        <div class="sig-role">Checked By</div>
-      </div>
-      <div class="sig-col">
-        <div class="sig-line">${esc(po.approved_by || '')}</div>
-        <div class="sig-role">Approved By</div>
-      </div>
-      <div class="sig-col">
-        <div class="sig-line"></div>
-        <div class="sig-role">Supplier</div>
-      </div>
+      ${[
+        { role: 'Prepared By', name: po.prepared_by },
+        { role: 'Checked By', name: po.checked_by },
+        { role: 'Approved By', name: po.approved_by },
+        { role: 'Supplier', name: '' },
+      ]
+        .map((slot) => {
+          const sigUrl = slot.name ? findSignatureByName(signatureEntries, slot.name) : null;
+          return `<div class="sig-col">
+            <div class="sig-box">${sigUrl ? `<img class="sig-img" src="${esc(sigUrl)}" alt="TTD ${esc(slot.name)}" />` : ''}</div>
+            <div class="sig-line">${esc(slot.name || '')}</div>
+            <div class="sig-role">${slot.role}</div>
+          </div>`;
+        })
+        .join('')}
     </footer>
 
     <div class="footer-contact">

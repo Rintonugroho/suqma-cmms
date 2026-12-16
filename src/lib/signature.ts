@@ -132,6 +132,14 @@ export async function processSignatureFile(
 /**
  * Mencocokkan nama approver pada dokumen cetak dengan daftar tanda tangan tersimpan.
  */
+export function sanitizeSignatureDataUrl(raw?: string | null): string | null {
+  const s = String(raw || '').trim();
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) {
+    return null;
+  }
+  return s;
+}
+
 export function findSignatureByName(
   entries: SignatureMapEntry[],
   approverName?: string | null
@@ -144,7 +152,7 @@ export function findSignatureByName(
       e.nama_karyawan.trim().toLowerCase() === target ||
       e.nama_panggilan.trim().toLowerCase() === target
   );
-  if (exact?.signature_url) return exact.signature_url;
+  if (exact?.signature_url) return sanitizeSignatureDataUrl(exact.signature_url);
 
   const partial = entries.find((e) => {
     const full = e.nama_karyawan.trim().toLowerCase();
@@ -154,5 +162,5 @@ export function findSignatureByName(
       (nick.length >= 3 && (target.includes(nick) || nick.includes(target)))
     );
   });
-  return partial?.signature_url || null;
+  return sanitizeSignatureDataUrl(partial?.signature_url);
 }

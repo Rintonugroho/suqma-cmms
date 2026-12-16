@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { canApprovePp, canCheckPp, isCmmsAdmin } from '@/lib/roles';
+import { findSignatureByName, type SignatureMapEntry } from '@/lib/signature';
 import {
   addDaysIso,
   DAY_NAMES_ID,
@@ -716,6 +717,23 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
     }
   }
 
+  const [sigEntries, setSigEntries] = useState<SignatureMapEntry[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/signature?mode=map', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d && Array.isArray(d.signatures)) {
+          setSigEntries(d.signatures as SignatureMapEntry[]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function handlePrintA4() {
     if (!payload) return;
     const docNo = schedule?.doc_no || payload.suggested_doc_no;
@@ -853,10 +871,15 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
 
     const sigBlock = (title: string, roleLabel: string, by: string | null | undefined, at: string | null | undefined, forceWet = false, extraName = '') => {
       if (!forceWet && by) {
+        const sigUrl = findSignatureByName(sigEntries, by);
         return `<td class="sig-cell">
           <div class="sig-title">${title}</div>
           <div class="sig-role">${roleLabel}</div>
-          <div class="sig-stamp">APPROVED DIGITAL</div>
+          ${
+            sigUrl
+              ? `<div class="sig-img-wrap"><img class="sig-img" src="${escHtml(sigUrl)}" alt="TTD ${escHtml(by)}" /></div><div class="sig-stamp-mini">APPROVED DIGITAL</div>`
+              : `<div class="sig-stamp">APPROVED DIGITAL</div>`
+          }
           <div class="sig-name">${escHtml(by)}</div>
           <div class="sig-date">${escHtml(fmtWib(at))}</div>
         </td>`;
@@ -894,6 +917,9 @@ export default function ShiftScheduleView({ currentUser }: { currentUser: ShiftU
     .sig-title { font-weight: 700; font-size: 9.5px; }
     .sig-role { font-size: 8.5px; color: #475569; margin-bottom: 6px; }
     .sig-stamp { display: inline-block; margin: 10px 0 6px; padding: 3px 8px; border: 1.5px solid #059669; color: #059669; font-weight: 700; font-size: 8.5px; border-radius: 4px; }
+    .sig-img-wrap { height: 34px; display: flex; align-items: center; justify-content: center; margin: 2px 0; }
+    .sig-img { max-height: 32px; max-width: 100%; object-fit: contain; display: block; }
+    .sig-stamp-mini { font-size: 7px; font-weight: 700; color: #059669; letter-spacing: 0.3px; margin-bottom: 2px; }
     .sig-wet { height: 38px; }
     .sig-name { font-weight: 700; font-size: 9.5px; }
     .sig-date { font-size: 8.5px; color: #475569; margin-top: 2px; }

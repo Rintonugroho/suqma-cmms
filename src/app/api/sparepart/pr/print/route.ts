@@ -2,6 +2,7 @@ import { getSessionUser } from '@/lib/auth';
 import { normalizeRole } from '@/lib/roles';
 import { sql } from '@/lib/db';
 import { renderPurchaseRequest, type PrintLine } from '@/lib/print-purchase-request';
+import type { SignatureMapEntry } from '@/lib/signature';
 
 const headers = { 'Cache-Control': 'private, no-store', 'Content-Type': 'text/plain; charset=utf-8' };
 
@@ -38,7 +39,13 @@ export async function GET(request: Request) {
       { status: 404, headers }
     );
   }
-  return new Response(renderPurchaseRequest(rows as PrintLine[], purchasing), {
+  const sigRows = (await sql`
+    SELECT id_teknisi, nama_karyawan, nama_panggilan, COALESCE(role_akses, 'TEKNISI') AS role_akses, signature_url
+    FROM master_teknisi
+    WHERE signature_url IS NOT NULL AND BTRIM(signature_url) <> ''
+  `.catch(() => [])) as SignatureMapEntry[];
+
+  return new Response(renderPurchaseRequest(rows as PrintLine[], purchasing, sigRows), {
     headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
   });
 }

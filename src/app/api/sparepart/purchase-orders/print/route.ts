@@ -6,6 +6,7 @@ import {
   type PrintablePoHeader,
   type PrintablePoItem,
 } from '@/lib/print-purchase-order';
+import type { SignatureMapEntry } from '@/lib/signature';
 
 const baseHeaders = {
   'Cache-Control': 'private, no-store',
@@ -49,8 +50,14 @@ export async function GET(request: Request) {
     ORDER BY line_no, id_po_item
   `;
 
+  const sigRows = (await sql`
+    SELECT id_teknisi, nama_karyawan, nama_panggilan, COALESCE(role_akses, 'TEKNISI') AS role_akses, signature_url
+    FROM master_teknisi
+    WHERE signature_url IS NOT NULL AND BTRIM(signature_url) <> ''
+  `.catch(() => [])) as SignatureMapEntry[];
+
   return new Response(
-    renderPurchaseOrder(po as unknown as PrintablePoHeader, itemRows as unknown as PrintablePoItem[]),
+    renderPurchaseOrder(po as unknown as PrintablePoHeader, itemRows as unknown as PrintablePoItem[], sigRows),
     {
       headers: {
         ...baseHeaders,
