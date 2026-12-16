@@ -401,3 +401,30 @@ nav.fixed {
   }
 }
 /* === END SUQMA MOBILE TOUCH & 90/120HZ SMOOTH SCROLL === */
+
+/* === SUQMA DRAGGABLE FAB DOCK === */
+[data-fab-dock="true"],
+[data-fab-dock="true"] * {
+  touch-action: none !important;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-fab-dock="true"][data-fab-side="left"] .right-0 {
+  left: 0 !important;
+  right: auto !important;
+}
+[data-fab-dock="true"][data-fab-side="left"] .items-end {
+  align-items: flex-start !important;
+}
+[data-fab-dock="true"][data-fab-vertical="top"] .bottom-full {
+  top: 100% !important;
+  bottom: auto !important;
+  margin-top: 0.5rem !important;
+  margin-bottom: 0 !important;
+}
+[data-fab-dock="true"][data-fab-dragging="true"],
+[data-fab-dock="true"][data-fab-dragging="true"] * {
+  cursor: grabbing !important;
+}
+/* === END SUQMA DRAGGABLE FAB DOCK === */
