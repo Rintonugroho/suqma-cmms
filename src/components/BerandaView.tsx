@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getRoleLabel } from '@/lib/roles';
 import type { AnalisisSubTab, NavSectionKey } from '@/components/AppShell';
+import OnDutyTechniciansCard from '@/components/OnDutyTechniciansCard';
 
 interface ActiveIssueRow {
   id_spk: number;
@@ -472,6 +473,9 @@ export default function BerandaView({
                   {formatMttr(mttrMin)}
                 </span>
               </div>
+
+              {/* KARTU TEKNISI ON DUTY */}
+              <OnDutyTechniciansCard onOpenSchedule={() => onNavigate('shift')} />
             </div>
 
             {/* KOLOM KANAN: DAFTAR GANGGUAN AKTIF + AGENDA PM HARI INI */}
