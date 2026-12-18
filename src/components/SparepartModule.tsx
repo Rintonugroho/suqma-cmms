@@ -561,6 +561,7 @@ export default function SparepartModule({
   const [txSearchPart, setTxSearchPart] = useState('');
   const txRequestIdRef = useRef<string | null>(null);
   const txDraftKeyRef = useRef<string>('');
+  const txSubmittingRef = useRef(false);
   const [txPartSuggestions, setTxPartSuggestions] = useState<PartRow[]>([]);
   const [txLinkedPo, setTxLinkedPo] = useState<PoRow | null>(null);
   const [txPoLookupLoading, setTxPoLookupLoading] = useState(false);
@@ -1914,6 +1915,7 @@ export default function SparepartModule({
 
   async function handleSubmitTx(e: React.FormEvent) {
     e.preventDefault();
+    if (txSubmittingRef.current) return;
     if (!txForm.item_id) {
       setNotice({ type: 'err', text: 'Pilih sparepart terlebih dahulu.' });
       return;
@@ -1952,6 +1954,7 @@ export default function SparepartModule({
     }
     const reqId = txRequestIdRef.current;
 
+    txSubmittingRef.current = true;
     setBusy(true);
     setNotice(null);
     try {
@@ -2017,6 +2020,7 @@ export default function SparepartModule({
         text: 'Koneksi terputus sebelum konfirmasi diterima. Tekan Simpan lagi untuk mengulang dengan aman (ID transaksi tetap sama agar tidak dobel).',
       });
     } finally {
+      txSubmittingRef.current = false;
       setBusy(false);
     }
   }

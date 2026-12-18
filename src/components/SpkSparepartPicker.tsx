@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { canCreatePp, canExecuteMaintenance, type UserRole } from '@/lib/roles';
 
 interface PartSuggestion {
@@ -74,6 +74,9 @@ export default function SpkSparepartPicker({
   const [selected, setSelected] = useState<PartSuggestion | null>(null);
   const [qty, setQty] = useState('1');
   const [busy, setBusy] = useState(false);
+  const submittingRef = useRef(false);
+  const issueReqIdRef = useRef<string | null>(null);
+  const issueDraftKeyRef = useRef<string>('');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [linkedTx, setLinkedTx] = useState<LinkedTx[]>([]);
@@ -120,11 +123,24 @@ export default function SpkSparepartPicker({
   }
 
   async function handleIssuePart() {
-    if (!selected) return;
+    if (!selected || submittingRef.current) return;
+
+    const draftKey = JSON.stringify({
+      no_spk: noSpk,
+      item_id: selected.item_id,
+      qty: String(qty).trim(),
+      equipment,
+    });
+    if (!issueReqIdRef.current || issueDraftKeyRef.current !== draftKey) {
+      issueReqIdRef.current = `SPK-${noSpk}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      issueDraftKeyRef.current = draftKey;
+    }
+    const reqId = issueReqIdRef.current;
+
+    submittingRef.current = true;
     setBusy(true);
     setMsg(null);
     try {
-      const reqId = `SPK-${noSpk}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const res = await fetch('/api/sparepart/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -142,22 +158,37 @@ export default function SpkSparepartPicker({
       });
       const d = await res.json();
       if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          issueReqIdRef.current = null;
+          issueDraftKeyRef.current = '';
+        }
         setMsg({ type: 'err', text: d.error || 'Gagal mencatat pengambilan part.' });
         return;
       }
-      const entryText = `${selected.item_id} ${selected.descriptions} (${qty} ${selected.unit})`;
-      onPartIssued?.(entryText);
+      issueReqIdRef.current = null;
+      issueDraftKeyRef.current = '';
+      if (!d.duplicate) {
+        const entryText = `${selected.item_id} ${selected.descriptions} (${qty} ${selected.unit})`;
+        onPartIssued?.(entryText);
+      }
       setMsg({ type: 'ok', text: d.message || 'Stok berhasil dipotong & dicatat ke SPK.' });
       setSelected(null);
       setQty('1');
       await loadLinked();
+    } catch {
+      setMsg({
+        type: 'err',
+        text: 'Koneksi terganggu. Klik sekali lagi untuk memastikan transaksi tanpa pemotongan ganda.',
+      });
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
 
   async function handleCreatePrFromSpk() {
-    if (!selected) return;
+    if (!selected || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setMsg(null);
     try {
@@ -193,7 +224,13 @@ export default function SpkSparepartPicker({
       setSelected(null);
       setQty('1');
       await loadLinked();
+    } catch {
+      setMsg({
+        type: 'err',
+        text: 'Koneksi terganggu saat mengajukan PP. Silakan cek daftar PP sebelum mencoba lagi.',
+      });
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
@@ -288,7 +325,7 @@ export default function SpkSparepartPicker({
                     onClick={() => void handleIssuePart()}
                     className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-40"
                   >
-                    Ambil dari Stok (OUT)
+                    {busy ? 'Memproses...' : 'Ambil dari Stok (OUT)'}
                   </button>
                 )}
                 {allowPr && (
@@ -298,7 +335,7 @@ export default function SpkSparepartPicker({
                     onClick={() => void handleCreatePrFromSpk()}
                     className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700 disabled:opacity-40"
                   >
-                    Ajukan PP (Pending Part)
+                    {busy ? 'Memproses...' : 'Ajukan PP (Pending Part)'}
                   </button>
                 )}
               </div>
