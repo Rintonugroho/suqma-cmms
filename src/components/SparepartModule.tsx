@@ -628,6 +628,41 @@ export default function SparepartModule({
   const debouncedPoQuery = useDebouncedValue(poQuery, 300);
   const [poPage, setPoPage] = useState(1);
   const [poTotalPages, setPoTotalPages] = useState(1);
+  const [poExporting, setPoExporting] = useState(false);
+
+  async function handleExportPoExcel() {
+    setPoExporting(true);
+    setNotice(null);
+    try {
+      const effectiveStatus = poFilterStatus === 'PO Diajukan Direksi' ? 'Siap Dibuat PO' : poFilterStatus;
+      const qs = new URLSearchParams({
+        status: effectiveStatus || 'ALL',
+        ...(poQuery.trim() ? { q: poQuery.trim() } : {}),
+      });
+      const res = await fetch(`/api/sparepart/po/export?${qs.toString()}`, { cache: 'no-store' });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setNotice({ type: 'err', text: d.error || 'Gagal mengekspor data Proses Purchasing ke Excel.' });
+        return;
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('content-disposition') || '';
+      const match = disp.match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || `Proses_Purchasing_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setNotice({ type: 'err', text: 'Gagal mengekspor Excel. Periksa koneksi jaringan Anda.' });
+    } finally {
+      setPoExporting(false);
+    }
+  }
   const [editingPo, setEditingPo] = useState<PoRow | null>(null);
   const [poEditForm, setPoEditForm] = useState({
     supplier: '',
@@ -4877,7 +4912,29 @@ export default function SparepartModule({
                   <span className="text-[11px] font-semibold text-slate-600">
                     Filter cakupan antrean Purchasing:
                   </span>
-                  <button
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="btn-export-po-excel"
+                      disabled={poExporting}
+                      onClick={() => void handleExportPoExcel()}
+                      title="Export seluruh data Proses Purchasing sesuai filter & pencarian aktif ke Excel (.xlsx)"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4" />
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                      </svg>
+                      <span>{poExporting ? 'Mengekspor...' : 'Export Excel'}</span>
+                    </button>
+                    <button
                     type="button"
                     onClick={() => {
                       setPoFilterStatus('ALL');
@@ -4900,6 +4957,7 @@ export default function SparepartModule({
                       {totalSemua}
                     </span>
                   </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
