@@ -181,7 +181,7 @@ export default function DashboardPage() {
   const [regSetupPin, setRegSetupPin] = useState('');
 
   // Dashboard state
-  const [activeSection, setActiveSection] = useState<NavSectionKey>('analisis');
+  const [activeSection, setActiveSection] = useState<NavSectionKey>('beranda');
   const [analisisSubTab, setAnalisisSubTab] = useState<AnalisisSubTab>('AVAILABILITY');
   const [sparepartSubTab, setSparepartSubTab] = useState<SparepartSubTab>('KATALOG');
 
@@ -1481,6 +1481,20 @@ export default function DashboardPage() {
     }
   }
 
+  const sparepartSubBadges: Partial<Record<'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'PO_DOC' | 'OPNAME', number>> = {};
+  if (proc) {
+    if (userRoleNorm === 'MGR_MAINTENANCE' || userRoleNorm === 'ADMIN') {
+      if (proc.prWaitingMgr > 0) sparepartSubBadges.PR = proc.prWaitingMgr;
+      if (proc.opnameDraft > 0) sparepartSubBadges.OPNAME = proc.opnameDraft;
+    } else if (userRoleNorm === 'PLANT_MANAGER') {
+      if (proc.prWaitingPm > 0) sparepartSubBadges.PR = proc.prWaitingPm;
+      if (proc.opnameDraft > 0) sparepartSubBadges.OPNAME = proc.opnameDraft;
+    } else if (userRoleNorm === 'PURCHASING') {
+      if (proc.poReady > 0) sparepartSubBadges.PO = proc.poReady;
+    } else if (userRoleNorm === 'STAFF_SUPERVISOR') {
+      if (proc.prRejected > 0) sparepartSubBadges.PR = proc.prRejected;
+    }
+  }
   const nativeBadge: SpkBadge | null = activeBadge
     ? {
         userId: activeBadge.userId,
@@ -1518,6 +1532,7 @@ export default function DashboardPage() {
         userAvatarUrl={currentUser.avatar_url}
         badgeCount={spkActionBadge}
         sparepartBadgeCount={sparepartActionBadge}
+        sparepartSubBadges={sparepartSubBadges}
         notifications={notificationItems}
         notifToast={null}
         onClearNotifToast={() => setBanner(null)}

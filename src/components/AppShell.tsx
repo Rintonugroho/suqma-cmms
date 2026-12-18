@@ -272,6 +272,7 @@ interface AppShellProps {
   userAvatarUrl?: string | null;
   badgeCount: number;
   sparepartBadgeCount?: number;
+  sparepartSubBadges?: Partial<Record<SparepartSubTab, number>>;
   notifications?: AppNotificationItem[];
   notifToast: string | null;
   onClearNotifToast: () => void;
@@ -295,6 +296,7 @@ export default function AppShell({
   userAvatarUrl,
   badgeCount,
   sparepartBadgeCount = 0,
+  sparepartSubBadges,
   notifications,
   notifToast,
   onClearNotifToast,
@@ -377,9 +379,14 @@ export default function AppShell({
     : badgeCount + sparepartBadgeCount;
   const totalBadgePill = bellActionCount > 0 ? bellActionCount : badgeCount + sparepartBadgeCount;
 
+    const sparepartTotalBadge =
+    sparepartBadgeCount > 0
+      ? sparepartBadgeCount
+      : Object.values(sparepartSubBadges || {}).reduce((sum, n) => sum + (n || 0), 0);
+
   function itemBadge(key: NavSectionKey): number {
     if (key === 'spk') return badgeCount;
-    if (key === 'sparepart') return sparepartBadgeCount;
+    if (key === 'sparepart') return sparepartTotalBadge;
     return 0;
   }
 
@@ -478,13 +485,14 @@ export default function AppShell({
                     data-suqma-popup="true"
               style={{ transformOrigin: '28px -18px' }}
               {...macPopover}
-              className="absolute left-0 top-full z-40 mt-1 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
+              className="absolute left-0 top-full z-40 mt-1 w-64 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
             >
               <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
               </p>
               {item.sparepartSubItems.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => {
                 const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+                const subBadge = sparepartSubBadges?.[sub.key] ?? 0;
                 return (
                   <motion.button
                     key={sub.key}
@@ -492,14 +500,21 @@ export default function AppShell({
                     whileTap={{ scale: 0.97 }}
                     transition={macSpring}
                     onClick={() => chooseSparepartSub(sub.key)}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
                       subActive
                         ? 'bg-sky-50 font-bold text-sky-700'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    <span>{tr(sub.labelId, sub.labelEn)}</span>
-                    {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                    <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {subBadge > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white">
+                          {subBadge > 99 ? '99+' : subBadge}
+                        </span>
+                      )}
+                      {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
+                    </span>
                   </motion.button>
                 );
               })}
@@ -1232,22 +1247,35 @@ export default function AppShell({
                     {tr('Sub-Menu Sparepart & Procurement', 'Spareparts & Procurement Sub-Menu')}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => (
-                      <motion.button
-                        key={sub.key}
-                        type="button"
-                        whileTap={{ scale: 0.95 }}
-                        transition={macSpring}
-                        onClick={() => chooseSparepartSub(sub.key)}
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                          activeSection === 'sparepart' && sparepartSubTab === sub.key
-                            ? 'border-sky-600 bg-sky-600 text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700'
-                        }`}
-                      >
-                        {tr(sub.labelId, sub.labelEn)}
-                      </motion.button>
-                    ))}
+                    {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => {
+                      const subBadge = sparepartSubBadges?.[sub.key] ?? 0;
+                      const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+                      return (
+                        <motion.button
+                          key={sub.key}
+                          type="button"
+                          whileTap={{ scale: 0.95 }}
+                          transition={macSpring}
+                          onClick={() => chooseSparepartSub(sub.key)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                            subActive
+                              ? 'border-sky-600 bg-sky-600 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <span>{tr(sub.labelId, sub.labelEn)}</span>
+                          {subBadge > 0 && (
+                            <span
+                              className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${
+                                subActive ? 'bg-white text-rose-600' : 'bg-rose-600 text-white'
+                              }`}
+                            >
+                              {subBadge > 99 ? '99+' : subBadge}
+                            </span>
+                          )}
+                        </motion.button>
+                      );
+                    })}
                   </div>
                 </div>
 
