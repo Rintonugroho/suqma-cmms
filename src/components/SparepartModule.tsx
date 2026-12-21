@@ -1,28 +1,18 @@
 'use client';
-import DraggableFabDock from '@/components/DraggableFabDock';
+import InstantQrModal, { type InstantQrItem } from '@/components/InstantQrModal';
 import { fetchMasterCached, getCachedPartCategories, invalidateMasterCache, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
-import { useRef as useScanRef } from 'react';
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
+import DualScanMaterialIssueModal from '@/components/DualScanMaterialIssueModal';
 
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
 
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { canApprovePp,
-  canCheckPp,
-  canCreatePp,
-  canExecuteMaintenance,
-  canManageInventory,
-  canManagePo,
-  canAccessPurchaseOrder,
-  canPostOpname,
-  getRoleLabel,
-  normalizeRole,
-  type UserRole, canRegisterMasterPart, canEditMasterPart, canManageUsers } from '@/lib/roles';
+import { canApprovePp, canCheckPp, canCreatePp, canExecuteMaintenance, canManageInventory, canManagePo, canAccessPurchaseOrder, canPostOpname, normalizeRole, type UserRole, canRegisterMasterPart, canEditMasterPart, canManageUsers, canAccessPurchaseRequest, canAccessPurchasingProcess, canAccessStockOpname, canAccessSparepartSubTab } from '@/lib/roles';
 import PartEditModal, { type PartCategoryOption } from '@/components/PartEditModal';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
+import { parseUniversalQr } from '@/lib/qrParser';
 
 const DynamicModuleLoader = () => (
   <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-xs font-semibold text-slate-500 shadow-sm">
@@ -31,7 +21,14 @@ const DynamicModuleLoader = () => (
 );
 const PurchaseOrderPanel = dynamic(() => import('@/components/PurchaseOrderPanel'), { loading: DynamicModuleLoader });
 
-export type SparepartSubTab = 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'PO_DOC' | 'OPNAME';
+import { ConfirmDialog, ToastNotification } from '@/components/ui';
+import KatalogStokView from '@/components/sparepart/KatalogStokView';
+import MutasiStokView from '@/components/sparepart/MutasiStokView';
+import PurchaseRequestView from '@/components/sparepart/PurchaseRequestView';
+import ProsesPurchasingView from '@/components/sparepart/ProsesPurchasingView';
+import StokOpnameView from '@/components/sparepart/StokOpnameView';
+import type { SparepartSubTab } from '@/components/sparepart/SparepartUiKit';
+export type { SparepartSubTab };
 
 interface SparepartModuleProps {
   isSystemAdmin?: boolean;
@@ -266,21 +263,6 @@ const SERVICE_GROUPS: Array<{ code: string; label: string; examples: string }> =
   { code: 'SVC-TNA', label: 'Tenaga Ahli & Sewa Alat', examples: 'Kunjungan engineer maker, jasa teknisi, sewa crane/forklift' },
 ];
 
-const PO_STATUS_OPTIONS = [
-  'Siap Dibuat PO',
-  'PO Diajukan Direksi',
-  'In Order',
-  'Partial Received',
-  'Delivered',
-  'Cancelled',
-];
-
-const PO_MANUAL_STATUS_OPTIONS = [
-  'Siap Dibuat PO',
-  'PO Diajukan Direksi',
-  'In Order',
-  'Cancelled',
-];
 
 function createTxRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -292,53 +274,6 @@ function createTxRequestId(): string {
 function fmtDate(val?: string | null): string {
   if (!val) return '-';
   return String(val).slice(0, 10);
-}
-
-function fmtDateTime(val?: string | null): string {
-  if (!val) return '-';
-  try {
-    return new Intl.DateTimeFormat('id-ID', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-      timeZone: 'Asia/Jakarta',
-    }).format(new Date(val));
-  } catch {
-    return String(val).slice(0, 16);
-  }
-}
-
-function ppStatusMeta(status: string): { label: string; cls: string } {
-  switch (status) {
-    case 'MENUNGGU_CHECK_MGR':
-      return { label: 'Menunggu Check Mgr', cls: 'bg-amber-100 text-amber-800 border-amber-200' };
-    case 'MENUNGGU_APPROVE_PM':
-      return { label: 'Menunggu Approve Plant Mgr', cls: 'bg-sky-100 text-sky-800 border-sky-200' };
-    case 'APPROVED_PLANT_MGR':
-      return { label: 'Approved Plant Mgr', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
-    case 'REJECTED':
-      return { label: 'Ditolak / Revisi', cls: 'bg-rose-100 text-rose-800 border-rose-200' };
-    default:
-      return { label: status, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
-  }
-}
-
-function poStatusCls(status: string): string {
-  switch (status) {
-    case 'Siap Dibuat PO':
-      return 'bg-amber-100 text-amber-800 border-amber-200';
-    case 'PO Diajukan Direksi':
-      return 'bg-indigo-100 text-indigo-800 border-indigo-200';
-    case 'In Order':
-      return 'bg-sky-100 text-sky-800 border-sky-200';
-    case 'Partial Received':
-      return 'bg-orange-100 text-orange-800 border-orange-200';
-    case 'Delivered':
-      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-    case 'Cancelled':
-      return 'bg-rose-100 text-rose-800 border-rose-200';
-    default:
-      return 'bg-slate-100 text-slate-700 border-slate-200';
-  }
 }
 
 function formatPoStatusLabel(status: string): string {
@@ -377,8 +312,13 @@ export default function SparepartModule({
   const allowApprovePr = canApprovePp(role);
   const allowManagePo = canManagePo(role);
   const allowPostOp = canPostOpname(role);
+  const allowPrTab = canAccessPurchaseRequest(role, isSystemAdmin);
+  const allowPoTab = canAccessPurchasingProcess(role, isSystemAdmin);
+  const allowPoDoc = canAccessPurchaseOrder(role, isSystemAdmin);
+  const allowOpnameTab = canAccessStockOpname(role, isSystemAdmin);
 
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Summary & meta
@@ -400,6 +340,7 @@ export default function SparepartModule({
   const [partTotalPages, setPartTotalPages] = useState(1);
   const [partTotal, setPartTotal] = useState(0);
   const [showNewPart, setShowNewPart] = useState(false);
+  const [instantQr, setInstantQr] = useState<{ heading: string; items: InstantQrItem[] } | null>(null);
   const [partExportingTpl, setPartExportingTpl] = useState(false);
   const [showPartImportModal, setShowPartImportModal] = useState(false);
   const [partImportFile, setPartImportFile] = useState<File | null>(null);
@@ -508,12 +449,11 @@ export default function SparepartModule({
   const [txPage, setTxPage] = useState(1);
   const [txTotalPages, setTxTotalPages] = useState(1);
   const [showTxForm, setShowTxForm] = useState(false);
-  const [txFabMenuOpen, setTxFabMenuOpen] = useState(false);
-  const [poDocFormOpen, setPoDocFormOpen] = useState(false);
-  const [poCreateTrigger, setPoCreateTrigger] = useState(0);
+  const [selectedDetailPart, setSelectedDetailPart] = useState<PartRow | null>(null);
+  const [selectedTxPartStock, setSelectedTxPartStock] = useState<number | null>(null);
+  const [confirmTogglePart, setConfirmTogglePart] = useState<PartRow | null>(null);
 
   function openTxPopup(mode?: 'IN' | 'OUT') {
-    setTxFabMenuOpen(false);
     setNotice(null);
     if (mode === 'IN') {
       setTxForm((prev) => ({
@@ -533,10 +473,15 @@ export default function SparepartModule({
   }
 
   useEffect(() => {
-    setTxFabMenuOpen(false);
+    const timer = window.setTimeout(() => {
+      setNotice(null);
+      setScanNotice(null);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [activeTab]);
 
   const txFormRef = useRef<HTMLFormElement | null>(null);
+  const [dualScanOpen, setDualScanOpen] = useState(false);
   const [txForm, setTxForm] = useState({
     tx_type: allowInv ? 'IN' : 'OUT',
     item_id: '',
@@ -699,6 +644,7 @@ export default function SparepartModule({
     item_id: '',
     item_label: '',
     item_unit: '',
+    equipment: '',
     system_stock: 0,
     actual_stock: '',
     location: '',
@@ -900,12 +846,15 @@ export default function SparepartModule({
 
   // Muat data sesuai tab aktif
   useEffect(() => {
-    if (activeTab === 'KATALOG') void loadParts(false);
-    if (activeTab === 'TRANSAKSI') void loadTransactions();
-    if (activeTab === 'PR') void loadPr();
-    if (activeTab === 'PO') void loadPo();
-    if (activeTab === 'OPNAME') void loadOpname();
-  }, [activeTab, loadParts, loadTransactions, loadPr, loadPo, loadOpname]);
+    const timer = window.setTimeout(() => {
+      if (activeTab === 'KATALOG') void loadParts(false);
+      if (activeTab === 'TRANSAKSI') void loadTransactions();
+      if (activeTab === 'PR' && allowPrTab) void loadPr();
+      if (activeTab === 'PO' && allowPoTab) void loadPo();
+      if (activeTab === 'OPNAME' && allowOpnameTab) void loadOpname();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, allowPrTab, allowPoTab, allowOpnameTab, loadParts, loadTransactions, loadPr, loadPo, loadOpname]);
 
   // Pencarian cepat part untuk form Transaksi / PR / Opname
   async function searchPartsQuick(
@@ -1239,6 +1188,7 @@ export default function SparepartModule({
     setTxPoQuery('');
     setTxSearchPart('');
     setTxPartSuggestions([]);
+    setSelectedTxPartStock(Number(po.current_stock ?? 0));
     setTxPartUsages([]);
     setTxPoLookupNote(
       noteText ||
@@ -1379,6 +1329,7 @@ export default function SparepartModule({
       txPoBlockedRef.current = '';
     }
 
+    setSelectedTxPartStock(Number(part.current_stock ?? 0));
     setTxPartUsages(resolved.usages);
     if (effectiveType === 'IN') {
       setTxLinkedPo(null);
@@ -1419,11 +1370,11 @@ export default function SparepartModule({
     }
   }
 
-  const [portalReady, setPortalReady] = useState(false);
-  useEffect(() => {
-    setPortalReady(true);
-  }, []);
-  const scanRun = useScanRef(0);
+
+  const scanRun = useRef(0);
+  function bumpScanRun() {
+    scanRun.current += 1;
+  }
   const [scannerOpen, setScannerOpen] = useState(false);
 
   useEffect(() => {
@@ -1439,10 +1390,10 @@ export default function SparepartModule({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showTxForm, showNewPart, showNewPr, showPartImportModal, scannerOpen, busy, partImportBusy]);
-  const [scanNotice, setScanNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   async function handleScannedPartCode(rawText: string) {
-    setShowTxForm(true);
+    const isTxTab = activeTab === 'TRANSAKSI';
+    if (isTxTab && typeof window !== 'undefined' && window.innerWidth >= 768) setShowTxForm(true);
     const ticket = ++scanRun.current;
     setScanNotice(null);
     setTxPartSuggestions([]);
@@ -1451,7 +1402,14 @@ export default function SparepartModule({
       item_id: '',
       item_label: ''
     }));
-    let candidate = rawText.trim();
+    const trimmedRaw = rawText.trim();
+    const parsedQr = parseUniversalQr(trimmedRaw);
+    let candidate =
+      parsedQr.valid &&
+      parsedQr.code &&
+      (/^SUQMA:/i.test(trimmedRaw) || parsedQr.type === 'PART' || parsedQr.type === 'EQUIPMENT')
+        ? parsedQr.code
+        : trimmedRaw;
     let scannedMachineCode = '';
 
     try {
@@ -1478,9 +1436,7 @@ export default function SparepartModule({
       scannedMachineCode = candidate.replace(/^(EQ|MESIN|MACHINE)[:=]/i, '').trim();
     }
 
-    if (activeTab !== 'TRANSAKSI') {
-      onChangeTab('TRANSAKSI');
-    }
+    // Pertahankan halaman aktif untuk contextual QR action
     const machineOnly = Boolean(
       scannedMachineCode &&
       /^(?:EQ[:=]|MESIN[:=]|MACHINE[:=]|https?:|[{])/i.test(candidate)
@@ -1513,6 +1469,40 @@ export default function SparepartModule({
         (p) => p.item_id.trim().toUpperCase() === candidate.toUpperCase()
       );
       if (exactPart && !machineOnly) {
+        if (activeTab === 'KATALOG') {
+          setSelectedDetailPart(exactPart);
+          setNotice({ type: 'ok', text: `QR terdeteksi: ${exactPart.item_id} — ${exactPart.descriptions}` });
+          return;
+        }
+        if (activeTab === 'PR') {
+          quickStartPr(exactPart);
+          setNotice({ type: 'ok', text: `${exactPart.item_id} ditambahkan ke draft PP.` });
+          return;
+        }
+        if (activeTab === 'PO') {
+          setPoQuery(exactPart.item_id);
+          setPoPage(1);
+          setNotice({ type: 'ok', text: `Menampilkan riwayat pengadaan untuk ${exactPart.item_id}.` });
+          return;
+        }
+        if (activeTab === 'OPNAME') {
+          if (exactPart.category.toUpperCase() === 'SERVICE') {
+            setNotice({ type: 'err', text: `${exactPart.item_id} adalah item Jasa (non-stok) dan tidak dihitung di Stok Opname.` });
+            return;
+          }
+          setOpForm((prev) => ({
+            ...prev,
+            item_id: exactPart.item_id,
+            item_label: `${exactPart.item_id} — ${exactPart.descriptions}`,
+            item_unit: exactPart.unit || 'pcs',
+            equipment: exactPart.equipment || 'GENERAL',
+            system_stock: Number(exactPart.current_stock ?? 0),
+            actual_stock: '',
+            location: exactPart.location || '',
+          }));
+          setNotice({ type: 'ok', text: `Part ${exactPart.item_id} dimuat ke form hitung fisik.` });
+          return;
+        }
         selectPartForTx(exactPart);
         if (scannedMachineCode) {
           const hitEq = equipOptions.find(
@@ -1687,38 +1677,6 @@ export default function SparepartModule({
 
   const selectedNewPartUnit = useMemo(() => findMasterUnit(newPartForm.unit), [newPartForm.unit]);
 
-  const newPartCategoryRows = useMemo(() => {
-    const catUpper = newPartForm.category.trim().toUpperCase();
-    return partCategories.filter(
-      (c) => String(c.category || '').trim().toUpperCase() === catUpper
-    );
-  }, [partCategories, newPartForm.category]);
-
-  const newPartCategoryTypes = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of newPartCategoryRows) {
-      const t = String(r.type_name || '').trim();
-      if (t) set.add(t);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [newPartCategoryRows]);
-
-  const newPartSubCategories = useMemo(() => {
-    const tUpper = newPartForm.type_name.trim().toUpperCase();
-    const scoped = tUpper
-      ? newPartCategoryRows.filter(
-          (r) => String(r.type_name || '').trim().toUpperCase() === tUpper
-        )
-      : newPartCategoryRows;
-    const sourceRows = scoped.length > 0 ? scoped : newPartCategoryRows;
-    const set = new Set<string>();
-    for (const r of sourceRows) {
-      const sc = String(r.sub_category || '').trim();
-      if (sc) set.add(sc);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [newPartCategoryRows, newPartForm.type_name]);
-
     const selectedServiceGroup = useMemo(
     () => SERVICE_GROUPS.find((g) => g.label === newPartForm.sub_category) || null,
     [newPartForm.sub_category]
@@ -1764,12 +1722,8 @@ export default function SparepartModule({
     }));
   }
 
-  async function handleTogglePartActive(part: PartRow) {
+  async function executeTogglePartActive(part: PartRow) {
     const nextAktif = part.aktif === false;
-    const msg = nextAktif
-      ? `Aktifkan kembali item ${part.item_id} (${part.descriptions})?`
-      : `Nonaktifkan item ${part.item_id} (${part.descriptions})? Item tidak dihapus agar histori transaksi tetap terjaga.`;
-    if (!window.confirm(msg)) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -1784,11 +1738,13 @@ export default function SparepartModule({
         return;
       }
       setNotice({ type: 'ok', text: d.message || 'Status item diperbarui.' });
+      setConfirmTogglePart(null);
       await loadParts(false);
     } finally {
       setBusy(false);
     }
   }
+
 
   async function handleSaveNewPart(e: React.FormEvent) {
     e.preventDefault();
@@ -1833,6 +1789,24 @@ export default function SparepartModule({
       }
       setNotice({ type: 'ok', text: `Item ${d.part?.item_id} berhasil ditambahkan ke katalog.` });
       setShowNewPart(false);
+      const createdPartObj = ((d as Record<string, unknown>)?.part || d || {}) as Record<string, unknown>;
+      const formRec = newPartForm as unknown as Record<string, unknown>;
+      const createdQrId = String(createdPartObj.item_id || formRec.item_id || '').trim().toUpperCase();
+      if (createdQrId) {
+        setInstantQr({
+          heading: `QR Code Sparepart Baru (${createdQrId})`,
+          items: [
+            {
+              badgeLabel: 'QR Sparepart',
+              code: createdQrId,
+              title: String(createdPartObj.descriptions || formRec.descriptions || createdQrId).trim(),
+              subtitle: String(createdPartObj.category || formRec.category || 'SPAREPART').trim(),
+              location: String(createdPartObj.location || formRec.location || '').trim(),
+              qrPayload: createdQrId,
+            },
+          ],
+        });
+      }
       setNewPartUsages([]);
       setNewPartForm({
         item_id: '',
@@ -1950,6 +1924,10 @@ export default function SparepartModule({
 
   async function handleSubmitTx(e: React.FormEvent) {
     e.preventDefault();
+    await submitTxCore();
+  }
+
+  async function submitTxCore() {
     if (txSubmittingRef.current) return;
     if (!txForm.item_id) {
       setNotice({ type: 'err', text: 'Pilih sparepart terlebih dahulu.' });
@@ -2043,6 +2021,7 @@ export default function SparepartModule({
         remark: '',
         id_monitoring: '',
       }));
+      setSelectedTxPartStock(null);
       setTxPartUsages([]);
       await Promise.all([
         loadTransactions(),
@@ -2105,20 +2084,11 @@ export default function SparepartModule({
 
   async function handlePrAction(
     action: 'CHECK_MGR' | 'APPROVE_PM' | 'REJECT' | 'RESUBMIT',
-    target: { id_pp?: number; pp_no?: string }
+    target: { id_pp?: number; pp_no?: string },
+    rejectionReason?: string
   ) {
-    let rejection_reason: string | undefined;
-    if (action === 'REJECT') {
-      const input = window.prompt('Masukkan alasan penolakan / catatan revisi PP:');
-      if (!input || !input.trim()) return;
-      rejection_reason = input.trim();
-    } else if (action === 'APPROVE_PM') {
-      const label = target.pp_no ? `seluruh item pada PP ${target.pp_no}` : `item PP #${target.id_pp}`;
-      if (!window.confirm(`Setujui ${label}? Setelah disetujui Plant Manager, item otomatis masuk ke antrean Purchasing (Siap Dibuat PO).`)) {
-        return;
-      }
-    }
-
+    const rejection_reason = action === 'REJECT' ? String(rejectionReason || '').trim() : undefined;
+    if (action === 'REJECT' && !rejection_reason) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -2138,6 +2108,7 @@ export default function SparepartModule({
       setBusy(false);
     }
   }
+
 
   function openEditPo(po: PoRow) {
     setEditingPo(po);
@@ -2184,9 +2155,8 @@ export default function SparepartModule({
     }
   }
 
-  async function handleSubmitOpname(e: React.FormEvent) {
-    e.preventDefault();
-    if (!opForm.item_id || opForm.actual_stock === '') {
+  async function submitOpnameCore(andScanNext = false) {
+    if (!opForm.item_id || opForm.actual_stock.trim() === '') {
       setNotice({ type: 'err', text: 'Pilih item dan isi stok fisik aktual.' });
       return;
     }
@@ -2201,6 +2171,8 @@ export default function SparepartModule({
           actual_stock: opForm.actual_stock,
           location: opForm.location || undefined,
           physical_condition: opForm.physical_condition,
+          checked_by: opForm.checked_by || undefined,
+          captured_at: opForm.captured_at || undefined,
           remark: opForm.remark || undefined,
         }),
       });
@@ -2209,24 +2181,31 @@ export default function SparepartModule({
         setNotice({ type: 'err', text: d.error || 'Gagal menyimpan draf Stock Opname.' });
         return;
       }
-      setNotice({ type: 'ok', text: d.message || 'Draf Stock Opname tersimpan.' });
+      setNotice({ type: 'ok', text: d.message || 'Draf stok opname berhasil disimpan.' });
       setOpForm({
         item_id: '',
         item_label: '',
-    item_unit: '',
+        item_unit: '',
+        equipment: '',
         system_stock: 0,
         actual_stock: '',
         location: '',
         physical_condition: 'Good',
-    checked_by: userName,
+        checked_by: userName,
         captured_at: '',
-    remark: '',
+        remark: '',
       });
       await loadOpname();
+      if (andScanNext) {
+        setScanNotice(null);
+        scanRun.current++;
+        setScannerOpen(true);
+      }
     } finally {
       setBusy(false);
     }
   }
+
 
   async function handleImportOpnameExcel(e: React.FormEvent) {
     e.preventDefault();
@@ -2278,16 +2257,6 @@ export default function SparepartModule({
   }
 
   async function handleBulkOpnameAction(action: 'POST_ALL_DRAFT' | 'CANCEL_ALL_DRAFT', batchId?: string) {
-    const msg =
-      action === 'POST_ALL_DRAFT'
-        ? batchId
-          ? `Posting semua draf pada batch ${batchId} ke saldo stok resmi?`
-          : 'Posting SEMUA draf Stock Opname (DRAFT) ke saldo stok resmi?'
-        : batchId
-          ? `Batalkan semua draf pada batch ${batchId}?`
-          : 'Batalkan SEMUA draf Stock Opname yang berstatus DRAFT?';
-    if (!window.confirm(msg)) return;
-
     setBusy(true);
     setNotice(null);
     try {
@@ -2312,12 +2281,6 @@ export default function SparepartModule({
   }
 
   async function handleOpnameAction(auditId: string, action: 'POST' | 'CANCEL') {
-    if (
-      action === 'POST' &&
-      !window.confirm('Posting penyesuaian Stock Opname ini? Saldo stok pada katalog akan langsung diubah sesuai hitungan fisik.')
-    ) {
-      return;
-    }
     setBusy(true);
     setNotice(null);
     try {
@@ -2338,284 +2301,321 @@ export default function SparepartModule({
     }
   }
 
-  // Kelompokkan PR berdasarkan pp_no agar bisa Check/Approve 1 nomor PP sekaligus
-  const prGroups = useMemo(() => {
-    const map = new Map<string, PrRow[]>();
-    for (const row of prList) {
-      const arr = map.get(row.pp_no) || [];
-      arr.push(row);
-      map.set(row.pp_no, arr);
-    }
-    return Array.from(map.entries());
-  }, [prList]);
 
-  const allowPoDoc = canAccessPurchaseOrder(role, isSystemAdmin);
 
   useEffect(() => {
-    if (activeTab === 'PO_DOC' && !allowPoDoc) {
-      onChangeTab('PO');
+    if (!canAccessSparepartSubTab(activeTab, role, isSystemAdmin)) {
+      onChangeTab(activeTab === 'PO_DOC' && allowPoTab ? 'PO' : 'KATALOG');
     }
-  }, [activeTab, allowPoDoc, onChangeTab]);
+  }, [activeTab, role, isSystemAdmin, allowPoTab, onChangeTab]);
 
-  const tabs: Array<{ key: SparepartSubTab; label: string; badge?: number }> = [
-    { key: 'KATALOG', label: 'Katalog & Stok' },
-    { key: 'TRANSAKSI', label: 'Masuk / Keluar' },
-    {
-      key: 'PR',
-      label: 'Purchase Request (PP)',
-      badge:
-        role === 'PLANT_MANAGER'
-          ? summary.menunggu_approve_pm
-          : role === 'MGR_MAINTENANCE'
-            ? summary.menunggu_check_mgr
-            : (summary.menunggu_check_mgr || 0) + (summary.menunggu_approve_pm || 0),
-    },
-    { key: 'PO', label: 'Proses Purchasing', badge: summary.siap_po },
-    ...(allowPoDoc ? [{ key: 'PO_DOC' as SparepartSubTab, label: 'Purchase Order' }] : []),
-    { key: 'OPNAME', label: 'Stock Opname' },
-  ];
 
   return (
-    <div className="space-y-4 pb-28">
-      {/* Header Modul */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
-            Sparepart &amp; Procurement Control
-          </h1>
-          <p className="text-xs text-slate-600">
-            Alur PP Digital: Staff/Supervisor → Check Manager Maintenance → Approve Plant Manager → Otomatis ke Purchasing ({getRoleLabel(role)})
-          </p>
-        </div>
-      </div>
-
-      {/* 4 Kartu KPI */}
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        <button
-          type="button"
-          onClick={() => {
-            setPartStatus('ALL');
+    <div className="space-y-4 pb-8">
+      {/* MODUL 1: KATALOG & STOK */}
+      {activeTab === 'KATALOG' && (
+        <KatalogStokView
+          parts={parts}
+          summary={summary}
+          loading={partsLoading}
+          busy={busy}
+          partQuery={partQuery}
+          onChangeQuery={(q) => {
+            setPartQuery(q);
             setPartPage(1);
-            onChangeTab('KATALOG');
           }}
-          className="rounded-xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-sky-300"
-        >
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total Item Aktif</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{summary.total_items ?? '-'}</p>
-          <p className="mt-0.5 text-[11px] text-slate-500">Kritis: {summary.critical_items ?? 0} item</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setPartStatus('LOW');
+          partCat={partCat}
+          onChangeCat={(c) => {
+            setPartCat(c);
             setPartPage(1);
-            onChangeTab('KATALOG');
           }}
-          className="rounded-xl border border-amber-200 bg-white p-3.5 text-left shadow-sm transition hover:border-amber-400"
-        >
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">Stok Menipis / Habis</p>
-          <p className="mt-1 text-2xl font-bold text-amber-700">{summary.low_stock ?? '-'}</p>
-          <p className="mt-0.5 text-[11px] text-rose-600">Stok 0: {summary.out_of_stock ?? 0} item</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setPrFilterStatus(
-              role === 'PLANT_MANAGER'
-                ? 'MENUNGGU_APPROVE_PM'
-                : role === 'MGR_MAINTENANCE'
-                  ? 'MENUNGGU_CHECK_MGR'
-                  : 'ALL'
-            );
-            setPrPage(1);
-            onChangeTab('PR');
+          partStatus={partStatus}
+          onChangeStatus={(s) => {
+            setPartStatus(s);
+            setPartPage(1);
           }}
-          className="rounded-xl border border-sky-200 bg-white p-3.5 text-left shadow-sm transition hover:border-sky-400"
-        >
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">Antrean Approval PP</p>
-          <p className="mt-1 text-2xl font-bold text-sky-700">
-            {(summary.menunggu_check_mgr ?? 0) + (summary.menunggu_approve_pm ?? 0)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-600">
-            Check Mgr: {summary.menunggu_check_mgr ?? 0} • Plant Mgr: {summary.menunggu_approve_pm ?? 0}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setPoFilterStatus('Siap Dibuat PO');
-            setPoPage(1);
-            onChangeTab('PO');
+          partEquip={partEquip}
+          onChangeEquip={(e) => {
+            setPartEquip(e);
+            setPartPage(1);
           }}
-          className="rounded-xl border border-emerald-200 bg-white p-3.5 text-left shadow-sm transition hover:border-emerald-400"
-        >
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Siap Dibuat PO</p>
-          <p className="mt-1 text-2xl font-bold text-emerald-700">{summary.siap_po ?? '-'}</p>
-          <p className="mt-0.5 text-[11px] text-slate-600">Dalam proses PO: {summary.dalam_proses_po ?? 0}</p>
-        </button>
-      </div>
-
-      {/* Tab Navigasi Sub-Modul */}
-      <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
-        {tabs.map((t) => {
-          const active = activeTab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => onChangeTab(t.key)}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                active
-                  ? 'bg-sky-600 text-white shadow-sm'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <span>{t.label}</span>
-              {typeof t.badge === 'number' && t.badge > 0 && (
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                    active ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-700'
-                  }`}
-                >
-                  {t.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Notifikasi Aksi */}
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium ${
-            notice.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-rose-200 bg-rose-50 text-rose-900'
-          }`}
-        >
-          <span>{notice.text}</span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="rounded px-2 py-0.5 font-bold hover:bg-black/5"
-          >
-            ✕
-          </button>
-        </div>
+          showInactive={showInactive}
+          onChangeShowInactive={(v) => {
+            setShowInactive(v);
+            setPartPage(1);
+          }}
+          equipOptions={equipOptions}
+          page={partPage}
+          totalPages={partTotalPages}
+          totalItems={partTotal}
+          onPageChange={setPartPage}
+          allowInv={allowInv}
+          allowOut={allowOut}
+          allowCreatePr={allowCreatePr}
+          allowEditPart={allowEditPart}
+          allowRegisterPart={allowRegisterPart}
+          allowPartExcelAdmin={allowPartExcelAdmin}
+          allowPoTab={allowPoTab}
+          onOpenImportExcel={() => {
+            setNotice(null);
+            setPartImportReport(null);
+            setPartImportFile(null);
+            if (partImportFileRef.current) partImportFileRef.current.value = '';
+            setShowPartImportModal(true);
+          }}
+          onOpenAddPart={() => {
+            setNotice(null);
+            setShowNewPart(true);
+            void fetchNextItemId(newPartForm.category || 'MECHANICAL');
+          }}
+          onOpenEditPart={(p) => setEditingPart(p)}
+          onTogglePartActive={(p) => setConfirmTogglePart(p)}
+          onQuickTx={(p, type) => {
+            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+              selectPartForTx(p, type);
+              onChangeTab('TRANSAKSI');
+            } else {
+              quickStartTx(p, type);
+            }
+          }}
+          onQuickPr={quickStartPr}
+          onOpenScanner={() => {
+            setScanNotice(null);
+            bumpScanRun();
+            setScannerOpen(true);
+          }}
+          selectedDetailPart={selectedDetailPart}
+          onSelectDetailPart={setSelectedDetailPart}
+        />
       )}
 
-      {/* ===================================================================== */}
-      {/* TAB 1: KATALOG & STOK                                                 */}
-      {/* ===================================================================== */}
-      {activeTab === 'KATALOG' && (
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-1 flex-wrap gap-2">
-              <input
-                type="text"
-                value={partQuery}
-                onChange={(e) => {
-                  setPartQuery(e.target.value);
-                  setPartPage(1);
-                }}
-                placeholder="Cari Item ID, deskripsi, mesin, atau lokasi rak..."
-                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-sky-500 focus:outline-none"
-              />
-              <select
-                value={partCat}
-                onChange={(e) => {
-                  setPartCat(e.target.value);
-                  setPartPage(1);
-                }}
-                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-              >
-                <option value="ALL">Semua Kategori</option>
-                <option value="MECHANICAL">MECHANICAL</option>
-                <option value="ELECTRICAL">ELECTRICAL</option>
-                <option value="CONSUMABLE">CONSUMABLE</option>
-                <option value="SERVICE">JASA / SERVICE</option>
-              </select>
-              <select
-                value={partStatus}
-                onChange={(e) => {
-                  setPartStatus(e.target.value);
-                  setPartPage(1);
-                }}
-                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-              >
-                <option value="ALL">Semua Status Stok</option>
-                <option value="CRITICAL">Sparepart Kritis</option>
-                <option value="LOW">Stok &le; Minimum</option>
-                <option value="OUT">Stok Habis (0)</option>
-              </select>
-              <select
-                value={partEquip}
-                onChange={(e) => {
-                  setPartEquip(e.target.value);
-                  setPartPage(1);
-                }}
-                className="max-w-56 rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-              >
-                <option value="ALL">Semua Mesin</option>
-                <option value="SMP-GEN">GENERAL (Umum)</option>
-                {equipOptions.map((eq) => (
-                  <option key={`cat-eq-${eq.kode_equipment}`} value={eq.kode_equipment}>
-                    {eq.equipment} ({eq.kode_equipment})
-                  </option>
-                ))}
-              </select>
-            </div>
-            {allowEditPart && (
-                <label className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={showInactive}
-                    onChange={(e) => {
-                      setShowInactive(e.target.checked);
-                      setPartPage(1);
-                    }}
-                  />
-                  Nonaktif
-                </label>
-              )}
-              {allowPartExcelAdmin && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="btn-import-part-excel"
-                    onClick={() => {
-                      setNotice(null);
-                      setPartImportReport(null);
-                      setPartImportFile(null);
-                      if (partImportFileRef.current) partImportFileRef.current.value = '';
-                      setShowPartImportModal(true);
-                    }}
-                    className="rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
-                  >
-                    Import Excel
-                  </button>
-                </>
-              )}
-              {allowRegisterPart && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showNewPart;
-                  setShowNewPart(next);
-                  if (next) void fetchNextItemId(newPartForm.category);
-                }}
-                className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
-              >
-                {showNewPart ? 'Tutup Form' : '+ Tambah Part Baru'}
-              </button>
-            )}
-          </div>
+      {/* MODUL 2: BARANG MASUK & KELUAR */}
+      {activeTab === 'TRANSAKSI' && (
+        <MutasiStokView
+          txList={txList}
+          loading={txLoading}
+          busy={busy}
+          txQuery={txQuery}
+          onChangeQuery={(q) => {
+            setTxQuery(q);
+            setTxPage(1);
+          }}
+          txFilterType={txFilterType}
+          onChangeFilterType={(t) => {
+            setTxFilterType(t);
+            setTxPage(1);
+          }}
+          page={txPage}
+          totalPages={txTotalPages}
+          onPageChange={setTxPage}
+          equipOptions={equipOptions}
+          teknisiOptions={teknisiOptions}
+          allowInv={allowInv}
+          allowOut={allowOut}
+          onOpenTxModal={(mode) => openTxPopup(mode)}
+          onOpenDualScan={() => setDualScanOpen(true)}
+          onOpenScanner={() => {
+            setScanNotice(null);
+            bumpScanRun();
+            setScannerOpen(true);
+          }}
+          txForm={txForm}
+          onPatchTxForm={(patch) => {
+            if (patch.tx_type === 'OUT') {
+              setTxLinkedPo(null);
+              setTxPoCandidates([]);
+              setTxPoGroupItems([]);
+              setTxPoLookupNote('');
+            }
+            setTxForm((prev) => ({ ...prev, ...patch }));
+            if (patch.tx_type === 'IN' && txForm.item_id && !txForm.id_monitoring) {
+              void lookupReceivablePosForItem(txForm.item_id, txForm.location);
+            }
+          }}
+          txSearchPart={txSearchPart}
+          onSearchPartChange={(val) => {
+            bumpScanRun();
+            setTxSearchPart(val);
+            void searchPartsQuick(val, setTxPartSuggestions);
+          }}
+          txPartSuggestions={txPartSuggestions}
+          onSelectPart={(p, forcedType) => selectPartForTx(p, forcedType)}
+          selectedPartStock={selectedTxPartStock}
+          txLinkedPo={txLinkedPo}
+          onUnlinkPo={() => unlinkPoFromTx(false)}
+          onConfirmSubmitMobileTx={submitTxCore}
+        />
+      )}
 
-          {showNewPart && allowInv && (
+      {/* MODUL 3: PURCHASE REQUEST (PP) */}
+      {activeTab === 'PR' && allowPrTab && (
+        <PurchaseRequestView
+          prList={prList}
+          prCounts={prCounts}
+          loading={prLoading}
+          busy={busy}
+          prQuery={prQuery}
+          onChangeQuery={(q) => {
+            setPrQuery(q);
+            setPrPage(1);
+          }}
+          prFilterStatus={prFilterStatus}
+          onChangeFilterStatus={(st) => {
+            setPrFilterStatus(st);
+            setPrPage(1);
+          }}
+          page={prPage}
+          totalPages={prTotalPages}
+          onPageChange={setPrPage}
+          isPurchasingRole={role === 'PURCHASING'}
+          allowCreatePr={allowCreatePr}
+          allowCheckPr={allowCheckPr}
+          allowApprovePr={allowApprovePr}
+          onOpenNewPr={() => {
+            setNotice(null);
+            setShowNewPr(true);
+          }}
+          onOpenScanner={() => {
+            setScanNotice(null);
+            bumpScanRun();
+            setScannerOpen(true);
+          }}
+          onExecutePrAction={handlePrAction}
+        />
+      )}
+
+      {/* MODUL 4: PROSES PURCHASING */}
+      {activeTab === 'PO' && allowPoTab && (
+        <ProsesPurchasingView
+          poList={poList}
+          poCounts={poCounts}
+          loading={poLoading}
+          exporting={poExporting}
+          poQuery={poQuery}
+          onChangeQuery={(q) => {
+            setPoQuery(q);
+            setPoPage(1);
+          }}
+          poFilterStatus={poFilterStatus}
+          onChangeFilterStatus={(st) => {
+            setPoFilterStatus(st);
+            setPoPage(1);
+          }}
+          page={poPage}
+          totalPages={poTotalPages}
+          onPageChange={setPoPage}
+          allowManagePo={allowManagePo}
+          allowInv={allowInv}
+          onExportExcel={() => void handleExportPoExcel()}
+          onEditPo={openEditPo}
+          onReceivePo={(po) => {
+            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+              applyPoToTxForm(po);
+              onChangeTab('TRANSAKSI');
+            } else {
+              quickReceiveFromPo(po);
+            }
+          }}
+        />
+      )}
+
+      {/* MODUL 5: PURCHASE ORDER (PO) */}
+      {activeTab === 'PO_DOC' && allowPoDoc && (
+        <PurchaseOrderPanel
+          isSystemAdmin={isSystemAdmin}
+          userName={userName}
+          userRole={role}
+          onPoChanged={() => {
+            void loadParts(false);
+            void loadPo();
+          }}
+        />
+      )}
+
+      {/* MODUL 6: STOK OPNAME */}
+      {activeTab === 'OPNAME' && allowOpnameTab && (
+        <StokOpnameView
+          opList={opList}
+          loading={opLoading}
+          busy={busy}
+          opQuery={opQuery}
+          onChangeQuery={setOpQuery}
+          opFilterStatus={opFilterStatus}
+          onChangeFilterStatus={setOpFilterStatus}
+          opCatFilter={opCatFilter}
+          onChangeCatFilter={(nextCat) => {
+            setOpCatFilter(nextCat);
+            if (opSearchPart.trim().length >= 2) {
+              void searchPartsQuick(opSearchPart, setOpPartSuggestions, nextCat);
+            }
+          }}
+          opSearchPart={opSearchPart}
+          onChangeSearchPart={(val) => {
+            setOpSearchPart(val);
+            void searchPartsQuick(val, setOpPartSuggestions, opCatFilter);
+          }}
+          opPartSuggestions={opPartSuggestions}
+          onSelectPart={(s) => {
+            setOpForm((f) => ({
+              ...f,
+              item_id: s.item_id,
+              item_label: `${s.item_id} — ${s.descriptions}`,
+              item_unit: s.unit || 'pcs',
+              equipment: s.equipment || 'GENERAL',
+              system_stock: Number(s.current_stock ?? 0),
+              actual_stock: '',
+              location: s.location || '',
+            }));
+            setOpSearchPart('');
+            setOpPartSuggestions([]);
+          }}
+          opForm={opForm}
+          onPatchOpForm={(patch) => setOpForm((prev) => ({ ...prev, ...patch }))}
+          onResetOpForm={() => {
+            setOpForm({
+              item_id: '',
+              item_label: '',
+              item_unit: '',
+              equipment: '',
+              system_stock: 0,
+              actual_stock: '',
+              location: '',
+              physical_condition: 'Good',
+              checked_by: userName,
+              captured_at: '',
+              remark: '',
+            });
+            setOpSearchPart('');
+            setOpPartSuggestions([]);
+          }}
+          onSubmitOpname={submitOpnameCore}
+          teknisiOptions={teknisiOptions}
+          allowInv={allowInv}
+          allowPostOp={allowPostOp}
+          onOpenScanner={() => {
+            setScanNotice(null);
+            bumpScanRun();
+            setScannerOpen(true);
+          }}
+          onSingleOpnameAction={handleOpnameAction}
+          onBulkOpnameAction={handleBulkOpnameAction}
+          opImportCat={opImportCat}
+          onChangeImportCat={setOpImportCat}
+          opImportCheckedBy={opImportCheckedBy}
+          onChangeImportCheckedBy={setOpImportCheckedBy}
+          opImportFile={opImportFile}
+          onChangeImportFile={setOpImportFile}
+          opImportBusy={opImportBusy}
+          opImportReport={opImportReport}
+          opFileInputRef={opFileInputRef}
+          onSubmitImportExcel={handleImportOpnameExcel}
+        />
+      )}
+
+      {/* ================================================================= */}
+      {/* PRESERVED EXISTING MODALS & DIALOGS                               */}
+      {/* ================================================================= */}
+      {showNewPart && allowRegisterPart && (
             <div
               data-testid="newpart-popup-backdrop"
               onClick={(e) => {
@@ -2970,202 +2970,7 @@ export default function SparepartModule({
             </div>
           )}
 
-          <div className="text-[11px] text-slate-500">
-            Menampilkan {parts.length} dari {partTotal} item (Halaman {partPage} / {partTotalPages})
-          </div>
-
-          {partsLoading ? (
-            <p className="py-8 text-center text-xs text-slate-500">Memuat katalog sparepart...</p>
-          ) : parts.length === 0 ? (
-            <p className="py-8 text-center text-xs text-slate-500">Tidak ada item yang cocok dengan filter.</p>
-          ) : (
-            <div className="space-y-2">
-              {parts.map((p) => {
-                const isService = p.category.toUpperCase() === 'SERVICE';
-                const isInactive = p.aktif === false;
-                const isLow = !isService && !isInactive && p.min_stock > 0 && p.current_stock <= p.min_stock;
-                return (
-                  <div
-                    key={p.item_id}
-                    className={`rounded-xl border p-3 ${
-                      isInactive
-                        ? 'border-slate-300 bg-slate-100/80 opacity-75'
-                        : isService
-                          ? 'border-indigo-200 bg-indigo-50/30'
-                          : isLow
-                            ? 'border-amber-300 bg-amber-50/40'
-                            : 'border-slate-200 bg-slate-50/40'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
-                            {p.item_id}
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                              isService
-                                ? 'bg-indigo-100 text-indigo-800'
-                                : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {isService ? 'JASA / SERVICE' : p.category}
-                          </span>
-                          {isInactive && (
-                            <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
-                              NONAKTIF
-                            </span>
-                          )}
-                          {!isService && p.is_critical && (
-                            <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                              KRITIS ({p.lead_time_days}h • {p.local_import})
-                            </span>
-                          )}
-                          {isLow && (
-                            <span className="rounded bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                              REORDER NEEDED
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-sm font-semibold text-slate-900">{p.descriptions}</p>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
-                          Mesin: <strong>{p.equipment || 'GENERAL'}</strong>
-                          {p.sub_equipment && (!p.usages || p.usages.length <= 1) ? ` → ${p.sub_equipment}` : ''}
-                          {p.location ? ` • ${isService ? 'Area/Vendor' : 'Rak'}: ${p.location}` : ''}
-                          {p.sub_category ? ` • ${isService ? 'Kelompok' : 'Sub'}: ${p.sub_category}` : ''}
-                        </p>
-                        {p.usages && p.usages.length > 1 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {p.usages.map((u, uIdx) => (
-                              <span
-                                key={`${p.item_id}-${u.kode_equipment}-${u.kode_sub_equipment || uIdx}`}
-                                className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900"
-                              >
-                                {u.equipment}{u.sub_equipment ? ` • ${u.sub_equipment}` : ''}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-col items-end gap-1.5">
-                        {isService ? (
-                          <div className="text-right">
-                            <span className="rounded bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
-                              NON-STOK
-                            </span>
-                            <div className="mt-0.5 text-[10px] text-slate-500">
-                              Satuan: {p.unit} • BAST
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="text-right">
-                            <span
-                              className={`text-lg font-extrabold ${
-                                p.current_stock <= 0
-                                  ? 'text-rose-600'
-                                  : isLow
-                                    ? 'text-amber-700'
-                                    : 'text-emerald-700'
-                              }`}
-                            >
-                              {p.current_stock}
-                            </span>{' '}
-                            <span className="text-xs font-medium text-slate-600">{p.unit}</span>
-                            <div className="text-[10px] text-slate-500">Min: {p.min_stock}</div>
-                          </div>
-                        )}
-                        <div className="flex flex-wrap justify-end gap-1">
-                          {allowEditPart && (
-                            <button
-                              type="button"
-                              onClick={() => setEditingPart(p)}
-                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
-                            >
-                              Edit
-                            </button>
-                          )}
-                          {allowEditPart && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleTogglePartActive(p)}
-                              className={`rounded-md px-2 py-1 text-[11px] font-bold ${
-                                isInactive
-                                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                  : 'bg-slate-200 text-slate-700 hover:bg-rose-100 hover:text-rose-800'
-                              }`}
-                            >
-                              {isInactive ? 'Aktifkan' : 'Nonaktifkan'}
-                            </button>
-                          )}
-                          {!isInactive && !isService && allowOut && (
-                            <button
-                              type="button"
-                              onClick={() => quickStartTx(p, 'OUT')}
-                              className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
-                            >
-                              Keluar
-                            </button>
-                          )}
-                          {!isInactive && !isService && allowInv && (
-                            <button
-                              type="button"
-                              onClick={() => quickStartTx(p, 'IN')}
-                              className="rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
-                            >
-                              Masuk
-                            </button>
-                          )}
-                          {!isInactive && allowCreatePr && (
-                            <button
-                              type="button"
-                              onClick={() => quickStartPr(p)}
-                              className={`rounded-md px-2 py-1 text-[11px] font-bold text-white ${
-                                isService ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-sky-600 hover:bg-sky-700'
-                              }`}
-                            >
-                              {isService ? '+ PP Jasa' : '+ PP'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-2 text-xs">
-            <button
-              type="button"
-              disabled={partPage <= 1}
-              onClick={() => setPartPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-            >
-              ← Sebelumnya
-            </button>
-            <span className="text-slate-600">Hal {partPage} / {partTotalPages}</span>
-            <button
-              type="button"
-              disabled={partPage >= partTotalPages}
-              onClick={() => setPartPage((p) => Math.min(partTotalPages, p + 1))}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-            >
-              Berikutnya →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 2: BARANG MASUK & KELUAR                                          */}
-      {/* ===================================================================== */}
-      {activeTab === 'TRANSAKSI' && (
-        <div className="space-y-4">
-          {showTxForm && (allowInv || allowOut) && (
+      {showTxForm && (allowInv || allowOut) && (
             <div
               data-testid="tx-popup-backdrop"
               style={{ display: scannerOpen ? 'none' : undefined }}
@@ -3216,7 +3021,22 @@ export default function SparepartModule({
                     </button>
                   </div>
                 )}
-            <form ref={txFormRef}
+            {allowOut && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5">
+              <div>
+                <p className="text-xs font-bold text-[#0F172A]">Dual-Scan Pengeluaran Material (QR Part → QR Mesin)</p>
+                <p className="text-[11px] text-[#475569]">Validasi stok, mesin tujuan & SPK dengan konfirmasi sebelum potong stok.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDualScanOpen(true)}
+                className="min-h-[36px] shrink-0 rounded-lg bg-[#0369A1] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#075985]"
+              >
+                Dual-Scan OUT (QR)
+              </button>
+            </div>
+          )}
+          <form ref={txFormRef}
               onSubmit={handleSubmitTx}
               className="space-y-3 bg-white p-4"
             >
@@ -3228,7 +3048,7 @@ export default function SparepartModule({
                     data-testid="btn-scan-header"
                     onClick={() => {
                       setScanNotice(null);
-                      scanRun.current++;
+                      bumpScanRun();
                       setScannerOpen(true);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-sky-700 active:scale-95"
@@ -3477,7 +3297,7 @@ export default function SparepartModule({
                   type="text"
                   value={txSearchPart}
                   onChange={(e) => {
-                    scanRun.current++;
+                    bumpScanRun();
                     setTxSearchPart(e.target.value);
                     void searchPartsQuick(e.target.value, setTxPartSuggestions);
                   }}
@@ -3489,7 +3309,7 @@ export default function SparepartModule({
                     data-testid="btn-scan-tx"
                     onClick={() => {
                       setScanNotice(null);
-                      scanRun.current++;
+                      bumpScanRun();
                       setScannerOpen(true);
                     }}
                     className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
@@ -4006,166 +3826,7 @@ export default function SparepartModule({
             </div>
           )}
 
-          {/* Riwayat Mutasi */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={txQuery}
-                onChange={(e) => {
-                  setTxQuery(e.target.value);
-                  setTxPage(1);
-                }}
-                placeholder="Cari riwayat Item ID, PO, PP, teknisi, atau mesin..."
-                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-              <select
-                value={txFilterType}
-                onChange={(e) => {
-                  setTxFilterType(e.target.value);
-                  setTxPage(1);
-                }}
-                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-              >
-                <option value="ALL">Semua Mutasi</option>
-                <option value="IN">Barang Masuk (IN)</option>
-                <option value="OUT">Barang Keluar (OUT)</option>
-                <option value="OPNAME_ADJ">Penyesuaian Opname</option>
-              </select>
-            </div>
-
-            {txLoading ? (
-              <p className="py-6 text-center text-xs text-slate-500">Memuat riwayat transaksi...</p>
-            ) : (
-              <div className="space-y-2">
-                {txList.map((tx) => (
-                  <div key={tx.id_tx} className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                              tx.tx_type === 'IN'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : tx.tx_type === 'OUT'
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : 'bg-indigo-100 text-indigo-800'
-                            }`}
-                          >
-                            {tx.tx_type}
-                          </span>
-                          <span className="text-[11px] font-bold text-slate-700">{fmtDate(tx.tx_date)}</span>
-                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
-                            {tx.item_id}
-                          </span>
-                          {tx.no_spk && (
-                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
-                              SPK #{tx.no_spk}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-xs font-semibold text-slate-900">{tx.descriptions}</p>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
-                          {tx.tx_type === 'IN'
-                            ? `PO: ${tx.po_no || '-'} • PP: ${tx.pp_no || '-'} • Supplier: ${tx.supplier || '-'}`
-                            : `Mesin: ${tx.equipment || 'GENERAL'}${tx.sub_equipment ? ' → ' + tx.sub_equipment : ''} • Teknisi: ${tx.technician_name || '-'} • ${tx.purpose || '-'}`}
-                          {tx.remark ? ` • ${tx.remark}` : ''}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p
-                          className={`text-sm font-extrabold ${
-                            tx.tx_type === 'IN' ? 'text-emerald-700' : 'text-rose-700'
-                          }`}
-                        >
-                          {tx.tx_type === 'IN' ? '+' : '-'}
-                          {tx.qty} {tx.unit}
-                        </p>
-                        {tx.stock_after !== null && (
-                          <p className="text-[10px] text-slate-500">Saldo: {tx.stock_after}</p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-1 text-xs">
-              <button
-                type="button"
-                disabled={txPage <= 1}
-                onClick={() => setTxPage((p) => Math.max(1, p - 1))}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-              >
-                ← Sebelumnya
-              </button>
-              <span className="text-slate-600">Hal {txPage} / {txTotalPages}</span>
-              <button
-                type="button"
-                disabled={txPage >= txTotalPages}
-                onClick={() => setTxPage((p) => Math.min(txTotalPages, p + 1))}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-              >
-                Berikutnya →
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 3: PURCHASE REQUEST (PP) & DIGITAL APPROVAL BERJENJANG            */}
-      {/* ===================================================================== */}
-      {activeTab === 'PR' && (
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-1 flex-wrap gap-2">
-              <input
-                type="text"
-                value={prQuery}
-                onChange={(e) => {
-                  setPrQuery(e.target.value);
-                  setPrPage(1);
-                }}
-                placeholder="Cari No. PP, Item ID, nama barang, atau mesin..."
-                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-              {role !== 'PURCHASING' && (
-                <select
-                  value={prFilterStatus}
-                  onChange={(e) => {
-                    setPrFilterStatus(e.target.value);
-                    setPrPage(1);
-                  }}
-                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-                >
-                  <option value="ALL">Semua Status PP</option>
-                  <option value="MENUNGGU_CHECK_MGR">
-                    Menunggu Check Manager ({prCounts.menunggu_check_mgr ?? 0})
-                  </option>
-                  <option value="MENUNGGU_APPROVE_PM">
-                    Menunggu Approve Plant Mgr ({prCounts.menunggu_approve_pm ?? 0})
-                  </option>
-                  <option value="APPROVED_PLANT_MGR">
-                    Approved Plant Mgr ({prCounts.approved_plant_mgr ?? 0})
-                  </option>
-                  <option value="REJECTED">Ditolak / Revisi ({prCounts.rejected ?? 0})</option>
-                </select>
-              )}
-            </div>
-            {allowCreatePr && (
-              <button
-                type="button"
-                onClick={() => setShowNewPr((v) => !v)}
-                className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
-              >
-                {showNewPr ? 'Tutup Form PP' : '+ Ajukan PP Baru'}
-              </button>
-            )}
-          </div>
-
-          {showNewPr && allowCreatePr && (
+      {showNewPr && allowCreatePr && (
             <div
               data-testid="newpr-popup-backdrop"
               onClick={(e) => {
@@ -4700,498 +4361,6 @@ export default function SparepartModule({
             </div>
           )}
 
-          {prLoading ? (
-            <p className="py-8 text-center text-xs text-slate-500">Memuat daftar Purchase Request...</p>
-          ) : prGroups.length === 0 ? (
-            <p className="py-8 text-center text-xs text-slate-500">Tidak ada Purchase Request pada filter ini.</p>
-          ) : (
-            <div className="space-y-3">
-              {prGroups.map(([ppNo, items]) => {
-                const head = items[0];
-                const hasWaitingMgr = items.some((i) => i.approval_status === 'MENUNGGU_CHECK_MGR');
-                const hasWaitingPm = items.some((i) => i.approval_status === 'MENUNGGU_APPROVE_PM');
-                const hasApproved = items.some((i) => i.approval_status === 'APPROVED_PLANT_MGR');
-
-                return (
-                  <div key={ppNo} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold text-slate-900">{ppNo}</span>
-                          <span className="text-[11px] text-slate-500">
-                            {fmtDate(head.pp_date)} • {items.length} item
-                          </span>
-                          {head.no_spk && (
-                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
-                              SPK #{head.no_spk}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-600">
-                          Dibuat: <strong>{head.created_by}</strong>
-                          {head.checked_by ? ` • Checked: ${head.checked_by}` : ''}
-                          {head.approved_by ? ` • Approved: ${head.approved_by}` : ''}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {allowCheckPr && hasWaitingMgr && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handlePrAction('CHECK_MGR', { pp_no: ppNo })}
-                            className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
-                          >
-                            ✓ Check Semua (Mgr)
-                          </button>
-                        )}
-                        {allowApprovePr && hasWaitingPm && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handlePrAction('APPROVE_PM', { pp_no: ppNo })}
-                            className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                          >
-                            ✓ Approve Semua (Plant Mgr)
-                          </button>
-                        )}
-                        {items.some((it) => it.approval_status !== 'REJECTED') && (
-                          <a
-                            href={`/api/sparepart/pr/print?pp_no=${encodeURIComponent(ppNo)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title={
-                              hasApproved
-                                ? 'Cetak Lembar PP Resmi A4 (SUQMA Cable)'
-                                : 'Cetak Lembar PP Resmi A4 (opsi tanda tangan basah)'
-                            }
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                          >
-                            Cetak Lembar PP
-                          </a>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-slate-100">
-                      {items.map((it) => {
-                        const meta = ppStatusMeta(it.approval_status);
-                        return (
-                          <div key={it.id_pp} className="flex flex-wrap items-start justify-between gap-2 p-3">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                  {it.item_id}
-                                </span>
-                                <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.cls}`}>
-                                  {meta.label}
-                                </span>
-                                <span className="text-[10px] font-semibold text-slate-500">
-                                  {it.urgency} • {it.local_import}
-                                </span>
-                                {it.po_status && (
-                                  <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${poStatusCls(it.po_status)}`}>
-                                    PO: {it.po_no || it.po_status}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-1 text-xs font-semibold text-slate-900">{it.description}</p>
-                              <p className="mt-0.5 text-[11px] text-slate-600">
-                                Qty: <strong>{it.qty} {it.unit}</strong> • Stok Kini: {it.current_stock_now} • Mesin: {it.equipment || 'GENERAL'}{it.sub_equipment ? ` → ${it.sub_equipment}` : ''}
-                                {it.remark ? ` • ${it.remark}` : ''}
-                              </p>
-                              {it.rejection_reason && (
-                                <p className="mt-1 text-[11px] font-semibold text-rose-700">
-                                  Alasan ditolak ({it.rejected_by}): {it.rejection_reason}
-                                </p>
-                              )}
-                            </div>
-
-                            <div className="flex flex-wrap gap-1">
-                              {allowCheckPr && it.approval_status === 'MENUNGGU_CHECK_MGR' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handlePrAction('CHECK_MGR', { id_pp: it.id_pp })}
-                                    className="rounded bg-amber-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
-                                  >
-                                    Check
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handlePrAction('REJECT', { id_pp: it.id_pp })}
-                                    className="rounded bg-rose-100 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-200"
-                                  >
-                                    Tolak
-                                  </button>
-                                </>
-                              )}
-                              {allowApprovePr && it.approval_status === 'MENUNGGU_APPROVE_PM' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handlePrAction('APPROVE_PM', { id_pp: it.id_pp })}
-                                    className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
-                                  >
-                                    Approve
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handlePrAction('REJECT', { id_pp: it.id_pp })}
-                                    className="rounded bg-rose-100 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-200"
-                                  >
-                                    Tolak
-                                  </button>
-                                </>
-                              )}
-                              {allowCreatePr && it.approval_status === 'REJECTED' && (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handlePrAction('RESUBMIT', { id_pp: it.id_pp })}
-                                  className="rounded bg-sky-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
-                                >
-                                  Ajukan Ulang
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-2 text-xs">
-            <button
-              type="button"
-              disabled={prPage <= 1}
-              onClick={() => setPrPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-            >
-              ← Sebelumnya
-            </button>
-            <span className="text-slate-600">Hal {prPage} / {prTotalPages}</span>
-            <button
-              type="button"
-              disabled={prPage >= prTotalPages}
-              onClick={() => setPrPage((p) => Math.min(prTotalPages, p + 1))}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-            >
-              Berikutnya →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 4: Proses Purchasing (PURCHASING)                                     */}
-      {/* ===================================================================== */}
-      {activeTab === 'PO' && (
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          {(() => {
-            const belumPoCount =
-              Number(poCounts.siap_po ?? 0) + Number(poCounts.diajukan_direksi ?? 0);
-            const sudahPoCount = Number(poCounts.in_order ?? 0);
-            const parsialCount = Number(poCounts.partial_received ?? 0);
-            const selesaiCount = Number(poCounts.delivered ?? 0);
-            const batalCount = Number(poCounts.cancelled ?? 0);
-            const totalSudahPo = sudahPoCount + parsialCount + selesaiCount;
-            const totalSemua = belumPoCount + totalSudahPo + batalCount;
-
-            return (
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2">
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    Filter cakupan antrean Purchasing:
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="btn-export-po-excel"
-                      disabled={poExporting}
-                      onClick={() => void handleExportPoExcel()}
-                      title="Export seluruh data Proses Purchasing sesuai filter & pencarian aktif ke Excel (.xlsx)"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        className="h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                      >
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4" />
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
-                      </svg>
-                      <span>{poExporting ? 'Mengekspor...' : 'Export Excel'}</span>
-                    </button>
-                    <button
-                    type="button"
-                    onClick={() => {
-                      setPoFilterStatus('ALL');
-                      setPoPage(1);
-                    }}
-                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
-                      poFilterStatus === 'ALL'
-                        ? 'border-slate-800 bg-slate-800 text-white shadow-sm'
-                        : 'border-slate-300 bg-white text-slate-800 hover:border-slate-400 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>Semua</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
-                        poFilterStatus === 'ALL'
-                          ? 'bg-white/20 text-white'
-                          : 'bg-slate-100 text-slate-800'
-                      }`}
-                    >
-                      {totalSemua}
-                    </span>
-                  </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                {/* Blok 1: Belum PO */}
-                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 lg:col-span-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-900">
-                        1. Belum PO (Antrean PP)
-                      </p>
-                      <p className="text-[10px] text-amber-800/80">
-                        PP disetujui Plant Manager • belum terbit No. PO
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-amber-200 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-950">
-                      {belumPoCount}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPoFilterStatus('Siap Dibuat PO');
-                        setPoPage(1);
-                      }}
-                      className={`rounded-xl border px-3 py-2 text-left transition ${
-                        poFilterStatus === 'Siap Dibuat PO'
-                          ? 'border-amber-600 bg-amber-600 text-white shadow-sm'
-                          : 'border-amber-200 bg-white text-slate-800 hover:border-amber-400 hover:bg-amber-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[11px] font-bold">Belum PO</span>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
-                            poFilterStatus === 'Siap Dibuat PO'
-                              ? 'bg-white/20 text-white'
-                              : 'bg-amber-100 text-amber-900'
-                          }`}
-                        >
-                          {belumPoCount}
-                        </span>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Blok 2: Sudah PO & Pengiriman */}
-                <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 lg:col-span-8">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-950">
-                        2. Sudah PO &amp; Pengiriman
-                      </p>
-                      <p className="text-[10px] text-indigo-800/80">
-                        Sudah memiliki No. PO • siap diterima Gudang (IN) hingga selesai
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-indigo-200 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-950">
-                      {totalSudahPo} PO
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {[
-                      { value: 'In Order', label: 'Sudah PO', count: sudahPoCount },
-                      { value: 'Partial Received', label: 'Parsial', count: parsialCount },
-                      { value: 'Delivered', label: 'Selesai', count: selesaiCount },
-                      { value: 'Cancelled', label: 'Dibatalkan', count: batalCount },
-                    ].map((tile) => {
-                      const active = poFilterStatus === tile.value;
-                      return (
-                        <button
-                          key={tile.value}
-                          type="button"
-                          onClick={() => {
-                            setPoFilterStatus(tile.value);
-                            setPoPage(1);
-                          }}
-                          className={`rounded-xl border px-3 py-2 text-left transition ${
-                            active
-                              ? 'border-indigo-700 bg-indigo-700 text-white shadow-sm'
-                              : 'border-indigo-200 bg-white text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/70'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate text-[11px] font-bold">{tile.label}</span>
-                            <span
-                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
-                                active ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-900'
-                              }`}
-                            >
-                              {tile.count}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-                </div>
-            );
-          })()}
-
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              value={poQuery}
-              onChange={(e) => {
-                setPoQuery(e.target.value);
-                setPoPage(1);
-              }}
-              placeholder="Cari No. PP, No. PO, Supplier, Item ID, atau PIC Purchasing..."
-              className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <select
-              value={poFilterStatus === 'PO Diajukan Direksi' ? 'Siap Dibuat PO' : poFilterStatus}
-              onChange={(e) => {
-                setPoFilterStatus(e.target.value);
-                setPoPage(1);
-              }}
-              className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-            >
-              <option value="ALL">Semua Status</option>
-              <option value="Siap Dibuat PO">
-                Belum PO ({Number(poCounts.siap_po ?? 0) + Number(poCounts.diajukan_direksi ?? 0)})
-              </option>
-              <option value="In Order">Sudah PO ({poCounts.in_order ?? 0})</option>
-              <option value="Partial Received">Sudah PO — Parsial ({poCounts.partial_received ?? 0})</option>
-              <option value="Delivered">Sudah PO — Selesai ({poCounts.delivered ?? 0})</option>
-              <option value="Cancelled">Dibatalkan ({poCounts.cancelled ?? 0})</option>
-            </select>
-          </div>
-
-          {poLoading ? (
-            <p className="py-8 text-center text-xs text-slate-500">Memuat antrean Proses Purchasing...</p>
-          ) : poList.length === 0 ? (
-            <p className="py-8 text-center text-xs text-slate-500">Tidak ada data PO pada filter ini.</p>
-          ) : (
-            <div className="space-y-2">
-              {poList.map((po) => (
-                <div key={po.id_monitoring} className="rounded-xl border border-slate-200 bg-slate-50/40 p-3">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="w-full min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="whitespace-nowrap rounded bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
-                          {po.pp_no}
-                        </span>
-                        <span className="whitespace-nowrap rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
-                          {po.item_id}
-                        </span>
-                        {po.po_no ? (
-                          <span className="whitespace-nowrap rounded bg-indigo-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                            No. PO: {po.po_no}
-                          </span>
-                        ) : (
-                          <span className="whitespace-nowrap rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                            Belum Ada No. PO
-                          </span>
-                        )}
-                        <span className={`whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-bold ${poStatusCls(po.current_status)}`}>
-                          {formatPoStatusLabel(po.current_status)}
-                        </span>
-                        {po.no_spk && (
-                          <span className="whitespace-nowrap rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
-                            SPK #{po.no_spk}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1.5 text-xs font-semibold leading-snug text-slate-900">{po.description}</p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                        Order: <strong>{po.qty_ordered} {po.unit}</strong> • Diterima: <strong>{po.qty_received}</strong> • Sisa: <strong>{po.qty_remaining}</strong> • Mesin: {po.equipment || 'GENERAL'}
-                      </p>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
-                        PO: <strong>{po.po_no || '-'}</strong> • Supplier: <strong>{po.supplier || '-'}</strong> • Tgl PO: {fmtDate(po.po_date)} • ETA: {fmtDate(po.eta_date)}
-                        {po.pic_purchasing ? ` • PIC: ${po.pic_purchasing}` : ''}
-                      </p>
-                      {po.pp_approved_by && (
-                        <p className="mt-0.5 text-[10px] text-emerald-700">
-                          ✓ Checked: {po.pp_checked_by || '-'} • Approved Plant Mgr: {po.pp_approved_by}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex w-full flex-wrap items-center gap-2 border-t border-slate-200/80 pt-2.5 sm:w-auto sm:shrink-0 sm:justify-end sm:border-t-0 sm:pt-0">
-                      {allowManagePo && (
-                        <button
-                          type="button"
-                          onClick={() => openEditPo(po)}
-                          className="rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
-                        >
-                          Update PO
-                        </button>
-                      )}
-                      {allowInv &&
-                        po.qty_remaining > 0 &&
-                        (po.current_status === 'In Order' || po.current_status === 'Partial Received') && (
-                          <button
-                            type="button"
-                            onClick={() => quickReceiveFromPo(po)}
-                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                          >
-                            Terima Barang (IN)
-                          </button>
-                        )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-2 text-xs">
-            <button
-              type="button"
-              disabled={poPage <= 1}
-              onClick={() => setPoPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-            >
-              ← Sebelumnya
-            </button>
-            <span className="text-slate-600">Hal {poPage} / {poTotalPages}</span>
-            <button
-              type="button"
-              disabled={poPage >= poTotalPages}
-              onClick={() => setPoPage((p) => Math.min(poTotalPages, p + 1))}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold disabled:opacity-40"
-            >
-              Berikutnya →
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Modal Edit PO (Purchasing) */}
       {editingPo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3">
@@ -5340,456 +4509,6 @@ export default function SparepartModule({
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* TAB 5: STOCK OPNAME & AUDIT TRAIL                                     */}
-      {/* ===================================================================== */}
-      {activeTab === 'PO_DOC' && allowPoDoc && (
-        <PurchaseOrderPanel
-          isSystemAdmin={isSystemAdmin}
-          userName={userName}
-          userRole={role}
-          onPoChanged={() => {
-            void loadParts(false);
-            void loadPo();
-          }}
-                  externalCreateTrigger={poCreateTrigger}
-          onFormOpenChange={setPoDocFormOpen}
-        />
-      )}
-
-      {activeTab === 'OPNAME' && (
-        <div className="space-y-4">
-          {allowInv && (
-            <form
-              onSubmit={handleSubmitOpname}
-              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-              <h2 className="text-sm font-bold text-slate-900">Buat Draf Stock Opname Fisik</h2>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    Filter Kategori Part
-                  </label>
-                  <select
-                    value={opCatFilter}
-                    onChange={(e) => {
-                      const nextCat = e.target.value;
-                      setOpCatFilter(nextCat);
-                      if (opSearchPart.trim().length >= 2) {
-                        void searchPartsQuick(opSearchPart, setOpPartSuggestions, nextCat);
-                      }
-                    }}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
-                  >
-                    <option value="ALL">Semua Kategori</option>
-                    <option value="MECHANICAL">MECHANICAL</option>
-                    <option value="ELECTRICAL">ELECTRICAL</option>
-                    <option value="CONSUMABLE">CONSUMABLE</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-8">
-                  <label className="block text-[11px] font-semibold text-slate-700">Cari Sparepart *</label>
-                  <input
-                    type="text"
-                    value={opSearchPart}
-                    onChange={(e) => {
-                      setOpSearchPart(e.target.value);
-                      void searchPartsQuick(e.target.value, setOpPartSuggestions, opCatFilter);
-                    }}
-                    placeholder="Ketik Item ID atau nama barang..."
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                  {opPartSuggestions.length > 0 && (
-                    <div className="mt-1 max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow">
-                      {opPartSuggestions
-                        .filter((s) => s.category.toUpperCase() !== 'SERVICE')
-                        .map((s) => (
-                          <button
-                            key={s.item_id}
-                            type="button"
-                            onClick={() => {
-                              setOpForm((f) => ({
-                                ...f,
-                                item_id: s.item_id,
-                                item_label: `${s.item_id} — ${s.descriptions}`,
-                                item_unit: s.unit || '',
-                                system_stock: s.current_stock,
-                                actual_stock: String(s.current_stock),
-                                location: s.location || '',
-                              }));
-                              setOpSearchPart('');
-                              setOpPartSuggestions([]);
-                            }}
-                            className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-sky-50"
-                          >
-                            <span className="truncate">
-                              <strong>{s.item_id}</strong> — {s.descriptions}
-                              <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                {s.category}
-                              </span>
-                            </span>
-                            <span className="ml-2 shrink-0 font-bold">
-                              Sistem: {s.current_stock} {s.unit}
-                            </span>
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {opForm.item_id && (
-                <p className="rounded-lg bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
-                  {opForm.item_label} • Stok Sistem Saat Ini:{' '}
-                  <strong>
-                    {opForm.system_stock} {opForm.item_unit}
-                  </strong>
-                </p>
-              )}
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    Stok Fisik Aktual *
-                    {opForm.item_unit && (
-                      <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800">
-                        {opForm.item_unit}
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={opForm.actual_stock}
-                    onChange={(e) => setOpForm({ ...opForm, actual_stock: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">Kondisi Fisik</label>
-                  <select
-                    value={opForm.physical_condition}
-                    onChange={(e) => setOpForm({ ...opForm, physical_condition: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="Good">Good</option>
-                    <option value="Damaged">Damaged / Rusak</option>
-                    <option value="Obsolete">Obsolete</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    Petugas Hitung (Master Teknisi)
-                  </label>
-                  <select
-                    value={opForm.checked_by}
-                    onChange={(e) => setOpForm({ ...opForm, checked_by: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">-- Pilih Petugas (Master Teknisi) --</option>
-                    {opForm.checked_by &&
-                      !teknisiOptions.some(
-                        (t) =>
-                          t.nama_karyawan.toLowerCase() === opForm.checked_by.trim().toLowerCase()
-                      ) && <option value={opForm.checked_by}>{opForm.checked_by}</option>}
-                    {teknisiOptions.map((t) => (
-                      <option key={`op-chk-${t.id_teknisi}`} value={t.nama_karyawan}>
-                        {t.nama_karyawan} ({t.nama_panggilan})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    Waktu Hitung Fisik (Opsional)
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={opForm.captured_at}
-                    onChange={(e) => setOpForm({ ...opForm, captured_at: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700">Catatan</label>
-                  <input
-                    value={opForm.remark}
-                    onChange={(e) => setOpForm({ ...opForm, remark: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
-                >
-                  Simpan Draf Opname
-                </button>
-              </div>
-            </form>
-          )}
-
-          {allowInv && (
-            <form
-              onSubmit={handleImportOpnameExcel}
-              className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-4 shadow-sm"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Impor Massal Stock Opname dari Excel (.xlsx)
-                  </h2>
-                  <p className="text-[11px] text-slate-600">
-                    Unduh template berisi daftar sparepart aktif, isi kolom <strong>Stok Fisik Aktual</strong>, lalu unggah untuk membuat draf massal (baris kosong otomatis dilewati).
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={opImportCat}
-                    onChange={(e) => setOpImportCat(e.target.value)}
-                    className="rounded-lg border border-teal-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="ALL">Template: Semua Kategori</option>
-                    <option value="MECHANICAL">Template: MECHANICAL</option>
-                    <option value="ELECTRICAL">Template: ELECTRICAL</option>
-                    <option value="CONSUMABLE">Template: CONSUMABLE</option>
-                  </select>
-                  <a
-                    href={`/api/sparepart/opname/template?category=${encodeURIComponent(opImportCat)}`}
-                    className="rounded-lg border border-teal-600 bg-white px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
-                  >
-                    Unduh Template Excel
-                  </a>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    Petugas Hitung (Master Teknisi)
-                  </label>
-                  <select
-                    value={opImportCheckedBy}
-                    onChange={(e) => setOpImportCheckedBy(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">-- Pilih Petugas --</option>
-                    {opImportCheckedBy &&
-                      !teknisiOptions.some(
-                        (t) =>
-                          t.nama_karyawan.toLowerCase() === opImportCheckedBy.trim().toLowerCase()
-                      ) && <option value={opImportCheckedBy}>{opImportCheckedBy}</option>}
-                    {teknisiOptions.map((t) => (
-                      <option key={`op-imp-chk-${t.id_teknisi}`} value={t.nama_karyawan}>
-                        {t.nama_karyawan} ({t.nama_panggilan})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-5">
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    File Hasil Hitung (.xlsx / .xls / .csv) *
-                  </label>
-                  <input
-                    ref={opFileInputRef}
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    onChange={(e) => setOpImportFile(e.target.files?.[0] || null)}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs file:mr-2 file:rounded file:border-0 file:bg-teal-100 file:px-2.5 file:py-1 file:text-xs file:font-bold file:text-teal-900"
-                  />
-                </div>
-
-                <div className="flex items-end sm:col-span-3">
-                  <button
-                    type="submit"
-                    disabled={opImportBusy || !opImportFile}
-                    className="w-full rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
-                  >
-                    {opImportBusy ? 'Mengimpor...' : 'Upload ke Draf Opname'}
-                  </button>
-                </div>
-              </div>
-
-              {opImportReport && (
-                <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {opImportReport.batch_id && (
-                      <span className="rounded bg-indigo-100 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-800">
-                        {opImportReport.batch_id}
-                      </span>
-                    )}
-                    <span className="font-semibold text-emerald-700">
-                      Masuk Draf: {opImportReport.insertedCount} item
-                    </span>
-                    <span className="text-slate-600">• Berselisih: {opImportReport.diffCount}</span>
-                    <span className="text-slate-500">
-                      • Kosong dilewati: {opImportReport.skippedEmptyCount}
-                    </span>
-                  </div>
-                  {opImportReport.errors.length > 0 && (
-                    <div className="mt-2 max-h-32 overflow-y-auto rounded bg-rose-50 p-2 text-[11px] text-rose-800">
-                      <p className="font-bold">Baris gagal validasi ({opImportReport.errors.length}):</p>
-                      {opImportReport.errors.map((er, i) => (
-                        <p key={`err-${i}`}>
-                          Baris {er.row} ({er.item_id}): {er.reason}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </form>
-          )}
-
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={opQuery}
-                onChange={(e) => setOpQuery(e.target.value)}
-                placeholder="Cari Item ID, deskripsi, atau petugas opname..."
-                className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-              <select
-                value={opFilterStatus}
-                onChange={(e) => setOpFilterStatus(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-              >
-                <option value="ALL">Semua Status</option>
-                <option value="DRAFT">DRAFT (Menunggu Posting)</option>
-                <option value="POSTED">POSTED</option>
-                <option value="LEGACY">LEGACY</option>
-              </select>
-            </div>
-
-            {opList.some((o) => o.process_status === 'DRAFT') && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-                <span className="text-xs font-semibold text-amber-900">
-                  {opList.filter((o) => o.process_status === 'DRAFT').length} draf Stock Opname menunggu posting
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {allowPostOp && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleBulkOpnameAction('POST_ALL_DRAFT')}
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      ✓ Posting Semua Draf ({opList.filter((o) => o.process_status === 'DRAFT').length})
-                    </button>
-                  )}
-                  {allowInv && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleBulkOpnameAction('CANCEL_ALL_DRAFT')}
-                      className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                    >
-                      Batalkan Semua Draf
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {opLoading ? (
-              <p className="py-6 text-center text-xs text-slate-500">Memuat riwayat Stock Opname...</p>
-            ) : (
-              <div className="space-y-2">
-                {opList.map((op) => (
-                  <div key={op.audit_id} className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                            {op.item_id}
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                              op.process_status === 'DRAFT'
-                                ? 'bg-amber-100 text-amber-800'
-                                : op.process_status === 'POSTED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {op.process_status}
-                          </span>
-                          <span className="text-[11px] text-slate-500">{fmtDate(op.opname_date)}</span>
-                          {op.batch_id && (
-                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
-                              {op.batch_id}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-xs font-semibold text-slate-900">{op.description}</p>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
-                          Sistem: <strong>{op.system_stock} {op.unit}</strong> • Fisik: <strong>{op.actual_stock} {op.unit}</strong> • Selisih:{' '}
-                          <strong className={op.difference === 0 ? 'text-slate-700' : op.difference > 0 ? 'text-emerald-700' : 'text-rose-700'}>
-                            {op.difference > 0 ? `+${op.difference}` : op.difference} ({op.status_selisih || '-'})
-                          </strong>
-                        </p>
-                        {op.process_status === 'DRAFT' && Number(op.pending_movement || 0) !== 0 && (
-                          <p className="mt-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900">
-                            Mutasi pasca-hitung: {Number(op.pending_movement) > 0 ? `+${op.pending_movement}` : op.pending_movement} {op.unit} • Estimasi saldo saat posting:{' '}
-                            <strong>{Math.round((op.actual_stock + Number(op.pending_movement || 0)) * 10000) / 10000} {op.unit}</strong>
-                          </p>
-                        )}
-                        {op.process_status === 'POSTED' &&
-                          op.stock_after_posting !== null &&
-                          op.stock_after_posting !== undefined &&
-                          op.stock_after_posting !== op.actual_stock && (
-                            <p className="mt-0.5 text-[11px] font-semibold text-teal-800">
-                              Saldo final setelah rekonsiliasi mutasi susulan: <strong>{op.stock_after_posting} {op.unit}</strong>
-                            </p>
-                          )}
-                        <p className="mt-0.5 text-[10px] text-slate-500">
-                          Dicek: {op.checked_by || '-'}
-                          {op.captured_at ? ` • Waktu hitung: ${fmtDateTime(op.captured_at)}` : ''}
-                          {op.posted_by ? ` • Diposting: ${op.posted_by} (${fmtDateTime(op.posted_at)})` : ''}
-                        </p>
-                      </div>
-
-                      {op.process_status === 'DRAFT' && (
-                        <div className="flex gap-1.5">
-                          {allowPostOp && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleOpnameAction(op.audit_id, 'POST')}
-                              className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                            >
-                              Posting Stok
-                            </button>
-                          )}
-                          {allowInv && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleOpnameAction(op.audit_id, 'CANCEL')}
-                              className="rounded-lg bg-rose-100 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-200"
-                            >
-                              Batal
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    
       {showPartImportModal && allowPartExcelAdmin && (
         <div
           data-testid="part-import-popup-backdrop"
@@ -5948,178 +4667,59 @@ export default function SparepartModule({
         }}
       />
 
-      {portalReady &&
-        createPortal(
-          <>
-            {txFabMenuOpen && !showTxForm && !scannerOpen && (
-              <div
-                onClick={() => setTxFabMenuOpen(false)}
-                className="fixed inset-0 z-[58] bg-slate-950/20"
-              />
-            )}
-            <DraggableFabDock storageKey="suqma_sparepart_fab_pos"
-              style={{
-                display:
-                  scannerOpen ||
-                  (activeTab === 'TRANSAKSI' && showTxForm) ||
-                  (activeTab === 'KATALOG' && (showNewPart || showPartImportModal)) ||
-                  (activeTab === 'PR' && showNewPr) ||
-                  (activeTab === 'PO_DOC' && poDocFormOpen)
-                    ? 'none'
-                    : undefined,
-              }}
-              className="fixed z-[60] flex flex-col gap-2.5"
-            >
-              {/* FAB + untuk Tab Katalog & Stok (Tambah Part Baru) */}
-              {activeTab === 'KATALOG' && allowRegisterPart && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotice(null);
-                    setShowNewPart(true);
-                    if (!newPartForm.item_id) {
-                      void fetchNextItemId(newPartForm.category || 'MECHANICAL');
-                    }
-                  }}
-                  title="Tambah Sparepart / Jasa Baru"
-                  aria-label="Tambah Sparepart atau Jasa Baru"
-                  className="flex h-14 w-14 items-center justify-center rounded-full bg-sky-600 text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="h-6 w-6" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
-              )}
+      <ConfirmDialog
+        open={Boolean(confirmTogglePart)}
+        onClose={() => setConfirmTogglePart(null)}
+        loading={busy}
+        danger={confirmTogglePart ? confirmTogglePart.aktif !== false : false}
+        title={
+          confirmTogglePart
+            ? confirmTogglePart.aktif === false
+              ? `Aktifkan Kembali ${confirmTogglePart.item_id}`
+              : `Nonaktifkan ${confirmTogglePart.item_id}`
+            : ''
+        }
+        message={
+          confirmTogglePart
+            ? confirmTogglePart.aktif === false
+              ? `Aktifkan kembali item ${confirmTogglePart.item_id} (${confirmTogglePart.descriptions})?`
+              : `Nonaktifkan item ${confirmTogglePart.item_id} (${confirmTogglePart.descriptions})? Item tidak dihapus agar histori transaksi tetap terjaga.`
+            : ''
+        }
+        confirmLabel={confirmTogglePart?.aktif === false ? 'Aktifkan' : 'Nonaktifkan'}
+        onConfirm={() => {
+          if (confirmTogglePart) void executeTogglePartActive(confirmTogglePart);
+        }}
+      />
 
-              {/* FAB + untuk Tab Masuk / Keluar (Pilihan Cepat IN / OUT) */}
-              {activeTab === 'TRANSAKSI' && (allowInv || allowOut) && (
-                <>
-                  {txFabMenuOpen && (
-                    <div className="mb-1 flex flex-col items-end gap-2">
-                      {allowInv && (
-                        <button
-                          type="button"
-                          onClick={() => openTxPopup('IN')}
-                          className="flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xl ring-2 ring-white transition hover:bg-emerald-700 active:scale-95"
-                        >
-                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-sm leading-none">
-                            +
-                          </span>
-                          <span>Barang Masuk (IN)</span>
-                        </button>
-                      )}
-                      {allowOut && (
-                        <button
-                          type="button"
-                          onClick={() => openTxPopup('OUT')}
-                          className="flex items-center gap-2 rounded-full bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xl ring-2 ring-white transition hover:bg-rose-700 active:scale-95"
-                        >
-                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-sm leading-none">
-                            −
-                          </span>
-                          <span>Barang Keluar (OUT)</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
+      <ToastNotification
+        message={notice?.text || null}
+        tone={notice?.type === 'err' ? 'danger' : 'success'}
+        onClose={() => setNotice(null)}
+      />
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (allowInv && allowOut) {
-                        setTxFabMenuOpen((prev) => !prev);
-                      } else {
-                        openTxPopup(allowInv ? 'IN' : 'OUT');
-                      }
-                    }}
-                    title={
-                      txFabMenuOpen
-                        ? 'Tutup Pilihan Transaksi'
-                        : 'Catat Transaksi Barang (Masuk / Keluar)'
-                    }
-                    aria-label="Catat Transaksi Barang Masuk atau Keluar"
-                    className={`flex h-14 w-14 items-center justify-center rounded-full text-white shadow-2xl ring-4 ring-white/90 transition active:scale-95 ${
-                      txFabMenuOpen
-                        ? 'bg-slate-700 hover:bg-slate-800'
-                        : 'bg-emerald-600 hover:bg-emerald-700'
-                    }`}
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.6"
-                      className={`h-6 w-6 transition-transform duration-200 ${
-                        txFabMenuOpen ? 'rotate-45' : ''
-                      }`}
-                      aria-hidden="true"
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
-                    </svg>
-                  </button>
-                </>
-              )}
-
-              {/* FAB + untuk Tab Purchase Request (Buat PP Baru) */}
-              {activeTab === 'PR' && allowCreatePr && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNotice(null);
-                    setShowNewPr(true);
-                  }}
-                  title="Buat Purchase Request (PP) Baru"
-                  aria-label="Buat Purchase Request PP Baru"
-                  className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-600 text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-amber-700 active:scale-95"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="h-6 w-6" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
-              )}
-
-              {/* FAB + untuk Tab Purchase Order (Buat PO Baru) */}
-              {activeTab === 'PO_DOC' && allowPoDoc && (
-                <button
-                  type="button"
-                  onClick={() => setPoCreateTrigger((n) => n + 1)}
-                  title="Buat Purchase Order (PO) Baru"
-                  aria-label="Buat Purchase Order PO Baru"
-                  className="flex h-14 w-14 items-center justify-center rounded-full bg-indigo-700 text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-indigo-800 active:scale-95"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" className="h-6 w-6" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTxFabMenuOpen(false);
-                  setScanNotice(null);
-                  scanRun.current++;
-                  setScannerOpen(true);
-                }}
-                aria-label="Scan QR Code atau Barcode Sparepart"
-                className="flex items-center gap-2 rounded-full bg-sky-600 px-4 py-3 text-xs font-extrabold text-white shadow-2xl ring-4 ring-white/90 transition hover:bg-sky-700 active:scale-95 active:bg-sky-800"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 shrink-0" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />
-                  <path strokeLinecap="round" d="M7 12h10" />
-                </svg>
-                <span>Scan QR / Barcode</span>
-              </button>
-            </DraggableFabDock>
-          </>,
-          document.body
-        )}
-
+      <DualScanMaterialIssueModal
+        open={dualScanOpen}
+        onClose={() => setDualScanOpen(false)}
+        userName={userName}
+        onSuccess={(msg) => {
+          setNotice({ type: 'ok', text: msg });
+          void Promise.all([loadTransactions(), loadParts(false)]);
+        }}
+      />
       <BarcodeScannerModal
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onDetected={(code) => void handleScannedPartCode(code)}
       />
+      {instantQr && (
+        <InstantQrModal
+          heading={instantQr.heading}
+          items={instantQr.items}
+          defaultSize="70x40"
+          onClose={() => setInstantQr(null)}
+        />
+      )}
     </div>
   );
 }

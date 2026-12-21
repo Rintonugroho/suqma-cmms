@@ -1,9 +1,17 @@
 'use client';
 
-import { useAppPreferences } from '@/components/AppPreferencesProvider';
-
-import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+import {
+  ActionButton,
+  BottomSheet,
+  EmptyState,
+  LoadingSkeleton,
+  ModalDrawer,
+} from '@/components/ui';
+import SpkDetailDrawer from '@/components/SpkDetailDrawer';
+import type { SpkProcurementSummary } from '@/app/api/spk/enrichment/route';
 
 export interface SpkWorkspaceItem {
   version: string;
@@ -34,6 +42,7 @@ export interface SpkWorkspaceItem {
 type SpkScope = 'ALL' | 'MINE' | 'UNASSIGNED';
 type ViewMode = 'KANBAN' | 'LIST' | 'CALENDAR';
 type StageKey = 'OPEN' | 'IN PROGRESS' | 'PENDING PART' | 'CLOSED';
+type SortMode = 'PRIORITY' | 'NEWEST' | 'OLDEST' | 'LONGEST_DOWNTIME';
 
 interface SpkWorkspaceViewProps {
   spkList: SpkWorkspaceItem[];
@@ -55,6 +64,7 @@ interface SpkWorkspaceViewProps {
   onAssignSpk: (item: SpkWorkspaceItem) => void;
   onEditSpk: (item: SpkWorkspaceItem) => void;
   onDeleteSpk: (item: SpkWorkspaceItem) => void;
+  onOpenPurchasingTab?: (sub: 'PR' | 'PO' | 'PO_DOC') => void;
   spkNow: number;
   formatWib: (iso: string | null | undefined) => string;
   getSpanMinutes: (start: string | null | undefined, end: string | null | undefined) => number | null | undefined;
@@ -68,60 +78,78 @@ interface SpkWorkspaceViewProps {
   };
 }
 
+const FILTER_STORAGE_KEY = 'suqma_spk_workspace_state_v2';
+const COLLAPSE_STORAGE_KEY = 'suqma_spk_kanban_collapse_v2';
+
 const STAGES: Array<{
   key: StageKey;
-  label: string;
-  shortLabel: string;
-  stripeCls: string;
+  labelId: string;
+  labelEn: string;
+  mobileShortId: string;
+  mobileShortEn: string;
   dotCls: string;
   headerBg: string;
+  colBg: string;
   pillCls: string;
+  titleColor: string;
 }> = [
   {
     key: 'OPEN',
-    label: 'OPEN',
-    shortLabel: 'OPEN',
-    stripeCls: 'border-l-rose-500',
-    dotCls: 'bg-rose-500',
-    headerBg: 'bg-rose-50/70 border-rose-200/80 text-rose-900',
-    pillCls: 'bg-rose-100 text-rose-700',
+    labelId: 'Open',
+    labelEn: 'Open',
+    mobileShortId: 'Open',
+    mobileShortEn: 'Open',
+    dotCls: 'bg-[#0284C7]',
+    headerBg: 'bg-[#EBF4FD] border-[#D4E8FB]',
+    colBg: 'bg-[#F3F8FE]/70 border-[#DFECFA]',
+    pillCls: 'bg-white text-[#0369A1] border border-[#CFE4FA]',
+    titleColor: 'text-[#0F172A]',
   },
   {
     key: 'IN PROGRESS',
-    label: 'IN PROGRESS',
-    shortLabel: 'IN PROGRESS',
-    stripeCls: 'border-l-amber-500',
-    dotCls: 'bg-amber-500',
-    headerBg: 'bg-amber-50/70 border-amber-200/80 text-amber-900',
-    pillCls: 'bg-amber-100 text-amber-800',
+    labelId: 'In Progress',
+    labelEn: 'In Progress',
+    mobileShortId: 'Proses',
+    mobileShortEn: 'Active',
+    dotCls: 'bg-[#7C3AED]',
+    headerBg: 'bg-[#F3EEFF] border-[#E4D8FE]',
+    colBg: 'bg-[#F8F6FE]/70 border-[#EAE3FA]',
+    pillCls: 'bg-white text-[#6D28D9] border border-[#DDD6FE]',
+    titleColor: 'text-[#3B0764]',
   },
   {
     key: 'PENDING PART',
-    label: 'PENDING PART',
-    shortLabel: 'PENDING',
-    stripeCls: 'border-l-sky-600',
-    dotCls: 'bg-sky-600',
-    headerBg: 'bg-sky-50/80 border-sky-200/80 text-sky-900',
-    pillCls: 'bg-sky-100 text-sky-800',
+    labelId: 'Pending Part',
+    labelEn: 'Pending Part',
+    mobileShortId: 'Part',
+    mobileShortEn: 'Part',
+    dotCls: 'bg-[#D97706]',
+    headerBg: 'bg-[#FDF4E7] border-[#F6DFC0]',
+    colBg: 'bg-[#FEF9F2]/75 border-[#F5E7D2]',
+    pillCls: 'bg-white text-[#B45309] border border-[#FDE68A]',
+    titleColor: 'text-[#78350F]',
   },
   {
     key: 'CLOSED',
-    label: 'CLOSED',
-    shortLabel: 'CLOSED',
-    stripeCls: 'border-l-emerald-500',
-    dotCls: 'bg-emerald-500',
-    headerBg: 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900',
-    pillCls: 'bg-emerald-100 text-emerald-800',
+    labelId: 'Closed',
+    labelEn: 'Closed',
+    mobileShortId: 'Selesai',
+    mobileShortEn: 'Closed',
+    dotCls: 'bg-[#059669]',
+    headerBg: 'bg-[#E9F9F0] border-[#C9F0DA]',
+    colBg: 'bg-[#F3FCF7]/75 border-[#D8F3E4]',
+    pillCls: 'bg-white text-[#047857] border border-[#A7F3D0]',
+    titleColor: 'text-[#064E3B]',
   },
 ];
 
 const AVATAR_TONES = [
-  'bg-sky-600 text-white',
-  'bg-indigo-600 text-white',
-  'bg-teal-600 text-white',
-  'bg-amber-600 text-white',
-  'bg-rose-600 text-white',
-  'bg-violet-600 text-white',
+  'bg-[#0284C7] text-white',
+  'bg-[#7C3AED] text-white',
+  'bg-[#E11D48] text-white',
+  'bg-[#D97706] text-white',
+  'bg-[#059669] text-white',
+  'bg-[#4F46E5] text-white',
 ];
 
 function normalizeStage(raw: string): StageKey {
@@ -132,83 +160,106 @@ function normalizeStage(raw: string): StageKey {
   return 'OPEN';
 }
 
-function formatDurationCompact(mins: number | null | undefined): string {
-  if (mins == null || !Number.isFinite(mins) || mins < 0) return '—';
-  const rounded = Math.round(mins);
-  if (rounded < 60) return `${rounded} mnt`;
-  const h = Math.floor(rounded / 60);
-  const m = rounded % 60;
-  return `${String(h).padStart(2, '0')}j ${String(m).padStart(2, '0')}m`;
-}
-
-function getConditionBadge(item: SpkWorkspaceItem): { label: string; cls: string } {
-  const st = normalizeStage(item.status);
-  const kd = String(item.kondisi_mesin_saat_lapor || '').toUpperCase();
-  const isStopped = Boolean(item.stop_at && !item.ready_at);
-
-  if (st === 'CLOSED') {
-    return { label: 'CLOSED', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
-  }
-  if (st === 'PENDING PART') {
-    return { label: 'PENDING SPAREPART', cls: 'bg-sky-100 text-sky-800 border-sky-200' };
-  }
-  if (isStopped || kd.includes('BREAKDOWN') || kd.includes('STOP')) {
-    return { label: 'STOP TOTAL', cls: 'bg-rose-600 text-white border-rose-600' };
-  }
-  if (kd.includes('ABNORMAL') || kd.includes('JALAN')) {
-    return { label: 'ABNORMAL', cls: 'bg-amber-100 text-amber-900 border-amber-300' };
-  }
-  return {
-    label: item.kondisi_mesin_saat_lapor?.trim() || 'NORMAL',
-    cls: 'bg-slate-100 text-slate-700 border-slate-200',
-  };
-}
-
 function parseTechList(raw: string | null): string[] {
   if (!raw) return [];
-  return raw
+  return String(raw)
     .split(',')
-    .map((t) => t.trim())
+    .map((s) => s.trim())
     .filter(Boolean);
 }
 
-function avatarToneFor(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
+function getConditionMeta(raw: string): {
+  rank: number;
+  isStopTotal: boolean;
+  label: string;
+  badgeCls: string;
+} {
+  const c = String(raw || '').trim().toUpperCase();
+  if (c.includes('BREAKDOWN') || c.includes('STOP')) {
+    return {
+      rank: 1,
+      isStopTotal: true,
+      label: 'STOP TOTAL',
+      badgeCls: 'bg-[#FDE8E8] text-[#DC2626] border-[#F8C6C6]',
+    };
+  }
+  if (c.includes('ABNORMAL')) {
+    return {
+      rank: 2,
+      isStopTotal: false,
+      label: 'ABNORMAL',
+      badgeCls: 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]',
+    };
+  }
+  if (c.includes('SUPPORT') || c.includes('MODIF')) {
+    return {
+      rank: 3,
+      isStopTotal: false,
+      label: 'SUPPORT / MODIF',
+      badgeCls: 'bg-slate-100 text-[#475569] border-slate-200',
+    };
+  }
+  return {
+    rank: 4,
+    isStopTotal: false,
+    label: c || 'NORMAL',
+    badgeCls: 'bg-slate-100 text-[#475569] border-slate-200',
+  };
 }
 
-function getTodayWibYm(): { year: number; month: number; todayIso: string } {
-  const iso = new Intl.DateTimeFormat('en-CA', {
+function formatDurationCompact(mins: number | null | undefined, lang: 'id' | 'en'): string {
+  if (mins == null || !Number.isFinite(mins) || mins < 0) return '—';
+  const r = Math.round(mins);
+  if (r < 60) return lang === 'en' ? `${r}m` : `${r} mnt`;
+  if (r >= 1440) {
+    const d = Math.floor(r / 1440);
+    const rem = r % 1440;
+    const h = Math.floor(rem / 60);
+    const m = rem % 60;
+    return lang === 'en'
+      ? `${d}d ${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m`
+      : `${d} hari ${String(h).padStart(2, '0')}j ${String(m).padStart(2, '0')}m`;
+  }
+  const h = Math.floor(r / 60);
+  const m = r % 60;
+  return lang === 'en'
+    ? `${h}h ${String(m).padStart(2, '0')}m`
+    : `${h}j ${String(m).padStart(2, '0')}m`;
+}
+
+function formatReportShort(tanggal: string, jam: string, lang: 'id' | 'en'): string {
+  const ymd = String(tanggal || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '—';
+  const dt = new Date(`${ymd}T08:00:00+07:00`);
+  const dStr = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'id-ID', {
+    day: 'numeric',
+    month: 'short',
     timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-  const [y, m] = iso.split('-').map(Number);
-  return { year: y, month: m, todayIso: iso };
+  }).format(dt);
+  const tStr = String(jam || '').slice(0, 5).replace(':', '.');
+  return tStr ? `${dStr} · ${tStr} WIB` : dStr;
 }
 
-function buildMonthGrid(year: number, month1to12: number): Array<{ iso: string; day: number; inMonth: boolean }> {
-  const first = new Date(Date.UTC(year, month1to12 - 1, 1));
-  const startDow = (first.getUTCDay() + 6) % 7; // Senin = 0 .. Minggu = 6
-  const startDate = new Date(Date.UTC(year, month1to12 - 1, 1 - startDow));
+function avatarToneFor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % AVATAR_TONES.length;
+  return AVATAR_TONES[Math.abs(h) % AVATAR_TONES.length];
+}
+
+function buildMonthGrid(year: number, monthIdx: number): Array<{ iso: string; day: number; inMonth: boolean }> {
+  const first = new Date(Date.UTC(year, monthIdx, 1));
+  const startOffset = (first.getUTCDay() + 6) % 7; // Mon=0
   const cells: Array<{ iso: string; day: number; inMonth: boolean }> = [];
   for (let i = 0; i < 42; i++) {
-    const dt = new Date(startDate.getTime() + i * 86400000);
-    const y = dt.getUTCFullYear();
-    const m = dt.getUTCMonth() + 1;
-    const d = dt.getUTCDate();
-    const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    cells.push({ iso, day: d, inMonth: m === month1to12 });
+    const dt = new Date(Date.UTC(year, monthIdx, 1 - startOffset + i));
+    cells.push({
+      iso: dt.toISOString().slice(0, 10),
+      day: dt.getUTCDate(),
+      inMonth: dt.getUTCMonth() === monthIdx,
+    });
   }
   return cells;
 }
-
-const MONTH_NAMES_ID = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
-];
 
 export default function SpkWorkspaceView({
   spkList,
@@ -223,967 +274,1308 @@ export default function SpkWorkspaceView({
   onChangeToDate,
   exporting,
   onExportExcel,
-  userNickname,
   canAssignSpk,
   canExecSpk,
   allowDeleteSpk,
   onAssignSpk,
   onEditSpk,
   onDeleteSpk,
+  onOpenPurchasingTab,
   spkNow,
   formatWib,
   getSpanMinutes,
-  getTimeWarnings,
   getDowntimeMinutes,
   totalCounts,
 }: SpkWorkspaceViewProps) {
+  const { lang, tr } = useAppPreferences();
+
+  // Persisted workspace UI states
   const [viewMode, setViewMode] = useState<ViewMode>('KANBAN');
-  const { tr } = useAppPreferences();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showDateFilters, setShowDateFilters] = useState(false);
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
-  const [mobileStage, setMobileStage] = useState<StageKey | 'ALL'>(() =>
-    statusFilter !== 'ALL' ? normalizeStage(statusFilter) : 'OPEN'
+  const [mobileStage, setMobileStage] = useState<StageKey>('OPEN');
+  const [search, setSearch] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('PRIORITY');
+  const [equipFilter, setEquipFilter] = useState('');
+  const [deptFilter, setDeptFilter] = useState('');
+  const [shiftFilter, setShiftFilter] = useState('ALL');
+  const [condFilter, setCondFilter] = useState('ALL');
+  const [picFilter, setPicFilter] = useState('');
+
+  // Column collapse preferences (persisted in localStorage)
+  const [collapsedCols, setCollapsedCols] = useState<Record<StageKey, boolean>>({
+    OPEN: false,
+    'IN PROGRESS': false,
+    'PENDING PART': false,
+    CLOSED: false,
+  });
+  const [closedVisibleCount, setClosedVisibleCount] = useState(15);
+
+  // List pagination & Calendar state
+  const [listPage, setListPage] = useState(1);
+  const [listPageSize, setListPageSize] = useState(25);
+  const [calMonth, setCalMonth] = useState(() => {
+    const d = new Date();
+    return { y: d.getFullYear(), m: d.getMonth() };
+  });
+
+  // Popovers, Drawers & Procurement Enrichment Map
+  const [advFilterOpen, setAdvFilterOpen] = useState(false);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const [detailTarget, setDetailTarget] = useState<{ item: SpkWorkspaceItem; focus: 'ALL' | 'PART' } | null>(null);
+  const [procurementMap, setProcurementMap] = useState<Record<number, SpkProcurementSummary>>({});
+
+  const restoredRef = useRef(false);
+
+  // Restore saved workspace state asynchronously
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const t = window.setTimeout(() => {
+      try {
+        const raw = window.sessionStorage.getItem(FILTER_STORAGE_KEY);
+        if (raw) {
+          const s = JSON.parse(raw) as Partial<{
+            viewMode: ViewMode;
+            search: string;
+            sortMode: SortMode;
+            equipFilter: string;
+            deptFilter: string;
+            shiftFilter: string;
+            condFilter: string;
+            picFilter: string;
+          }>;
+          if (s.viewMode) setViewMode(s.viewMode);
+          if (typeof s.search === 'string') setSearch(s.search);
+          if (s.sortMode) setSortMode(s.sortMode);
+          if (typeof s.equipFilter === 'string') setEquipFilter(s.equipFilter);
+          if (typeof s.deptFilter === 'string') setDeptFilter(s.deptFilter);
+          if (typeof s.shiftFilter === 'string') setShiftFilter(s.shiftFilter);
+          if (typeof s.condFilter === 'string') setCondFilter(s.condFilter);
+          if (typeof s.picFilter === 'string') setPicFilter(s.picFilter);
+        }
+        const colRaw = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
+        if (colRaw) {
+          const c = JSON.parse(colRaw) as Partial<Record<StageKey, boolean>>;
+          setCollapsedCols((prev) => ({ ...prev, ...c }));
+        }
+      } catch {
+        // ignore
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        FILTER_STORAGE_KEY,
+        JSON.stringify({ viewMode, search, sortMode, equipFilter, deptFilter, shiftFilter, condFilter, picFilter })
+      );
+    } catch {
+      // ignore
+    }
+  }, [viewMode, search, sortMode, equipFilter, deptFilter, shiftFilter, condFilter, picFilter]);
+
+  // Close 3-dot popover on outside click
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const close = () => setOpenMenuId(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [openMenuId]);
+
+  // Fetch PP/PO procurement summary for all PENDING PART tickets in 1 batched call
+  const pendingPartNoSpks = useMemo(
+    () =>
+      spkList
+        .filter((s) => normalizeStage(s.status) === 'PENDING PART')
+        .map((s) => s.no_spk)
+        .sort((a, b) => b - a)
+        .join(','),
+    [spkList]
   );
 
-  const wibToday = useMemo(() => getTodayWibYm(), []);
-  const [calYear, setCalYear] = useState(wibToday.year);
-  const [calMonth, setCalMonth] = useState(wibToday.month);
-
-  // Sinkronkan tab mobile bila statusFilter diubah dari luar (mis. klik Popover Lonceng)
   useEffect(() => {
-    if (statusFilter !== 'ALL') {
-      setMobileStage(normalizeStage(statusFilter));
-    }
-  }, [statusFilter]);
+    if (!pendingPartNoSpks) return;
+    const controller = new AbortController();
+    fetch(`/api/spk/enrichment?no_spk=${encodeURIComponent(pendingPartNoSpks)}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!controller.signal.aborted && d?.procurement) {
+          setProcurementMap(d.procurement as Record<number, SpkProcurementSummary>);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [pendingPartNoSpks]);
 
-  const searchedList = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return spkList;
-    return spkList.filter((s) => {
-      const hay = [
-        `#spk-${s.no_spk}`,
-        `spk ${s.no_spk}`,
-        String(s.no_spk),
-        s.equipment,
-        s.sub_equipment,
-        s.masalah,
-        s.requester,
-        s.departemen,
-        s.teknisi || '',
-        s.action || '',
-        s.kondisi_mesin_saat_lapor || '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+  const toggleColumnCollapse = useCallback((key: StageKey) => {
+    setCollapsedCols((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
     });
-  }, [spkList, searchQuery]);
+  }, []);
 
-  const byStage = useMemo(() => {
+  // Derive filter option lists from loaded data
+  const filterOptions = useMemo(() => {
+    const eq = new Set<string>();
+    const dept = new Set<string>();
+    const pics = new Set<string>();
+    for (const s of spkList) {
+      if (s.equipment?.trim()) eq.add(s.equipment.trim().toUpperCase());
+      if (s.departemen?.trim()) dept.add(s.departemen.trim());
+      for (const p of parseTechList(s.teknisi)) pics.add(p);
+    }
+    return {
+      equipments: [...eq].sort((a, b) => a.localeCompare(b, 'id')),
+      departments: [...dept].sort((a, b) => a.localeCompare(b, 'id')),
+      pics: [...pics].sort((a, b) => a.localeCompare(b, 'id')),
+    };
+  }, [spkList]);
+
+  const activeAdvancedCount = useMemo(() => {
+    let n = 0;
+    if (fromDate || toDate) n += 1;
+    if (statusFilter !== 'ALL') n += 1;
+    if (equipFilter) n += 1;
+    if (deptFilter) n += 1;
+    if (shiftFilter !== 'ALL') n += 1;
+    if (condFilter !== 'ALL') n += 1;
+    if (picFilter) n += 1;
+    return n;
+  }, [fromDate, toDate, statusFilter, equipFilter, deptFilter, shiftFilter, condFilter, picFilter]);
+
+  const resetAllFilters = useCallback(() => {
+    setSearch('');
+    setEquipFilter('');
+    setDeptFilter('');
+    setShiftFilter('ALL');
+    setCondFilter('ALL');
+    setPicFilter('');
+    onChangeFromDate('');
+    onChangeToDate('');
+    onChangeStatusFilter('ALL');
+    onChangeScope('ALL');
+    setListPage(1);
+  }, [onChangeFromDate, onChangeScope, onChangeStatusFilter, onChangeToDate]);
+
+  // Filter & Sort tickets
+  const filteredList = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return spkList.filter((s) => {
+      if (equipFilter && s.equipment.trim().toUpperCase() !== equipFilter) return false;
+      if (deptFilter && (s.departemen || '').trim() !== deptFilter) return false;
+      if (shiftFilter !== 'ALL' && String(s.shift || '').trim() !== shiftFilter) return false;
+      if (condFilter !== 'ALL') {
+        const cm = getConditionMeta(s.kondisi_mesin_saat_lapor);
+        if (condFilter === 'STOP_TOTAL' && !cm.isStopTotal) return false;
+        if (condFilter === 'ABNORMAL' && cm.rank !== 2) return false;
+        if (condFilter === 'SUPPORT' && cm.rank !== 3) return false;
+      }
+      if (picFilter) {
+        const techs = parseTechList(s.teknisi).map((t) => t.toLowerCase());
+        if (!techs.includes(picFilter.toLowerCase())) return false;
+      }
+      if (q) {
+        const hay = `${s.no_spk} #spk-${s.no_spk} ${s.equipment} ${s.sub_equipment} ${s.masalah} ${s.requester} ${s.teknisi || ''} ${s.departemen}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [spkList, search, equipFilter, deptFilter, shiftFilter, condFilter, picFilter]);
+
+  const sortBucket = useCallback(
+    (items: SpkWorkspaceItem[], stage: StageKey) => {
+      const arr = [...items];
+      if (stage === 'CLOSED' && sortMode === 'PRIORITY') {
+        return arr.sort((a, b) => b.no_spk - a.no_spk);
+      }
+      if (sortMode === 'NEWEST') return arr.sort((a, b) => b.no_spk - a.no_spk);
+      if (sortMode === 'OLDEST') return arr.sort((a, b) => a.no_spk - b.no_spk);
+      if (sortMode === 'LONGEST_DOWNTIME') {
+        return arr.sort(
+          (a, b) => (getDowntimeMinutes(b, spkNow) ?? -1) - (getDowntimeMinutes(a, spkNow) ?? -1)
+        );
+      }
+      // Default PRIORITY sorting: Stop Total tanpa PIC -> Stop Total dgn PIC -> Abnormal tanpa PIC -> Abnormal dgn PIC -> Support -> terlama menunggu
+      return arr.sort((a, b) => {
+        const ca = getConditionMeta(a.kondisi_mesin_saat_lapor).rank;
+        const cb = getConditionMeta(b.kondisi_mesin_saat_lapor).rank;
+        const pa = parseTechList(a.teknisi).length === 0 ? 0 : 1;
+        const pb = parseTechList(b.teknisi).length === 0 ? 0 : 1;
+        const scoreA = ca * 2 + pa;
+        const scoreB = cb * 2 + pb;
+        if (scoreA !== scoreB) return scoreA - scoreB;
+        return Date.parse(a.timestamp_input || '') - Date.parse(b.timestamp_input || '');
+      });
+    },
+    [getDowntimeMinutes, sortMode, spkNow]
+  );
+
+  const groupedByStage = useMemo(() => {
     const map: Record<StageKey, SpkWorkspaceItem[]> = {
       OPEN: [],
       'IN PROGRESS': [],
       'PENDING PART': [],
       CLOSED: [],
     };
-    for (const s of searchedList) {
+    for (const s of filteredList) {
       map[normalizeStage(s.status)].push(s);
     }
-    return map;
-  }, [searchedList]);
+    return {
+      OPEN: sortBucket(map.OPEN, 'OPEN'),
+      'IN PROGRESS': sortBucket(map['IN PROGRESS'], 'IN PROGRESS'),
+      'PENDING PART': sortBucket(map['PENDING PART'], 'PENDING PART'),
+      CLOSED: sortBucket(map.CLOSED, 'CLOSED'),
+    };
+  }, [filteredList, sortBucket]);
 
-  const mobileItems = useMemo(() => {
-    if (mobileStage === 'ALL') return searchedList;
-    return byStage[mobileStage];
-  }, [mobileStage, searchedList, byStage]);
+  const totalActiveCount = totalCounts.open + totalCounts.inProgress + totalCounts.pendingPart;
+  const totalAllCount = totalActiveCount + totalCounts.closed;
 
-  const calendarCells = useMemo(() => buildMonthGrid(calYear, calMonth), [calYear, calMonth]);
+  // List pagination
+  const listSorted = useMemo(
+    () => sortBucket(filteredList, 'OPEN'),
+    [filteredList, sortBucket]
+  );
+  const totalListPages = Math.max(1, Math.ceil(listSorted.length / listPageSize));
+  const safeListPage = Math.min(listPage, totalListPages);
+  const pagedList = listSorted.slice((safeListPage - 1) * listPageSize, safeListPage * listPageSize);
+
+  // Calendar mapping
+  const calCells = useMemo(() => buildMonthGrid(calMonth.y, calMonth.m), [calMonth]);
   const spkByDate = useMemo(() => {
-    const map = new Map<string, SpkWorkspaceItem[]>();
-    for (const s of searchedList) {
+    const m = new Map<string, SpkWorkspaceItem[]>();
+    for (const s of filteredList) {
       const key = String(s.tanggal || '').slice(0, 10);
       if (!key) continue;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(s);
+      const arr = m.get(key) ?? [];
+      arr.push(s);
+      m.set(key, arr);
     }
-    return map;
-  }, [searchedList]);
+    return m;
+  }, [filteredList]);
 
-  function handleSelectViewMode(next: ViewMode) {
-    setViewMode(next);
-    if ((next === 'KANBAN' || next === 'CALENDAR') && statusFilter !== 'ALL') {
-      onChangeStatusFilter('ALL');
-    }
-  }
+  const calMonthLabel = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'id-ID', {
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(Date.UTC(calMonth.y, calMonth.m, 15)));
 
-  function handleSelectMobileTab(tab: StageKey | 'ALL') {
-    setMobileStage(tab);
-    if (statusFilter !== 'ALL' && statusFilter !== tab) {
-      onChangeStatusFilter('ALL');
-    }
-  }
+  // Reusable Work Order Card (Desktop Kanban & Mobile Single-Column)
+  const renderCard = (s: SpkWorkspaceItem, isMobile = false) => {
+    const stage = normalizeStage(s.status);
+    const cond = getConditionMeta(s.kondisi_mesin_saat_lapor);
+    const techs = parseTechList(s.teknisi);
+    const hasPic = techs.length > 0;
+    const dtMin = getDowntimeMinutes(s, spkNow);
+    const proc = stage === 'PENDING PART' ? procurementMap[s.no_spk] : undefined;
+    const isMenuOpen = openMenuId === s.id_spk;
 
-  function shiftCalendarMonth(delta: number) {
-    const dt = new Date(Date.UTC(calYear, calMonth - 1 + delta, 1));
-    setCalYear(dt.getUTCFullYear());
-    setCalMonth(dt.getUTCMonth() + 1);
-  }
+    return (
+      <div
+        key={`${isMobile ? 'm-' : ''}${s.id_spk}`}
+        className={`relative rounded-2xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-[#94A3B8] ${
+          cond.isStopTotal && stage !== 'CLOSED'
+            ? 'border-[#E2E8F0] border-l-[3.5px] border-l-[#DC2626]'
+            : 'border-[#E2E8F0]'
+        }`}
+      >
+        {/* A. CARD HEADER: #SPK-XX + Three-dot Menu */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+            className="text-[13.5px] font-black tracking-tight text-[#0F172A] hover:text-[#0284C7]"
+          >
+            #SPK-{s.no_spk}
+          </button>
 
-  const scopeLabel =
-    spkScope === 'ALL'
-      ? 'Semua SPK'
-      : spkScope === 'UNASSIGNED'
-        ? 'Belum Ada Teknisi'
-        : `Tugas Saya (${userNickname})`;
-
-  const totalServerCount =
-    totalCounts.open + totalCounts.inProgress + totalCounts.pendingPart + totalCounts.closed;
-
-  return (
-    <section className="space-y-3 overflow-x-clip">
-      {/* =================================================================== */}
-      {/* DESKTOP / TABLET CONTROL PANEL (ODOO STYLE — BIRU SUQMA)            */}
-      {/* =================================================================== */}
-      <div className="hidden rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block space-y-3">
-        {/* Baris 1: + Baru | Judul | Search Bar Facet | View Switcher & Excel */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Link
-              href="/spk?from=dashboard"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700"
-            >
-              <span className="text-sm leading-none">+</span>
-              <span>{tr('Baru', 'New')}</span>
-            </Link>
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-slate-900">
-                {tr('Manajemen SPK', 'Work Order Management')}
-              </h1>
-              <p className="text-[11px] text-slate-500">
-                {searchedList.length} dari {totalServerCount} tiket · {scopeLabel}
-              </p>
-            </div>
-          </div>
-
-          {/* Search Bar Ala Odoo dengan Facet Chip */}
-          <div className="flex min-w-[260px] flex-1 max-w-xl items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50/60 px-2.5 py-1.5 focus-within:border-sky-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-sky-500/15">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path strokeLinecap="round" d="m20 20-3.5-3.5" />
-            </svg>
-
-            {statusFilter !== 'ALL' && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">
-                {statusFilter}
-                <button
-                  type="button"
-                  onClick={() => onChangeStatusFilter('ALL')}
-                  aria-label="Hapus filter status"
-                  className="hover:text-sky-950"
-                >
-                  ×
-                </button>
-              </span>
-            )}
-
-            {(fromDate || toDate) && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                {fromDate || '...'} → {toDate || '...'}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeFromDate('');
-                    onChangeToDate('');
-                  }}
-                  aria-label="Reset filter tanggal"
-                  className="hover:text-slate-950"
-                >
-                  ×
-                </button>
-              </span>
-            )}
-
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={tr('Cari #SPK, mesin, sub-mesin, keluhan, teknisi...', 'Search #WO, machine, sub-unit, issue, technician...')}
-              className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="rounded px-1 text-xs font-bold text-slate-400 hover:text-slate-700"
-              >
-                ×
-              </button>
-            )}
-          </div>
-
-          {/* Kanan: View Switcher (Kanban / List / Calendar) + Export Excel */}
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              {(
-                [
-                  { key: 'KANBAN', label: 'Kanban' },
-                  { key: 'LIST', label: 'List' },
-                  { key: 'CALENDAR', label: 'Calendar' },
-                ] as const
-              ).map((m) => {
-                const active = viewMode === m.key;
-                return (
-                  <button
-                    key={m.key}
-                    type="button"
-                    onClick={() => handleSelectViewMode(m.key)}
-                    className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-bold transition ${
-                      active
-                        ? 'bg-white text-sky-700 shadow-xs ring-1 ring-slate-200'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {m.key === 'KANBAN' && (
-                      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-3.5 w-3.5" aria-hidden="true">
-                        <rect x="2.5" y="3" width="4" height="14" rx="1" />
-                        <rect x="8" y="3" width="4" height="10" rx="1" />
-                        <rect x="13.5" y="3" width="4" height="12" rx="1" />
-                      </svg>
-                    )}
-                    {m.key === 'LIST' && (
-                      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-3.5 w-3.5" aria-hidden="true">
-                        <path strokeLinecap="round" d="M3 5h14M3 10h14M3 15h14" />
-                      </svg>
-                    )}
-                    {m.key === 'CALENDAR' && (
-                      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-3.5 w-3.5" aria-hidden="true">
-                        <rect x="2.5" y="4" width="15" height="13" rx="2" />
-                        <path strokeLinecap="round" d="M6.5 2.5v3M13.5 2.5v3M2.5 8.5h15" />
-                      </svg>
-                    )}
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
+          <div className="relative">
             <button
               type="button"
-              onClick={onExportExcel}
-              disabled={exporting}
-              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+              aria-label="Menu Aksi SPK"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenuId((prev) => (prev === s.id_spk ? null : s.id_spk));
+              }}
+              className={`flex items-center justify-center rounded-lg text-[#64748B] transition hover:bg-slate-100 hover:text-[#0F172A] ${
+                isMobile ? 'h-9 w-9 border border-[#E2E8F0]' : 'h-7 w-7'
+              }`}
             >
-              {exporting ? tr('Menyiapkan...', 'Preparing...') : tr('Export Excel', 'Export Excel')}
+              <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                {isMobile ? (
+                  <>
+                    <circle cx="12" cy="5" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="12" cy="19" r="1.8" />
+                  </>
+                ) : (
+                  <>
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
+                  </>
+                )}
+              </svg>
             </button>
-          </div>
-        </div>
 
-        {/* Baris 2: Filter Scope + Filter Status + Toggle Tanggal */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { key: 'ALL', label: tr('Semua SPK', 'All Work Orders') },
-                { key: 'UNASSIGNED', label: tr('Belum Ada Teknisi', 'Unassigned') },
-                { key: 'MINE', label: tr(`Tugas Saya (${userNickname})`, `My Tasks (${userNickname})`) },
-              ] as const
-            ).map((sc) => (
-              <button
-                key={sc.key}
-                type="button"
-                onClick={() => onChangeScope(sc.key)}
-                className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
-                  spkScope === sc.key
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
+            {isMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-xl"
               >
-                {sc.label}
-              </button>
-            ))}
-
-            <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
-
-            {(['ALL', 'OPEN', 'IN PROGRESS', 'PENDING PART', 'CLOSED'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => onChangeStatusFilter(st)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                  statusFilter === st
-                    ? 'bg-slate-800 text-white'
-                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {st === 'ALL' ? tr('Semua Status', 'All Status') : st}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowDateFilters((v) => !v)}
-            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-              showDateFilters || fromDate || toDate
-                ? 'border-sky-300 bg-sky-50 text-sky-800'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            {tr('Filter Tanggal', 'Date Filter')} {fromDate || toDate ? '●' : '▾'}
-          </button>
-        </div>
-
-        {showDateFilters && (
-          <div className="flex flex-wrap items-end gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500">Dari Tanggal</label>
-              <input
-                type="date"
-                title="Hari produksi mulai 08.00 WIB"
-                value={fromDate}
-                onChange={(e) => onChangeFromDate(e.target.value)}
-                className="mt-0.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500">Sampai Tanggal</label>
-              <input
-                type="date"
-                title="Akhir hari produksi pukul 08.00 WIB keesokan hari"
-                value={toDate}
-                onChange={(e) => onChangeToDate(e.target.value)}
-                className="mt-0.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-              />
-            </div>
-            {(fromDate || toDate) && (
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeFromDate('');
-                  onChangeToDate('');
-                }}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                Reset Tanggal
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* =================================================================== */}
-      {/* MOBILE HEADER: SEARCH + STAGE TABS (PERSIS MOCKUP MOBILE #3)        */}
-      {/* =================================================================== */}
-      <div className="space-y-2.5 md:hidden">
-        <div className="flex items-center gap-2">
-          <div className="flex flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path strokeLinecap="round" d="m20 20-3.5-3.5" />
-            </svg>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={tr('Cari #SPK, mesin, masalah...', 'Search #WO, machine, issue...')}
-              className="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
-            />
-            {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery('')} className="text-xs font-bold text-slate-400">
-                ×
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowMobileFilters((v) => !v)}
-            className={`flex h-9 items-center gap-1 rounded-xl border px-3 text-xs font-bold shadow-xs ${
-              showMobileFilters || spkScope !== 'ALL' || fromDate || toDate
-                ? 'border-sky-500 bg-sky-50 text-sky-700'
-                : 'border-slate-200 bg-white text-slate-700'
-            }`}
-          >
-            <span>Filter</span>
-          </button>
-        </div>
-
-        {showMobileFilters && (
-          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { key: 'ALL', label: 'Semua SPK' },
-                  { key: 'UNASSIGNED', label: 'Belum Ada Teknisi' },
-                  { key: 'MINE', label: `Tugas Saya (${userNickname})` },
-                ] as const
-              ).map((sc) => (
-                <button
-                  key={sc.key}
-                  type="button"
-                  onClick={() => onChangeScope(sc.key)}
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
-                    spkScope === sc.key ? 'bg-sky-600 text-white' : 'border border-slate-200 bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  {sc.label}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => onChangeFromDate(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-              />
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => onChangeToDate(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              {(fromDate || toDate || statusFilter !== 'ALL') ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onChangeFromDate('');
-                    onChangeToDate('');
-                    onChangeStatusFilter('ALL');
-                  }}
-                  className="text-xs font-bold text-rose-600"
+                  onClick={() => { setOpenMenuId(null); setDetailTarget({ item: s, focus: 'ALL' }); }}
+                  className="flex w-full items-center rounded-lg px-2.5 py-2 text-left font-bold text-[#0F172A] hover:bg-slate-50"
                 >
-                  Reset Semua Filter
+                  {tr('Lihat Detail', 'View Detail')}
                 </button>
-              ) : (
-                <span className="text-[11px] text-slate-400">{scopeLabel}</span>
-              )}
-              <button
-                type="button"
-                onClick={onExportExcel}
-                disabled={exporting}
-                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white"
-              >
-                {exporting ? 'Menyiapkan...' : 'Export Excel'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Mobile Stage Tabs Bar (OPEN | IN PROGRESS | PENDING | CLOSED) */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 pt-1 rounded-t-xl">
-          {STAGES.map((st) => {
-            const active = mobileStage === st.key;
-            const count = byStage[st.key].length;
-            return (
-              <button
-                key={st.key}
-                type="button"
-                onClick={() => handleSelectMobileTab(st.key)}
-                className={`relative whitespace-nowrap px-2.5 py-2 text-[11px] font-bold transition ${
-                  active
-                    ? 'text-sky-700 after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:bg-sky-600'
-                    : 'text-slate-500'
-                }`}
-              >
-                {st.shortLabel} ({count})
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => handleSelectMobileTab('ALL')}
-            className={`relative whitespace-nowrap px-2.5 py-2 text-[11px] font-bold transition ${
-              mobileStage === 'ALL'
-                ? 'text-sky-700 after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:bg-sky-600'
-                : 'text-slate-500'
-            }`}
-          >
-            SEMUA ({searchedList.length})
-          </button>
-        </div>
-      </div>
-
-      {/* =================================================================== */}
-      {/* LOADING STATE                                                       */}
-      {/* =================================================================== */}
-      {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500 shadow-xs">
-          Memuat daftar Work Order (SPK)...
-        </div>
-      ) : (
-        <>
-          {/* =============================================================== */}
-          {/* DESKTOP VIEW 1: PAPAN KANBAN 4 KOLOM                            */}
-          {/* =============================================================== */}
-          {viewMode === 'KANBAN' && (
-            <div className="hidden md:block">
-              {statusFilter !== 'ALL' && (
-                <div className="mb-3 flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-900">
-                  <span>
-                    Menampilkan khusus kolom <strong>{statusFilter}</strong>.
-                  </span>
+                {canExecSpk && (
                   <button
                     type="button"
-                    onClick={() => onChangeStatusFilter('ALL')}
-                    className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
+                    onClick={() => { setOpenMenuId(null); onEditSpk(s); }}
+                    className="flex w-full items-center rounded-lg px-2.5 py-2 text-left font-bold text-[#0F172A] hover:bg-slate-50"
                   >
-                    Tampilkan Semua 4 Kolom
+                    {stage === 'CLOSED' ? tr('Koreksi / Lihat Form', 'Edit / View Form') : tr('Perbarui / Eksekusi', 'Update / Execute')}
                   </button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-                {STAGES.map((stage) => {
-                  const colItems = byStage[stage.key];
-                  return (
-                    <div
-                      key={stage.key}
-                      className="flex min-h-[420px] flex-col rounded-xl border border-slate-200/90 bg-slate-100/70"
-                    >
-                      {/* Header Kolom Kanban */}
-                      <div
-                        className={`flex items-center justify-between rounded-t-xl border-b px-3 py-2.5 ${stage.headerBg}`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`h-2 w-2 rounded-full ${stage.dotCls}`} />
-                          <span className="text-xs font-extrabold tracking-wide">
-                            {stage.label}
-                          </span>
-                          <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-extrabold tabular-nums">
-                            {colItems.length}
-                          </span>
-                        </div>
-                        {stage.key === 'OPEN' && (
-                          <Link
-                            href="/spk?from=dashboard"
-                            title="Buat SPK Baru"
-                            className="flex h-6 w-6 items-center justify-center rounded-md bg-white/80 text-sm font-bold text-slate-700 hover:bg-white hover:text-sky-700"
-                          >
-                            +
-                          </Link>
-                        )}
-                      </div>
-
-                      {/* Daftar Kartu Kanban */}
-                      <div className="flex-1 space-y-2.5 overflow-y-auto p-2.5 max-h-[72vh]">
-                        {colItems.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-slate-300/80 bg-white/50 px-3 py-6 text-center text-[11px] text-slate-400">
-                            {statusFilter !== 'ALL' && statusFilter !== stage.key
-                              ? 'Terfilter status lain'
-                              : 'Tidak ada tiket'}
-                          </div>
-                        ) : (
-                          colItems.map((s) => {
-                            const cond = getConditionBadge(s);
-                            const techs = parseTechList(s.teknisi);
-                            const dtMin = getDowntimeMinutes(s, spkNow);
-                            const runningStop = Boolean(s.stop_at && !s.ready_at);
-                            const warn = spkNow > 0 ? getTimeWarnings(s, spkNow) : null;
-
-                            return (
-                              <article
-                                key={s.id_spk}
-                                className={`group rounded-xl border border-slate-200/90 border-l-[3.5px] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-sky-300 hover:shadow-md ${stage.stripeCls}`}
-                              >
-                                {/* Baris atas: #SPK + AUTO-PM + tanggal */}
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-mono text-xs font-extrabold text-slate-900">
-                                      #SPK-{s.no_spk}
-                                    </span>
-                                    {s.jenis_spk === 'PREVENTIVE' && (
-                                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700">
-                                        AUTO-PM
-                                      </span>
-                                    )}
-                                  </div>
-                                  <span className="text-[10px] font-medium text-slate-400">
-                                    {String(s.tanggal).slice(0, 10)} · {String(s.jam_kejadian || '').slice(0, 5)}
-                                  </span>
-                                </div>
-
-                                {/* Mesin & Sub-Mesin */}
-                                <h3 className="mt-1.5 text-[13px] font-bold leading-snug text-slate-900">
-                                  {s.equipment}
-                                </h3>
-                                <p className="truncate text-[11px] text-slate-500">
-                                  {s.sub_equipment} · {s.departemen} (S{s.shift})
-                                </p>
-
-                                {/* Keluhan singkat */}
-                                <p className="mt-1.5 line-clamp-2 rounded-md bg-slate-50 px-2 py-1.5 text-[11px] leading-relaxed text-slate-700">
-                                  {s.masalah}
-                                </p>
-
-                                {/* Badge Kondisi */}
-                                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-bold ${cond.cls}`}
-                                  >
-                                    {cond.label}
-                                  </span>
-                                  {s.sparepart_dipakai && (
-                                    <span className="max-w-[140px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600" title={s.sparepart_dipakai}>
-                                      Part: {s.sparepart_dipakai}
-                                    </span>
-                                  )}
-                                </div>
-
-                                {warn && (
-                                  <p className="mt-1.5 rounded bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">
-                                    ⚠ {warn}
-                                  </p>
-                                )}
-
-                                {/* Footer: Downtime + Avatar Inisial Teknisi */}
-                                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                                  <div
-                                    className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-                                      runningStop ? 'text-rose-600' : 'text-slate-500'
-                                    }`}
-                                    title={`Mesin stop: ${formatWib(s.stop_at)} · Siap: ${formatWib(s.ready_at)}`}
-                                  >
-                                    {runningStop && (
-                                      <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
-                                    )}
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5" aria-hidden="true">
-                                      <circle cx="12" cy="12" r="9" />
-                                      <path strokeLinecap="round" d="M12 7v5l3 2" />
-                                    </svg>
-                                    <span>{formatDurationCompact(dtMin)}</span>
-                                  </div>
-
-                                  {techs.length > 0 ? (
-                                    <div className="flex items-center -space-x-1.5" title={`Teknisi: ${techs.join(', ')}`}>
-                                      {techs.slice(0, 3).map((name) => (
-                                        <span
-                                          key={name}
-                                          className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold ring-2 ring-white ${avatarToneFor(name)}`}
-                                        >
-                                          {name.slice(0, 1).toUpperCase()}
-                                        </span>
-                                      ))}
-                                      {techs.length > 3 && (
-                                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-[9px] font-bold text-slate-700 ring-2 ring-white">
-                                          +{techs.length - 3}
-                                        </span>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="rounded-full border border-dashed border-amber-400 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                      Tanpa PIC
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Bar Tombol Aksi */}
-                                {(canExecSpk || (canAssignSpk && stage.key !== 'CLOSED') || allowDeleteSpk) && (
-                                  <div className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2">
-                                    {canExecSpk && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onEditSpk(s)}
-                                        className="flex-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-sky-700"
-                                      >
-                                        Update
-                                      </button>
-                                    )}
-                                    {canAssignSpk && stage.key !== 'CLOSED' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onAssignSpk(s)}
-                                        className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
-                                          techs.length > 0
-                                            ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                            : 'border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                                        }`}
-                                      >
-                                        {techs.length > 0 ? 'PIC' : 'Tugaskan'}
-                                      </button>
-                                    )}
-                                    {allowDeleteSpk && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onDeleteSpk(s)}
-                                        title="Hapus SPK"
-                                        aria-label={`Hapus SPK #${s.no_spk}`}
-                                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                                      >
-                                        ✕
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
-                              </article>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                )}
+                {canAssignSpk && stage !== 'CLOSED' && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenMenuId(null); onAssignSpk(s); }}
+                    className="flex w-full items-center rounded-lg px-2.5 py-2 text-left font-bold text-[#0284C7] hover:bg-sky-50"
+                  >
+                    {hasPic ? tr('Ubah PIC Teknisi', 'Change PIC') : tr('Tugaskan Teknisi', 'Assign PIC')}
+                  </button>
+                )}
+                {stage === 'PENDING PART' && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenMenuId(null); setDetailTarget({ item: s, focus: 'PART' }); }}
+                    className="flex w-full items-center rounded-lg px-2.5 py-2 text-left font-bold text-[#D97706] hover:bg-amber-50"
+                  >
+                    {tr('Cek Status Part', 'Check Sparepart')}
+                  </button>
+                )}
+                {allowDeleteSpk && (
+                  <button
+                    type="button"
+                    onClick={() => { setOpenMenuId(null); onDeleteSpk(s); }}
+                    className="flex w-full items-center rounded-lg px-2.5 py-2 text-left font-bold text-[#DC2626] hover:bg-rose-50"
+                  >
+                    {tr('Hapus SPK', 'Delete SPK')}
+                  </button>
+                )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
+        </div>
 
-          {/* =============================================================== */}
-          {/* DESKTOP VIEW 2: LIST / TABEL DETAIL                             */}
-          {/* =============================================================== */}
-          {viewMode === 'LIST' && (
-            <div className="hidden overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xs md:block">
-              {searchedList.length === 0 ? (
-                <p className="p-10 text-center text-xs text-slate-500">
-                  Tidak ada tiket SPK pada filter ini.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[960px] border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-600">
-                        <th className="px-3.5 py-2.5">No. SPK</th>
-                        <th className="px-3 py-2.5">Mesin &amp; Masalah</th>
-                        <th className="px-3 py-2.5">Pelapor &amp; Waktu</th>
-                        <th className="px-3 py-2.5">Teknisi &amp; Tindakan</th>
-                        <th className="px-3 py-2.5">Downtime / Perbaikan</th>
-                        <th className="px-3 py-2.5">Status</th>
-                        <th className="px-3.5 py-2.5 text-right">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {searchedList.map((s) => {
-                        const stage = normalizeStage(s.status);
-                        const stageMeta = STAGES.find((x) => x.key === stage) || STAGES[0];
-                        const cond = getConditionBadge(s);
-                        const dtMin = getDowntimeMinutes(s, spkNow);
-                        const repMin = getSpanMinutes(s.start_perbaikan, s.selesai_perbaikan);
-                        const warn = spkNow > 0 ? getTimeWarnings(s, spkNow) : null;
-                        const hasTech = Boolean(s.teknisi && s.teknisi.trim());
+        {/* B. EQUIPMENT & SUB-EQUIPMENT */}
+        <div className="mt-1">
+          <p className={`truncate font-black tracking-tight text-[#0F172A] ${isMobile ? 'text-[17px]' : 'text-[14.5px]'}`}>
+            {s.equipment}
+          </p>
+          <p className="truncate text-[12px] font-medium text-[#64748B]">
+            {s.sub_equipment || '—'} · S{s.shift || '—'}
+          </p>
+        </div>
 
-                        return (
-                          <tr key={s.id_spk} className="align-top transition hover:bg-sky-50/40">
-                            <td className="whitespace-nowrap px-3.5 py-3">
-                              <span className="font-mono font-extrabold text-slate-900">
-                                #SPK-{s.no_spk}
-                              </span>
-                              <div className="mt-1 flex flex-col gap-1">
-                                <span className={`inline-block w-fit rounded border px-1.5 py-0.5 text-[10px] font-bold ${cond.cls}`}>
-                                  {cond.label}
-                                </span>
-                                {s.jenis_spk === 'PREVENTIVE' && (
-                                  <span className="inline-block w-fit rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700">
-                                    AUTO-PM
-                                  </span>
-                                )}
-                              </div>
-                            </td>
+        {/* C. PROBLEM DESCRIPTION */}
+        <button
+          type="button"
+          onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+          className="mt-2.5 block w-full rounded-xl bg-[#F3F6FA] px-3 py-2 text-left text-[12.5px] font-medium leading-snug text-[#1E293B] hover:bg-[#EAF0F7]"
+        >
+          <span className="line-clamp-2">{s.masalah || '—'}</span>
+        </button>
 
-                            <td className="max-w-xs px-3 py-3">
-                              <p className="font-bold text-slate-900">
-                                {s.equipment}{' '}
-                                <span className="font-normal text-slate-500">→ {s.sub_equipment}</span>
-                              </p>
-                              <p className="mt-1 whitespace-pre-line text-[11px] text-slate-700">
-                                {s.masalah}
-                              </p>
-                              {warn && (
-                                <p className="mt-1 text-[10px] font-semibold text-amber-800">
-                                  ⚠ Cocokkan log shift: {warn}
-                                </p>
-                              )}
-                            </td>
+        {/* D. CONDITION & ASSIGNMENT BADGES (OPEN / IN PROGRESS) */}
+        {(stage === 'OPEN' || stage === 'IN PROGRESS') && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className={`inline-flex rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${cond.badgeCls}`}>
+              {cond.label}
+            </span>
+            {!hasPic ? (
+              <span className="inline-flex rounded-lg border border-[#FDE68A] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-extrabold text-[#B45309]">
+                {tr('Tanpa PIC', 'Unassigned')}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#334155]">
+                <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-extrabold ${avatarToneFor(techs[0])}`}>
+                  {techs[0].slice(0, 1).toUpperCase()}
+                </span>
+                <span className="max-w-[140px] truncate">{techs.join(', ')}</span>
+              </span>
+            )}
+          </div>
+        )}
 
-                            <td className="whitespace-nowrap px-3 py-3 text-[11px] text-slate-600">
-                              <p className="font-semibold text-slate-800">{s.requester}</p>
-                              <p>
-                                {s.departemen} · Shift {s.shift}
-                              </p>
-                              <p className="text-slate-400">
-                                {String(s.tanggal).slice(0, 10)} {String(s.jam_kejadian || '').slice(0, 5)} WIB
-                              </p>
-                              <p className="text-[10px] text-slate-400">
-                                Masuk: {formatWib(s.timestamp_input)}
-                              </p>
-                            </td>
-
-                            <td className="max-w-[220px] px-3 py-3 text-[11px] text-slate-600">
-                              <p className="font-bold text-slate-800">
-                                {hasTech ? s.teknisi : <span className="text-amber-700">Belum ada teknisi</span>}
-                              </p>
-                              <p className="mt-0.5 line-clamp-2 text-slate-600">{s.action || '—'}</p>
-                              {s.sparepart_dipakai && (
-                                <p className="mt-0.5 text-[10px] text-sky-700">
-                                  Part: {s.sparepart_dipakai}
-                                </p>
-                              )}
-                            </td>
-
-                            <td className="whitespace-nowrap px-3 py-3 text-[11px] text-slate-600">
-                              <p className="font-bold text-slate-900 tabular-nums">
-                                DT: {formatDurationCompact(dtMin)}
-                                {s.stop_at && !s.ready_at ? ' (berjalan)' : ''}
-                              </p>
-                              <p className="text-[10px] text-slate-500">
-                                Perbaikan: {repMin != null ? `${repMin} mnt` : '—'}
-                              </p>
-                              <p className="text-[10px] text-slate-400">
-                                Stop: {formatWib(s.stop_at)}
-                              </p>
-                              <p className="text-[10px] text-slate-400">
-                                Siap: {formatWib(s.ready_at)}
-                              </p>
-                            </td>
-
-                            <td className="whitespace-nowrap px-3 py-3">
-                              <span className={`inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold ${stageMeta.pillCls}`}>
-                                {stage}
-                              </span>
-                            </td>
-
-                            <td className="whitespace-nowrap px-3.5 py-3 text-right">
-                              <div className="flex flex-wrap justify-end gap-1.5">
-                                {canAssignSpk && stage !== 'CLOSED' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onAssignSpk(s)}
-                                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
-                                      hasTech
-                                        ? 'border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-                                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                                    }`}
-                                  >
-                                    {hasTech ? 'Ubah PIC' : 'Tugaskan'}
-                                  </button>
-                                )}
-                                {canExecSpk && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onEditSpk(s)}
-                                    className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
-                                  >
-                                    Update
-                                  </button>
-                                )}
-                                {allowDeleteSpk && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onDeleteSpk(s)}
-                                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                                  >
-                                    Hapus
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+        {/* E. PENDING PART PROCUREMENT SUMMARY & AVATARS */}
+        {stage === 'PENDING PART' && (
+          <div className="mt-2.5 space-y-2">
+            {proc && proc.total_items > 0 && (
+              <div className="rounded-xl border border-amber-200/80 bg-[#FFFBF2] px-2.5 py-2 text-[11.5px]">
+                <p className="line-clamp-1 font-extrabold text-[#0F172A]">{proc.items[0].description}</p>
+                <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#64748B]">
+                  <span>PP: <strong className="text-[#334155]">{proc.primary_pp_no || '—'}</strong></span>
+                  <span className="font-bold text-[#B45309]">{proc.primary_status}</span>
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* DESKTOP VIEW 3: CALENDAR BULANAN                                */}
-          {/* =============================================================== */}
-          {viewMode === 'CALENDAR' && (
-            <div className="hidden rounded-xl border border-slate-200/90 bg-white p-4 shadow-xs md:block space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => shiftCalendarMonth(-1)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                  >
-                    ←
-                  </button>
-                  <h2 className="min-w-40 text-center text-sm font-extrabold text-slate-900">
-                    {MONTH_NAMES_ID[calMonth - 1]} {calYear}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => shiftCalendarMonth(1)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                  >
-                    →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCalYear(wibToday.year);
-                      setCalMonth(wibToday.month);
-                    }}
-                    className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-100"
-                  >
-                    Bulan Ini
-                  </button>
-                </div>
-                <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-500">
-                  {STAGES.map((st) => (
-                    <span key={st.key} className="inline-flex items-center gap-1">
-                      <span className={`h-2 w-2 rounded-full ${st.dotCls}`} />
-                      {st.shortLabel}
+                {proc.primary_po_no && (
+                  <p className="text-[10.5px] text-[#64748B]">
+                    PO: <strong className="text-[#0F172A]">{proc.primary_po_no}</strong>
+                    {proc.primary_eta ? ` · ETA ${proc.primary_eta}` : ''}
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              {hasPic ? (
+                <div className="flex items-center -space-x-1">
+                  {techs.slice(0, 4).map((t) => (
+                    <span
+                      key={t}
+                      title={t}
+                      className={`flex h-7 w-7 items-center justify-center rounded-full border-2 border-white text-[11px] font-extrabold ${avatarToneFor(t)}`}
+                    >
+                      {t.slice(0, 1).toUpperCase()}
                     </span>
                   ))}
                 </div>
+              ) : (
+                <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-[#B45309]">
+                  {tr('Tanpa PIC', 'Unassigned')}
+                </span>
+              )}
+              {dtMin !== null && dtMin !== undefined && dtMin > 0 && (
+                <span className="suqma-kpi-num text-[11px] font-bold text-[#64748B]">
+                  DT: {formatDurationCompact(dtMin, lang)}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* CLOSED AVATARS */}
+        {stage === 'CLOSED' && hasPic && (
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center -space-x-1">
+              {techs.slice(0, 4).map((t) => (
+                <span
+                  key={t}
+                  title={t}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full border-2 border-white text-[11px] font-extrabold ${avatarToneFor(t)}`}
+                >
+                  {t.slice(0, 1).toUpperCase()}
+                </span>
+              ))}
+            </div>
+            {dtMin !== null && dtMin !== undefined && dtMin > 0 && (
+              <span className="suqma-kpi-num text-[11px] font-bold text-[#64748B]">
+                DT: {formatDurationCompact(dtMin, lang)}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* F. TIME & LIVE DOWNTIME (OPEN / IN PROGRESS) */}
+        {(stage === 'OPEN' || stage === 'IN PROGRESS') && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 text-[11.5px] font-medium text-[#64748B]">
+            <span className="inline-flex items-center gap-1.5">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="17" rx="2" />
+                <path strokeLinecap="round" d="M8 2v4M16 2v4M3 10h18" />
+              </svg>
+              <span>Lapor {formatReportShort(s.tanggal, s.jam_kejadian, lang)}</span>
+            </span>
+            {dtMin !== null && dtMin !== undefined && dtMin > 0 && (
+              <span className="suqma-kpi-num font-bold text-[#DC2626]">
+                {formatDurationCompact(dtMin, lang)}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* G. DYNAMIC ACTION BUTTONS */}
+        <div className="mt-3">
+          {stage === 'CLOSED' ? (
+            <button
+              type="button"
+              onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+              className="flex min-h-[34px] w-full items-center justify-between border-t border-[#E2E8F0] pt-2 text-[13px] font-bold text-[#0284C7] hover:text-[#0369A1]"
+            >
+              <span>Detail</span>
+              <span>›</span>
+            </button>
+          ) : stage === 'PENDING PART' ? (
+            <div className="grid grid-cols-12 gap-2">
+              <button
+                type="button"
+                onClick={() => setDetailTarget({ item: s, focus: 'PART' })}
+                className={`col-span-7 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#38BDF8] bg-white font-bold text-[#0284C7] transition hover:bg-sky-50 ${
+                  isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                }`}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4 shrink-0" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 12 20 7.5M12 12v9M12 12 4 7.5" />
+                </svg>
+                <span>{tr('Cek Part', 'Check Part')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+                className={`col-span-5 inline-flex items-center justify-center rounded-xl border border-[#CBD5E1] bg-white font-bold text-[#334155] transition hover:bg-slate-50 ${
+                  isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                }`}
+              >
+                Detail
+              </button>
+            </div>
+          ) : stage === 'OPEN' && !hasPic ? (
+            <div className="grid grid-cols-12 gap-2">
+              {canAssignSpk ? (
+                <button
+                  type="button"
+                  onClick={() => onAssignSpk(s)}
+                  className={`col-span-7 inline-flex items-center justify-center rounded-xl bg-[#0284C7] font-bold text-white shadow-xs transition hover:bg-[#0369A1] ${
+                    isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                  }`}
+                >
+                  {tr('Tugaskan', 'Assign')}
+                </button>
+              ) : canExecSpk ? (
+                <button
+                  type="button"
+                  onClick={() => onEditSpk(s)}
+                  className={`col-span-7 inline-flex items-center justify-center rounded-xl bg-[#0284C7] font-bold text-white shadow-xs transition hover:bg-[#0369A1] ${
+                    isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                  }`}
+                >
+                  {tr('Ambil Tugas', 'Take Task')}
+                </button>
+              ) : (
+                <div className="col-span-7" />
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+                className={`col-span-5 inline-flex items-center justify-center rounded-xl border border-[#CBD5E1] bg-white font-bold text-[#334155] transition hover:bg-slate-50 ${
+                  isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                }`}
+              >
+                Detail
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-12 gap-2">
+              {canExecSpk ? (
+                <button
+                  type="button"
+                  onClick={() => onEditSpk(s)}
+                  className={`col-span-7 inline-flex items-center justify-center rounded-xl border border-[#38BDF8] bg-white font-bold text-[#0284C7] transition hover:bg-sky-50 ${
+                    isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                  }`}
+                >
+                  {tr('Perbarui', 'Update')}
+                </button>
+              ) : (
+                <div className="col-span-7" />
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+                className={`col-span-5 inline-flex items-center justify-center rounded-xl border border-[#CBD5E1] bg-white font-bold text-[#334155] transition hover:bg-slate-50 ${
+                  isMobile ? 'min-h-[44px] text-sm' : 'min-h-[36px] text-xs'
+                }`}
+              >
+                Detail
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderAdvancedFilterFields = () => (
+    <div className="space-y-3 text-xs">
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="block space-y-1">
+          <span className="font-bold text-[#475569]">{tr('Dari Tanggal', 'From Date')}</span>
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => { onChangeFromDate(e.target.value); setListPage(1); }}
+            className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-sm text-[#0F172A] sm:text-xs"
+          />
+        </label>
+        <label className="block space-y-1">
+          <span className="font-bold text-[#475569]">{tr('Sampai Tanggal', 'To Date')}</span>
+          <input
+            type="date"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={(e) => { onChangeToDate(e.target.value); setListPage(1); }}
+            className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-sm text-[#0F172A] sm:text-xs"
+          />
+        </label>
+      </div>
+
+      <label className="block space-y-1">
+        <span className="font-bold text-[#475569]">{tr('Status SPK', 'Work Order Status')}</span>
+        <select
+          value={statusFilter}
+          onChange={(e) => { onChangeStatusFilter(e.target.value); setListPage(1); }}
+          className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 font-semibold text-[#0F172A]"
+        >
+          <option value="ALL">{tr('Semua Status', 'All Statuses')}</option>
+          <option value="OPEN">Open</option>
+          <option value="IN PROGRESS">In Progress</option>
+          <option value="PENDING PART">Pending Part</option>
+          <option value="CLOSED">Closed</option>
+        </select>
+      </label>
+
+      <label className="block space-y-1">
+        <span className="font-bold text-[#475569]">Equipment</span>
+        <select
+          value={equipFilter}
+          onChange={(e) => { setEquipFilter(e.target.value); setListPage(1); }}
+          className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 font-semibold text-[#0F172A]"
+        >
+          <option value="">{tr('Semua Mesin', 'All Machines')}</option>
+          {filterOptions.equipments.map((eq) => <option key={eq} value={eq}>{eq}</option>)}
+        </select>
+      </label>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="block space-y-1">
+          <span className="font-bold text-[#475569]">{tr('Departemen', 'Department')}</span>
+          <select
+            value={deptFilter}
+            onChange={(e) => { setDeptFilter(e.target.value); setListPage(1); }}
+            className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 font-semibold text-[#0F172A]"
+          >
+            <option value="">{tr('Semua', 'All')}</option>
+            {filterOptions.departments.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="font-bold text-[#475569]">Shift</span>
+          <select
+            value={shiftFilter}
+            onChange={(e) => { setShiftFilter(e.target.value); setListPage(1); }}
+            className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 font-semibold text-[#0F172A]"
+          >
+            <option value="ALL">{tr('Semua', 'All')}</option>
+            <option value="1">Shift 1</option>
+            <option value="2">Shift 2</option>
+            <option value="3">Shift 3</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="block space-y-1">
+          <span className="font-bold text-[#475569]">{tr('Kondisi Mesin', 'Condition')}</span>
+          <select
+            value={condFilter}
+            onChange={(e) => { setCondFilter(e.target.value); setListPage(1); }}
+            className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 font-semibold text-[#0F172A]"
+          >
+            <option value="ALL">{tr('Semua', 'All')}</option>
+            <option value="STOP_TOTAL">Stop Total</option>
+            <option value="ABNORMAL">Abnormal</option>
+            <option value="SUPPORT">Support / Modif</option>
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="font-bold text-[#475569]">PIC Teknisi</span>
+          <select
+            value={picFilter}
+            onChange={(e) => { setPicFilter(e.target.value); setListPage(1); }}
+            className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 font-semibold text-[#0F172A]"
+          >
+            <option value="">{tr('Semua PIC', 'All PIC')}</option>
+            {filterOptions.pics.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <label className="block space-y-1">
+        <span className="font-bold text-[#475569]">{tr('Urutan Tiket', 'Sort Order')}</span>
+        <select
+          value={sortMode}
+          onChange={(e) => setSortMode(e.target.value as SortMode)}
+          className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 font-semibold text-[#0F172A]"
+        >
+          <option value="PRIORITY">{tr('Prioritas (Stop Total & Tanpa PIC)', 'Priority (Stop Total & Unassigned)')}</option>
+          <option value="NEWEST">{tr('Terbaru', 'Newest')}</option>
+          <option value="OLDEST">{tr('Terlama Menunggu', 'Oldest First')}</option>
+          <option value="LONGEST_DOWNTIME">{tr('Downtime Terlama', 'Longest Downtime')}</option>
+        </select>
+      </label>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3.5 overflow-x-clip">
+      {/* ================================================================= */}
+      {/* ROW 1 — PAGE TITLE, VIEW SWITCHER & CREATE NEW SPK                */}
+      {/* ================================================================= */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <h1 className="text-[26px] font-black leading-tight tracking-[-0.03em] text-[#0F172A] md:text-[28px]">
+            {tr('Manajemen SPK', 'Work Orders (SPK)')}
+          </h1>
+          <p className="mt-0.5 hidden text-xs font-medium text-[#64748B] sm:block">
+            {totalAllCount} {tr('tiket', 'tickets')} •{' '}
+            <strong className="font-bold text-[#0F172A]">{totalActiveCount}</strong>{' '}
+            {tr('pekerjaan aktif', 'active work orders')}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Desktop View Switcher: [ Kanban | Daftar | Kalender ] */}
+          <div className="hidden items-center rounded-xl border border-[#CBD5E1] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)] md:inline-flex">
+            {(
+              [
+                ['KANBAN', 'Kanban'],
+                ['LIST', tr('Daftar', 'List')],
+                ['CALENDAR', tr('Kalender', 'Calendar')],
+              ] as const
+            ).map(([vm, lbl]) => {
+              const active = viewMode === vm;
+              return (
+                <button
+                  key={vm}
+                  type="button"
+                  onClick={() => setViewMode(vm)}
+                  className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3.5 text-[13px] font-extrabold transition ${
+                    active
+                      ? 'bg-[#0284C7] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <span>{lbl}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <Link
+            href="/spk"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0284C7] px-4 text-[13.5px] font-extrabold text-white shadow-xs transition hover:bg-[#0369A1]"
+          >
+            <span>+</span>
+            <span className="hidden sm:inline">{tr('SPK Baru', 'New SPK')}</span>
+            <span className="sm:hidden">SPK</span>
+          </Link>
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* ROW 2 — COMPACT SEARCH & FILTER TOOLBAR                           */}
+      {/* ================================================================= */}
+      {/* Desktop Single Toolbar */}
+      <div className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[240px] max-w-[320px] flex-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path strokeLinecap="round" d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setListPage(1); }}
+              placeholder={tr('Cari nomor SPK, mesin, keluhan atau teknisi...', 'Search SPK #, machine, problem, or tech...')}
+              className="h-[40px] w-full rounded-xl border border-[#CBD5E1] bg-white pl-9 pr-3 text-[13px] font-medium text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0284C7] focus:outline-none"
+            />
+          </div>
+
+          {/* Quick Filters: [ Semua SPK ] [ Tanpa PIC ] [ Tugas Saya ] */}
+          {(
+            [
+              ['ALL', tr('Semua SPK', 'All SPK')],
+              ['UNASSIGNED', tr('Tanpa PIC', 'Unassigned')],
+              ['MINE', tr('Tugas Saya', 'My Tasks')],
+            ] as const
+          ).map(([sc, lbl]) => {
+            const active = spkScope === sc;
+            return (
+              <button
+                key={sc}
+                type="button"
+                onClick={() => { onChangeScope(sc); setListPage(1); }}
+                className={`h-[40px] rounded-xl border px-3.5 text-[13px] font-bold transition ${
+                  active
+                    ? 'border-[#0284C7] bg-[#0284C7] text-white shadow-xs'
+                    : 'border-[#CBD5E1] bg-white text-[#334155] hover:border-[#94A3B8] hover:text-[#0F172A]'
+                }`}
+              >
+                {lbl}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            aria-label={tr('Urutkan', 'Sort')}
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+            className="h-[40px] rounded-xl border border-[#CBD5E1] bg-white px-3 text-[13px] font-semibold text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+          >
+            <option value="PRIORITY">{tr('Urut: Prioritas', 'Sort: Priority')}</option>
+            <option value="NEWEST">{tr('Urut: Terbaru', 'Sort: Newest')}</option>
+            <option value="OLDEST">{tr('Urut: Terlama', 'Sort: Oldest')}</option>
+            <option value="LONGEST_DOWNTIME">{tr('Urut: Downtime Terlama', 'Sort: Longest Downtime')}</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setAdvFilterOpen(true)}
+            className="inline-flex h-[40px] items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-[13px] font-bold text-[#334155] shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-[#0284C7] hover:text-[#0284C7]"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 5h18l-7 8v5l-4 2v-7L3 5Z" />
+            </svg>
+            <span>Filter</span>
+            {activeAdvancedCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#0284C7] px-1 text-[10px] font-extrabold text-white">
+                {activeAdvancedCount}
+              </span>
+            )}
+          </button>
+
+          <ActionButton
+            variant="secondary"
+            size="sm"
+            loading={exporting}
+            onClick={onExportExcel}
+          >
+            {tr('Export Excel', 'Export Excel')}
+          </ActionButton>
+        </div>
+      </div>
+
+      {/* Mobile Search + Filter + Quick Filters + 4 Status Tabs */}
+      <div className="space-y-2.5 md:hidden">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path strokeLinecap="round" d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setListPage(1); }}
+              placeholder={tr('Cari SPK atau mesin', 'Search SPK or machine')}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white pl-9 pr-3 text-base text-[#0F172A]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileFilterOpen(true)}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#38BDF8] bg-white px-4 text-sm font-bold text-[#0284C7]"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+              <path strokeLinecap="round" d="M4 7h16M4 17h16" />
+              <circle cx="9" cy="7" r="2" fill="white" />
+              <circle cx="15" cy="17" r="2" fill="white" />
+            </svg>
+            <span>Filter</span>
+            {activeAdvancedCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#0284C7] px-1 text-[10px] font-extrabold text-white">
+                {activeAdvancedCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* 3 Quick Filters */}
+        <div className="grid grid-cols-3 gap-2">
+          {(
+            [
+              ['ALL', tr('Semua SPK', 'All SPK')],
+              ['UNASSIGNED', tr('Tanpa PIC', 'Unassigned')],
+              ['MINE', tr('Tugas Saya', 'My Tasks')],
+            ] as const
+          ).map(([sc, lbl]) => (
+            <button
+              key={`m-${sc}`}
+              type="button"
+              onClick={() => { onChangeScope(sc); setListPage(1); }}
+              className={`min-h-[40px] rounded-xl border px-2 text-[13px] font-bold transition ${
+                spkScope === sc
+                  ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                  : 'border-[#CBD5E1] bg-white text-[#334155]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+
+        {/* 4 Mobile Status Tabs: Open | Proses | Part | Selesai */}
+        <div className="grid grid-cols-4 border-b border-[#E2E8F0]">
+          {STAGES.map((st) => {
+            const active = mobileStage === st.key;
+            const cnt = groupedByStage[st.key].length;
+            return (
+              <button
+                key={`mtab-${st.key}`}
+                type="button"
+                onClick={() => setMobileStage(st.key)}
+                className={`flex min-h-[44px] items-center justify-center gap-1 border-b-[2.5px] px-1 text-[13px] font-extrabold transition ${
+                  active
+                    ? 'border-[#0284C7] text-[#0284C7]'
+                    : 'border-transparent text-[#64748B]'
+                }`}
+              >
+                <span>{lang === 'en' ? st.mobileShortEn : st.mobileShortId}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-extrabold ${
+                    active ? 'bg-[#E0F2FE] text-[#0284C7]' : 'bg-slate-200/80 text-[#475569]'
+                  }`}
+                >
+                  {cnt}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* ROW 3 — WORKSPACE CONTENT                                         */}
+      {/* ================================================================= */}
+      {loading && spkList.length === 0 ? (
+        <LoadingSkeleton variant="card" count={4} />
+      ) : (
+        <>
+          {/* MOBILE SINGLE-COLUMN CARD LIST */}
+          <div className="space-y-3 pb-4 md:hidden">
+            {groupedByStage[mobileStage].length === 0 ? (
+              <EmptyState
+                title={tr('Belum ada pekerjaan pada tahap ini', 'No work orders in this stage')}
+                action={activeAdvancedCount > 0 || search ? <ActionButton size="sm" variant="secondary" onClick={resetAllFilters}>Reset Filter</ActionButton> : undefined}
+              />
+            ) : (
+              <>
+                {(mobileStage === 'CLOSED'
+                  ? groupedByStage.CLOSED.slice(0, closedVisibleCount)
+                  : groupedByStage[mobileStage]
+                ).map((s) => renderCard(s, true))}
+                {mobileStage === 'CLOSED' && groupedByStage.CLOSED.length > closedVisibleCount && (
+                  <ActionButton
+                    fullWidth
+                    variant="secondary"
+                    onClick={() => setClosedVisibleCount((n) => n + 15)}
+                  >
+                    {tr(
+                      `Muat 15 tiket lagi (${groupedByStage.CLOSED.length - closedVisibleCount} tersisa)`,
+                      `Load 15 more (${groupedByStage.CLOSED.length - closedVisibleCount} remaining)`
+                    )}
+                  </ActionButton>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* DESKTOP KANBAN BOARD (4 COLUMNS) */}
+          {viewMode === 'KANBAN' && (
+            <div className="hidden gap-3 md:flex md:items-start">
+              {STAGES.map((st) => {
+                const items = groupedByStage[st.key];
+                const isColCollapsed = Boolean(collapsedCols[st.key]);
+                const visibleItems =
+                  st.key === 'CLOSED' ? items.slice(0, closedVisibleCount) : items;
+
+                if (isColCollapsed) {
+                  return (
+                    <button
+                      key={st.key}
+                      type="button"
+                      onClick={() => toggleColumnCollapse(st.key)}
+                      title={tr(`Buka kolom ${st.labelId}`, `Expand ${st.labelEn} column`)}
+                      className={`flex w-12 shrink-0 flex-col items-center gap-3 rounded-2xl border py-3.5 transition hover:opacity-90 ${st.headerBg}`}
+                    >
+                      <span className={`h-2.5 w-2.5 rounded-full ${st.dotCls}`} />
+                      <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-black ${st.pillCls}`}>
+                        {items.length}
+                      </span>
+                      <span className={`[writing-mode:vertical-rl] text-xs font-black tracking-wide ${st.titleColor}`}>
+                        {lang === 'en' ? st.labelEn : st.labelId}
+                      </span>
+                    </button>
+                  );
+                }
+
+                return (
+                  <div
+                    key={st.key}
+                    className={`flex min-w-0 flex-1 flex-col rounded-2xl border ${st.colBg}`}
+                  >
+                    {/* Sticky Column Header */}
+                    <div className={`sticky top-0 z-10 flex items-center justify-between gap-2 rounded-t-2xl border-b px-3.5 py-2.5 ${st.headerBg}`}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${st.dotCls}`} />
+                        <h2 className={`truncate text-[15px] font-black tracking-[-0.02em] ${st.titleColor}`}>
+                          {lang === 'en' ? st.labelEn : st.labelId}
+                        </h2>
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-black tabular-nums ${st.pillCls}`}>
+                          {items.length}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleColumnCollapse(st.key)}
+                        title={tr('Lipat kolom', 'Collapse column')}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[#475569] transition hover:bg-white/70 hover:text-[#0F172A]"
+                      >
+                        —
+                      </button>
+                    </div>
+
+                    {/* Column Cards */}
+                    <div className="max-h-[calc(100vh-235px)] space-y-2.5 overflow-y-auto p-2.5">
+                      {visibleItems.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white/60 px-3 py-8 text-center">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-7 w-7 text-[#94A3B8]" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17l3 3 4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.3 2.3-2.8-2.8 2.3-2.3Z" />
+                          </svg>
+                          <p className="mt-2 text-xs font-semibold text-[#64748B]">
+                            {tr('Belum ada pekerjaan aktif', 'No active work orders')}
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          {visibleItems.map((s) => renderCard(s, false))}
+                          {st.key === 'CLOSED' && items.length > closedVisibleCount && (
+                            <button
+                              type="button"
+                              onClick={() => setClosedVisibleCount((n) => n + 15)}
+                              className="w-full rounded-xl border border-[#CBD5E1] bg-white py-2 text-xs font-bold text-[#0284C7] hover:bg-sky-50"
+                            >
+                              {tr(
+                                `Muat 15 lagi (${items.length - closedVisibleCount} tersisa)`,
+                                `Load 15 more (${items.length - closedVisibleCount} left)`
+                              )}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* DESKTOP LIST VIEW (IDENTICAL TO ANALYTICS SPK TABLE) */}
+          {viewMode === 'LIST' && (
+            <div className="hidden overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block">
+              <div className="max-h-[580px] overflow-auto">
+                <table className="min-w-full border-collapse text-left text-[13px]">
+                  <thead className="sticky top-0 z-10 border-b border-[#E2E8F0] bg-[#EEF2F6]">
+                    <tr>
+                      <th className="whitespace-nowrap px-4 py-2.5 font-extrabold text-[#0F172A]">No. SPK</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-extrabold text-[#0F172A]">{tr('Tanggal Lapor', 'Reported')}</th>
+                      <th className="px-3.5 py-2.5 font-extrabold text-[#0F172A]">{tr('Mesin & Keluhan', 'Equipment & Problem')}</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-extrabold text-[#0F172A]">{tr('Kondisi', 'Condition')}</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-extrabold text-[#0F172A]">PIC</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-extrabold text-[#0F172A]">Status</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 text-right font-extrabold text-[#0F172A]">Downtime</th>
+                      <th className="whitespace-nowrap px-4 py-2.5 text-right font-extrabold text-[#0F172A]">{tr('Aksi', 'Action')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                    {pagedList.map((s) => {
+                      const stage = normalizeStage(s.status);
+                      const cond = getConditionMeta(s.kondisi_mesin_saat_lapor);
+                      const dtMin = getDowntimeMinutes(s, spkNow);
+                      const stCls =
+                        stage === 'CLOSED'
+                          ? 'bg-emerald-50 text-[#059669] border-emerald-200'
+                          : stage === 'PENDING PART'
+                            ? 'bg-amber-50 text-[#D97706] border-amber-200'
+                            : stage === 'IN PROGRESS'
+                              ? 'bg-purple-50 text-[#7C3AED] border-purple-200'
+                              : 'bg-sky-50 text-[#0284C7] border-sky-200';
+                      return (
+                        <tr
+                          key={`l-${s.id_spk}`}
+                          onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+                          className="cursor-pointer hover:bg-slate-50/90"
+                        >
+                          <td className="whitespace-nowrap px-4 py-3 font-extrabold text-[#0284C7]">#SPK-{s.no_spk}</td>
+                          <td className="whitespace-nowrap px-3 py-3 text-xs font-medium text-[#475569]">
+                            {formatReportShort(s.tanggal, s.jam_kejadian, lang)}
+                          </td>
+                          <td className="max-w-[320px] px-3.5 py-3">
+                            <p className="font-extrabold text-[#0F172A]">{s.equipment} <span className="font-semibold text-[#64748B]">· {s.sub_equipment}</span></p>
+                            <p className="line-clamp-1 text-xs text-[#475569]">{s.masalah}</p>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <span className={`inline-flex rounded-lg border px-2 py-0.5 text-[10.5px] font-extrabold ${cond.badgeCls}`}>
+                              {cond.label}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-xs font-semibold text-[#0F172A]">
+                            {s.teknisi || <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-[#B45309]">Tanpa PIC</span>}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${stCls}`}>
+                              {stage}
+                            </span>
+                          </td>
+                          <td className="suqma-kpi-num whitespace-nowrap px-3 py-3 text-right font-bold text-[#0F172A]">
+                            {formatDurationCompact(dtMin, lang)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                            <div className="inline-flex gap-1.5">
+                              {canExecSpk && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditSpk(s)}
+                                  className="rounded-lg border border-[#38BDF8] px-2.5 py-1 text-xs font-bold text-[#0284C7] hover:bg-sky-50"
+                                >
+                                  {tr('Perbarui', 'Update')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDetailTarget({ item: s, focus: 'ALL' })}
+                                className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs font-bold text-[#334155] hover:bg-slate-50"
+                              >
+                                Detail
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex items-center justify-between border-t border-[#E2E8F0] px-4 py-2.5 text-xs text-[#475569]">
+                <div className="flex items-center gap-2">
+                  <span>{tr('Halaman', 'Page')} <strong>{safeListPage}</strong> / {totalListPages} ({listSorted.length} SPK)</span>
+                  <select
+                    value={listPageSize}
+                    onChange={(e) => { setListPageSize(Number(e.target.value)); setListPage(1); }}
+                    className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs font-bold"
+                  >
+                    {[15, 25, 50, 100].map((n) => <option key={n} value={n}>{n} / hal</option>)}
+                  </select>
+                </div>
+                <div className="flex gap-1.5">
+                  <ActionButton variant="secondary" size="sm" disabled={safeListPage <= 1} onClick={() => setListPage((p) => p - 1)}>Prev</ActionButton>
+                  <ActionButton variant="secondary" size="sm" disabled={safeListPage >= totalListPages} onClick={() => setListPage((p) => p + 1)}>Next</ActionButton>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* DESKTOP CALENDAR VIEW */}
+          {viewMode === 'CALENDAR' && (
+            <div className="hidden rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h2 className="text-[18px] font-black capitalize tracking-[-0.025em] text-[#0F172A]">
+                    {calMonthLabel}
+                  </h2>
+                  <p className="text-[11px] font-medium text-[#64748B]">
+                    {tr('Dikelompokkan berdasarkan tanggal kejadian laporan SPK.', 'Grouped by reported incident date.')}
+                  </p>
+                </div>
+                <div className="flex gap-1.5">
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      setCalMonth((c) => (c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 }))
+                    }
+                  >
+                    ‹ {tr('Bulan Lalu', 'Prev')}
+                  </ActionButton>
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const n = new Date();
+                      setCalMonth({ y: n.getFullYear(), m: n.getMonth() });
+                    }}
+                  >
+                    {tr('Hari Ini', 'Today')}
+                  </ActionButton>
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      setCalMonth((c) => (c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 }))
+                    }
+                  >
+                    {tr('Berikutnya', 'Next')} ›
+                  </ActionButton>
+                </div>
               </div>
 
-              <div className="grid grid-cols-7 border-l border-t border-slate-200">
+              <div className="grid grid-cols-7 gap-1 text-center text-xs font-extrabold text-[#475569]">
                 {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d) => (
-                  <div
-                    key={d}
-                    className="border-b border-r border-slate-200 bg-slate-50 py-2 text-center text-[11px] font-bold text-slate-600"
-                  >
-                    {d}
-                  </div>
+                  <div key={d} className="py-1.5">{d}</div>
                 ))}
-                {calendarCells.map((cell) => {
-                  const list = spkByDate.get(cell.iso) || [];
-                  const isToday = cell.iso === wibToday.todayIso;
+              </div>
+              <div className="grid grid-cols-7 gap-1">
+                {calCells.map((cell) => {
+                  const events = spkByDate.get(cell.iso) || [];
                   return (
                     <div
                       key={cell.iso}
-                      className={`min-h-24 border-b border-r border-slate-200 p-1.5 ${
-                        cell.inMonth ? 'bg-white' : 'bg-slate-50/70 text-slate-400'
+                      className={`min-h-[96px] rounded-xl border p-1.5 ${
+                        cell.inMonth ? 'border-[#E2E8F0] bg-white' : 'border-transparent bg-slate-50/70 opacity-60'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                            isToday ? 'bg-sky-600 text-white' : 'text-slate-700'
-                          }`}
-                        >
-                          {cell.day}
-                        </span>
-                        {list.length > 0 && (
-                          <span className="text-[10px] font-bold text-slate-400">{list.length}</span>
-                        )}
-                      </div>
+                      <p className="text-right text-[11px] font-bold text-[#64748B]">{cell.day}</p>
                       <div className="mt-1 space-y-1">
-                        {list.slice(0, 3).map((s) => {
-                          const stage = normalizeStage(s.status);
-                          const meta = STAGES.find((x) => x.key === stage) || STAGES[0];
+                        {events.slice(0, 3).map((ev) => {
+                          const st = normalizeStage(ev.status);
+                          const pill =
+                            st === 'CLOSED'
+                              ? 'bg-emerald-50 text-[#059669] border-emerald-200'
+                              : st === 'PENDING PART'
+                                ? 'bg-amber-50 text-[#B45309] border-amber-200'
+                                : st === 'IN PROGRESS'
+                                  ? 'bg-purple-50 text-[#7C3AED] border-purple-200'
+                                  : 'bg-sky-50 text-[#0284C7] border-sky-200';
                           return (
                             <button
-                              key={s.id_spk}
+                              key={`ev-${ev.id_spk}`}
                               type="button"
-                              disabled={!canExecSpk}
-                              onClick={() => canExecSpk && onEditSpk(s)}
-                              className={`block w-full truncate rounded px-1.5 py-0.5 text-left text-[10px] font-bold transition hover:opacity-85 ${meta.pillCls}`}
-                              title={`#SPK-${s.no_spk} ${s.equipment} (${stage})`}
+                              onClick={() => setDetailTarget({ item: ev, focus: 'ALL' })}
+                              className={`block w-full truncate rounded-md border px-1.5 py-0.5 text-left text-[10.5px] font-bold ${pill}`}
                             >
-                              #{s.no_spk} {s.equipment}
+                              #{ev.no_spk} {ev.equipment}
                             </button>
                           );
                         })}
-                        {list.length > 3 && (
-                          <p className="px-1 text-[10px] font-semibold text-slate-500">
-                            +{list.length - 3} tiket lagi
-                          </p>
+                        {events.length > 3 && (
+                          <p className="text-center text-[10px] font-bold text-[#64748B]">+{events.length - 3} lainnya</p>
                         )}
                       </div>
                     </div>
@@ -1192,119 +1584,66 @@ export default function SpkWorkspaceView({
               </div>
             </div>
           )}
-
-          {/* =============================================================== */}
-          {/* MOBILE VIEW: KARTU ERGONOMIS + FAB '+' (PERSIS MOCKUP MOBILE #3)*/}
-          {/* =============================================================== */}
-          <div className="space-y-3 md:hidden">
-            {mobileItems.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 shadow-xs">
-                Tidak ada tiket SPK pada tab <strong>{mobileStage}</strong>.
-              </div>
-            ) : (
-              mobileItems.map((s) => {
-                const stage = normalizeStage(s.status);
-                const cond = getConditionBadge(s);
-                const techs = parseTechList(s.teknisi);
-                const dtMin = getDowntimeMinutes(s, spkNow);
-                const runningStop = Boolean(s.stop_at && !s.ready_at);
-                const warn = spkNow > 0 ? getTimeWarnings(s, spkNow) : null;
-
-                return (
-                  <article
-                    key={s.id_spk}
-                    className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-slate-900">
-                          <span className="font-mono text-sky-700">#SPK-{s.no_spk}</span> · {s.equipment}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          {s.sub_equipment} · {s.departemen} (S{s.shift})
-                        </p>
-                      </div>
-                      <span className={`shrink-0 rounded border px-2 py-0.5 text-[10px] font-bold ${cond.cls}`}>
-                        {cond.label}
-                      </span>
-                    </div>
-
-                    <p className="whitespace-pre-line rounded-xl bg-slate-50 p-2.5 text-xs text-slate-800">
-                      {s.masalah}
-                    </p>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                      <span className={`inline-flex items-center gap-1 font-semibold tabular-nums ${runningStop ? 'text-rose-600' : ''}`}>
-                        {runningStop && <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />}
-                        ⏱ {formatDurationCompact(dtMin)} · {String(s.tanggal).slice(0, 10)} {String(s.jam_kejadian || '').slice(0, 5)}
-                      </span>
-                      <span className="font-semibold text-slate-700">
-                        {techs.length > 0 ? `PIC: ${techs.join(', ')}` : 'Belum ada PIC'}
-                      </span>
-                    </div>
-
-                    {s.action && (
-                      <p className="border-t border-slate-100 pt-2 text-[11px] text-slate-600">
-                        <strong>Tindakan:</strong> {s.action}
-                      </p>
-                    )}
-
-                    {warn && (
-                      <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800">
-                        ⚠ {warn}
-                      </p>
-                    )}
-
-                    {/* Tombol Aksi Ramah Ibu Jari */}
-                    <div className="space-y-2 pt-1">
-                      {canExecSpk && (
-                        <button
-                          type="button"
-                          onClick={() => onEditSpk(s)}
-                          className="w-full rounded-xl bg-sky-600 py-2.5 text-xs font-extrabold tracking-wide text-white shadow-xs active:bg-sky-700"
-                        >
-                          UPDATE / EKSEKUSI
-                        </button>
-                      )}
-                      {((canAssignSpk && stage !== 'CLOSED') || allowDeleteSpk) && (
-                        <div className="flex gap-2">
-                          {canAssignSpk && stage !== 'CLOSED' && (
-                            <button
-                              type="button"
-                              onClick={() => onAssignSpk(s)}
-                              className="flex-1 rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-700 active:bg-slate-50"
-                            >
-                              {techs.length > 0 ? 'Ubah Teknisi' : 'Tugaskan Teknisi'}
-                            </button>
-                          )}
-                          {allowDeleteSpk && (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteSpk(s)}
-                              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 active:bg-rose-100"
-                            >
-                              Hapus
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-
-            {/* Floating Action Button '+' di atas Bottom Navigation Bar */}
-            <Link
-              href="/spk?from=dashboard"
-              aria-label="Buat SPK Baru"
-              className="fixed bottom-20 right-4 z-20 flex h-12 w-12 items-center justify-center rounded-full bg-sky-600 text-2xl font-bold text-white shadow-lg ring-4 ring-white/80 active:bg-sky-700"
-            >
-              +
-            </Link>
-          </div>
         </>
       )}
-    </section>
+
+      {/* DESKTOP ADVANCED FILTER DRAWER */}
+      <ModalDrawer
+        open={advFilterOpen}
+        onClose={() => setAdvFilterOpen(false)}
+        mode="drawer"
+        title={tr('Filter Lanjutan Manajemen SPK', 'Advanced Work Order Filters')}
+      >
+        <div className="space-y-4">
+          {renderAdvancedFilterFields()}
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <ActionButton variant="secondary" onClick={() => { resetAllFilters(); setAdvFilterOpen(false); }}>
+              Reset
+            </ActionButton>
+            <ActionButton onClick={() => setAdvFilterOpen(false)}>
+              {tr('Terapkan', 'Apply')}
+            </ActionButton>
+          </div>
+        </div>
+      </ModalDrawer>
+
+      {/* MOBILE FILTER BOTTOM SHEET */}
+      <BottomSheet
+        open={mobileFilterOpen}
+        onClose={() => setMobileFilterOpen(false)}
+        title={tr('Filter & Urutan SPK', 'Work Order Filters & Sort')}
+      >
+        <div className="space-y-3 pb-2">
+          {renderAdvancedFilterFields()}
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <ActionButton variant="secondary" size="lg" onClick={() => { resetAllFilters(); setMobileFilterOpen(false); }}>
+              Reset
+            </ActionButton>
+            <ActionButton size="lg" onClick={() => setMobileFilterOpen(false)}>
+              {tr('Terapkan', 'Apply')}
+            </ActionButton>
+          </div>
+          <ActionButton fullWidth variant="secondary" loading={exporting} onClick={onExportExcel}>
+            {tr('Export Excel (.xlsx)', 'Export Excel (.xlsx)')}
+          </ActionButton>
+        </div>
+      </BottomSheet>
+
+      {/* QUICK DETAIL DRAWER (7 SECTIONS + CEK PART FOCUS) */}
+      <SpkDetailDrawer
+        spk={detailTarget?.item ?? null}
+        focusSection={detailTarget?.focus ?? 'ALL'}
+        onClose={() => setDetailTarget(null)}
+        canAssignSpk={canAssignSpk}
+        canExecSpk={canExecSpk}
+        onAssignSpk={onAssignSpk}
+        onEditSpk={onEditSpk}
+        onOpenPurchasingTab={onOpenPurchasingTab}
+        spkNow={spkNow}
+        formatWib={formatWib}
+        getSpanMinutes={getSpanMinutes}
+        getDowntimeMinutes={getDowntimeMinutes}
+      />
+    </div>
   );
 }

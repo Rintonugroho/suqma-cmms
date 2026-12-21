@@ -1,11 +1,13 @@
 'use client';
 
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import Image from 'next/image';
 import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
-import { getRoleLabel , canAccessPurchaseOrder } from '@/lib/roles';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { canAccessSparepartSubTab, canManageInventory, getRoleLabel, isCmmsAdmin } from '@/lib/roles';
 import type { SparepartSubTab } from '@/components/SparepartModule';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
+import UniversalQrScannerModal from '@/components/UniversalQrScannerModal';
+import type { QrResolvePayload } from '@/app/api/qr/resolve/route';
 
 export type NavSectionKey =
   | 'beranda'
@@ -20,236 +22,7 @@ export type NavSectionKey =
   | 'pengaturan';
 
 export type AnalisisSubTab = 'AVAILABILITY' | 'SPK' | 'PM';
-
-interface NavItem {
-  key: NavSectionKey;
-  labelId: string;
-  labelEn: string;
-  shortId: string;
-  shortEn: string;
-  descId: string;
-  descEn: string;
-  tileTone: string;
-  analisisSubItems?: Array<{ key: AnalisisSubTab; labelId: string; labelEn: string }>;
-  sparepartSubItems?: Array<{ key: SparepartSubTab; labelId: string; labelEn: string }>;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  {
-    key: 'beranda',
-    labelId: 'Beranda',
-    labelEn: 'Home',
-    shortId: 'Beranda',
-    shortEn: 'Home',
-    descId: 'Ringkasan harian & status pabrik',
-    descEn: 'Daily summary & real-time plant status',
-    tileTone: 'bg-sky-50 text-sky-700 border-sky-200',
-  },
-  {
-    key: 'analisis',
-    labelId: 'Analisis Maintenance',
-    labelEn: 'Maintenance Analytics',
-    shortId: 'Analisis',
-    shortEn: 'Analytics',
-    descId: 'Availability, MTTR/MTBF, SPK & PM',
-    descEn: 'Availability, MTTR/MTBF, WO & PM',
-    tileTone: 'bg-cyan-50 text-cyan-700 border-cyan-200',
-    analisisSubItems: [
-      { key: 'AVAILABILITY', labelId: 'Availability', labelEn: 'Availability' },
-      { key: 'SPK', labelId: 'SPK', labelEn: 'Work Orders (SPK)' },
-      { key: 'PM', labelId: 'PM', labelEn: 'Preventive (PM)' },
-    ],
-  },
-  {
-    key: 'spk',
-    labelId: 'Manajemen SPK',
-    labelEn: 'Work Orders (SPK)',
-    shortId: 'SPK',
-    shortEn: 'SPK',
-    descId: 'Work Order corrective & eksekusi',
-    descEn: 'Corrective work orders & execution',
-    tileTone: 'bg-rose-50 text-rose-700 border-rose-200',
-  },
-  {
-    key: 'pm',
-    labelId: 'Preventive Maintenance',
-    labelEn: 'Preventive Maintenance',
-    shortId: 'PM',
-    shortEn: 'PM',
-    descId: 'Jadwal berkala & checklist inspeksi',
-    descEn: 'Scheduled maintenance & checklists',
-    tileTone: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  },
-  {
-    key: 'shift',
-    labelId: 'Jadwal Shift',
-    labelEn: 'Shift Schedule',
-    shortId: 'Shift',
-    shortEn: 'Shift',
-    descId: 'Roster mingguan & rencana lembur OT',
-    descEn: 'Weekly roster & overtime planning',
-    tileTone: 'bg-blue-50 text-blue-700 border-blue-200',
-  },
-  {
-    key: 'sparepart',
-    labelId: 'Sparepart & Procurement',
-    labelEn: 'Spareparts & Procurement',
-    shortId: 'Sparepart',
-    shortEn: 'Parts',
-    descId: 'Katalog stok, transaksi, PP, PO & opname',
-    descEn: 'Inventory, IN/OUT, PR, PO & stocktake',
-    tileTone: 'bg-amber-50 text-amber-700 border-amber-200',
-    sparepartSubItems: [
-      { key: 'KATALOG', labelId: 'Katalog & Stok', labelEn: 'Catalog & Stock' },
-      { key: 'TRANSAKSI', labelId: 'Masuk / Keluar', labelEn: 'Stock IN / OUT' },
-      { key: 'PR', labelId: 'Purchase Request (PP)', labelEn: 'Purchase Request (PR)' },
-      { key: 'PO', labelId: 'Proses Purchasing', labelEn: 'Purchasing Process' },
-      { key: 'PO_DOC', labelId: 'Purchase Order', labelEn: 'Purchase Order' },
-      { key: 'OPNAME', labelId: 'Stock Opname', labelEn: 'Stock Opname' },
-    ],
-  },
-  {
-    key: 'mesin',
-    labelId: 'Data Mesin',
-    labelEn: 'Equipment',
-    shortId: 'Mesin',
-    shortEn: 'Assets',
-    descId: 'Hierarki aset & kesehatan mesin',
-    descEn: 'Asset hierarchy & machine health',
-    tileTone: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  },
-  {
-    key: 'master',
-    labelId: 'Master Data',
-    labelEn: 'Master Data',
-    shortId: 'Master',
-    shortEn: 'Master',
-    descId: 'Struktur aset, teknisi & template PM',
-    descEn: 'Assets, personnel & PM templates',
-    tileTone: 'bg-violet-50 text-violet-700 border-violet-200',
-  },
-  {
-    key: 'laporan',
-    labelId: 'Laporan',
-    labelEn: 'Reports',
-    shortId: 'Laporan',
-    shortEn: 'Reports',
-    descId: 'Serah terima shift & ekspor Excel',
-    descEn: 'Shift handover & Excel exports',
-    tileTone: 'bg-teal-50 text-teal-700 border-teal-200',
-  },
-  {
-    key: 'pengaturan',
-    labelId: 'Pengaturan',
-    labelEn: 'Settings',
-    shortId: 'Pengaturan',
-    shortEn: 'Settings',
-    descId: 'Akun, kata sandi & perangkat push',
-    descEn: 'Account, password & push devices',
-    tileTone: 'bg-slate-100 text-slate-700 border-slate-200',
-  },
-];
-
-const PRIMARY_DESKTOP_KEYS: NavSectionKey[] = [
-  'beranda',
-  'analisis',
-  'spk',
-  'pm',
-  'shift',
-  'sparepart',
-];
-
-const SECONDARY_DESKTOP_KEYS: NavSectionKey[] = ['mesin', 'master', 'laporan', 'pengaturan'];
-
-function NavIcon({
-  name,
-  className = 'h-4 w-4 shrink-0',
-}: {
-  name: NavSectionKey;
-  className?: string;
-}) {
-  switch (name) {
-    case 'beranda':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
-        </svg>
-      );
-    case 'analisis':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 19h18M5 15l4.5-5 4 3.5L19 7" />
-          <circle cx="5" cy="15" r="1.2" fill="currentColor" />
-          <circle cx="9.5" cy="10" r="1.2" fill="currentColor" />
-          <circle cx="13.5" cy="13.5" r="1.2" fill="currentColor" />
-          <circle cx="19" cy="7" r="1.2" fill="currentColor" />
-        </svg>
-      );
-    case 'spk':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17l3 3 4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.3 2.3-2.8-2.8 2.3-2.3Z"
-          />
-        </svg>
-      );
-    case 'pm':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <rect x="3" y="4" width="18" height="17" rx="2" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4" />
-        </svg>
-      );
-    case 'shift':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l3 2" />
-        </svg>
-      );
-    case 'sparepart':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.5 12 3 3 8.5v7L12 21l9-5.5v-7Z" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 8.5 12 14l9-5.5M12 14v7" />
-        </svg>
-      );
-    case 'mesin':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 20V9l6 3V9l6 3V5h6v15H3Z" />
-          <path strokeLinecap="round" d="M7 16h2M12 16h2M17 16h1" />
-        </svg>
-      );
-    case 'master':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 3 3 8l9 5 9-5-9-5Z" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 13l9 5 9-5M3 18l9 5 9-5" />
-        </svg>
-      );
-    case 'laporan':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M14 3v6h6M8 17v-3M12 17v-5M16 17v-2" />
-        </svg>
-      );
-    case 'pengaturan':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <circle cx="12" cy="12" r="3" />
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
-          />
-        </svg>
-      );
-  }
-}
+export type MesinSubTab = 'ASSETS' | 'HISTORY' | 'QR_LABELS';
 
 export interface AppNotificationItem {
   id: string;
@@ -260,12 +33,14 @@ export interface AppNotificationItem {
   onClick: () => void;
 }
 
-interface AppShellProps {
+export interface AppShellProps {
   activeSection: NavSectionKey;
   analisisSubTab: AnalisisSubTab;
   sparepartSubTab?: SparepartSubTab;
+  mesinSubTab?: MesinSubTab;
   onSelectSection: (section: NavSectionKey, subTab?: AnalisisSubTab) => void;
   onSelectSparepartSubTab?: (sub: SparepartSubTab) => void;
+  onSelectMesinSubTab?: (sub: MesinSubTab) => void;
   userName: string;
   userRole: string;
   isSystemAdmin?: boolean;
@@ -273,23 +48,169 @@ interface AppShellProps {
   badgeCount: number;
   sparepartBadgeCount?: number;
   sparepartSubBadges?: Partial<Record<SparepartSubTab, number>>;
+  shiftBadgeCount?: number;
   notifications?: AppNotificationItem[];
   notifToast: string | null;
   onClearNotifToast: () => void;
   onOpenNotifications: () => void;
   onLogout: () => void;
+  onOpenQrScanner?: () => void;
+  onQrAction?: (payload: QrResolvePayload, actionId: string) => void;
   rightHeaderSlot?: ReactNode;
   children: ReactNode;
 }
 
-type OpenMenuKey = null | 'apps' | 'analisis' | 'sparepart' | 'more' | 'notif' | 'user' | 'mobile_menu';
+const SIDEBAR_STORAGE_KEY = 'suqma_sidebar_collapsed';
+const SIDEBAR_EVENT = 'suqma-sidebar-pref-change';
+
+function subscribeSidebarPref(callback: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => callback();
+  window.addEventListener(SIDEBAR_EVENT, handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener(SIDEBAR_EVENT, handler);
+    window.removeEventListener('storage', handler);
+  };
+}
+
+function getSidebarPrefSnapshot(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+    return window.innerWidth >= 1024 && window.innerWidth < 1280;
+  } catch {
+    return false;
+  }
+}
+
+function getSidebarPrefServerSnapshot(): boolean {
+  return false;
+}
+
+function setSidebarPref(next: boolean) {
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+    window.dispatchEvent(new Event(SIDEBAR_EVENT));
+  } catch {
+    // Abaikan jika storage penuh
+  }
+}
+
+function NavIcon({ name, className = 'h-[21px] w-[21px] shrink-0' }: { name: string; className?: string }) {
+  switch (name) {
+    case 'beranda':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" />
+        </svg>
+      );
+    case 'analisis':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 19h16M7 16v-5m5 5V8m5 8v-3" />
+        </svg>
+      );
+    case 'spk':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17l3 3 4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.3 2.3-2.8-2.8 2.3-2.3Z" />
+        </svg>
+      );
+    case 'pm':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M8 2v4M16 2v4M3 10h18M9 15l2 2 4-4" />
+        </svg>
+      );
+    case 'shift':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M8 2v4M16 2v4M3 10h18M8 14h3M13 14h3M8 18h3" />
+        </svg>
+      );
+    case 'sparepart':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 12 20 7.5M12 12v9M12 12 4 7.5" />
+        </svg>
+      );
+    case 'pengadaan':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 4h2l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h8.8a1.5 1.5 0 0 0 1.4-1L21 8H7" />
+          <circle cx="9.5" cy="19.5" r="1.3" />
+          <circle cx="17.5" cy="19.5" r="1.3" />
+        </svg>
+      );
+    case 'opname':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" />
+        </svg>
+      );
+    case 'mesin':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M3 20h18M5 20V9l5 3V9l5 3V5h4v15" />
+        </svg>
+      );
+    case 'master':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <ellipse cx="12" cy="5.5" rx="7.5" ry="2.5" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 5.5v6.5c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V5.5" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12v6.5c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V12" />
+        </svg>
+      );
+    case 'laporan':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M5 19V9m5 10V5m5 14v-7m5 7v-4" />
+        </svg>
+      );
+    case 'pengaturan':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+        </svg>
+      );
+    case 'qr':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+          <rect x="7.5" y="7.5" width="3.5" height="3.5" rx="0.5" />
+          <rect x="13" y="7.5" width="3.5" height="3.5" rx="0.5" />
+          <rect x="7.5" y="13" width="3.5" height="3.5" rx="0.5" />
+          <path strokeLinecap="round" d="M13 13h1.5v1.5M16.5 13v3.5H13" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
+          <circle cx="5" cy="12" r="1.5" fill="currentColor" />
+          <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+          <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+        </svg>
+      );
+  }
+}
 
 export default function AppShell({
   activeSection,
   analisisSubTab,
   sparepartSubTab = 'KATALOG',
+  mesinSubTab = 'ASSETS',
   onSelectSection,
   onSelectSparepartSubTab,
+  onSelectMesinSubTab,
   userName,
   userRole,
   isSystemAdmin,
@@ -297,58 +218,238 @@ export default function AppShell({
   badgeCount,
   sparepartBadgeCount = 0,
   sparepartSubBadges,
+  shiftBadgeCount = 0,
   notifications,
   notifToast,
   onClearNotifToast,
   onOpenNotifications,
   onLogout,
+  onOpenQrScanner,
+  onQrAction,
   rightHeaderSlot,
   children,
 }: AppShellProps) {
-  const { theme, toggleTheme, lang, toggleLang, tr } = useAppPreferences();
-  const [openMenu, setOpenMenu] = useState<OpenMenuKey>(null);
-  const prefersReducedMotion = useReducedMotion();
-  const [switcherOrigin, setSwitcherOrigin] = useState<{
-    x: number;
-    y: number;
-    source: 'top_dots' | 'bottom_menu';
-  }>({ x: 28, y: 24, source: 'top_dots' });
-  const morphSpring = prefersReducedMotion
-    ? { duration: 0.12 }
-    : { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.72 };
+  const { theme, lang, toggleTheme, toggleLang, tr } = useAppPreferences();
+
+  const collapsed = useSyncExternalStore(
+    subscribeSidebarPref,
+    getSidebarPrefSnapshot,
+    getSidebarPrefServerSnapshot
+  );
+
+  const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const headerRef = useRef<HTMLElement | null>(null);
+  const [expandedGroup, setExpandedGroup] = useState<{
+    analisis: boolean;
+    sparepart: boolean;
+    pengadaan: boolean;
+  }>(() => ({
+    analisis: activeSection === 'analisis',
+    sparepart: activeSection === 'sparepart' && (sparepartSubTab === 'KATALOG' || sparepartSubTab === 'TRANSAKSI'),
+    pengadaan: true,
+  }));
 
-  const macSpring = { type: 'spring' as const, stiffness: 420, damping: 26, mass: 0.7 };
-  const macPopover = {
-    initial: prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 },
-    animate: prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 },
-    exit: prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 },
-    transition: morphSpring,
-  };
-  const macPageSpring = { type: 'spring' as const, stiffness: 360, damping: 30, mass: 0.8 };
+  const headerPopoverRef = useRef<HTMLDivElement | null>(null);
 
+  // Hak akses sub-modul Sparepart & Procurement
+  const allowPr = canAccessSparepartSubTab('PR', userRole, isSystemAdmin);
+  const allowPo = canAccessSparepartSubTab('PO', userRole, isSystemAdmin);
+  const allowPoDoc = canAccessSparepartSubTab('PO_DOC', userRole, isSystemAdmin);
+  const allowOpname = canAccessSparepartSubTab('OPNAME', userRole, isSystemAdmin);
+  const allowQrLabel = Boolean(isSystemAdmin) || isCmmsAdmin(userRole) || canManageInventory(userRole);
+
+  const pengadaanSubs = useMemo(() => {
+    const list: Array<{ key: SparepartSubTab; labelId: string; labelEn: string }> = [];
+    if (allowPr) list.push({ key: 'PR', labelId: 'Purchase Request (PP)', labelEn: 'Purchase Request (PR)' });
+    if (allowPo) list.push({ key: 'PO', labelId: 'Proses Purchasing', labelEn: 'Purchasing Process' });
+    if (allowPoDoc) list.push({ key: 'PO_DOC', labelId: 'Purchase Order', labelEn: 'Purchase Order' });
+    return list;
+  }, [allowPr, allowPo, allowPoDoc]);
+
+  const sparepartSubs: Array<{ key: SparepartSubTab; labelId: string; labelEn: string }> = useMemo(
+    () => [
+      { key: 'KATALOG', labelId: 'Katalog & Stok', labelEn: 'Catalog & Stock' },
+      { key: 'TRANSAKSI', labelId: 'Masuk / Keluar', labelEn: 'In / Out Transactions' },
+    ],
+    []
+  );
+
+  const analisisSubs: Array<{ key: AnalisisSubTab; labelId: string; labelEn: string }> = useMemo(
+    () => [
+      { key: 'AVAILABILITY', labelId: 'Availability', labelEn: 'Availability' },
+      { key: 'SPK', labelId: 'SPK', labelEn: 'Work Orders (SPK)' },
+      { key: 'PM', labelId: 'Preventive (PM)', labelEn: 'Preventive (PM)' },
+    ],
+    []
+  );
+
+  const pengadaanBadge =
+    (sparepartSubBadges?.PR ?? 0) +
+    (sparepartSubBadges?.PO ?? 0) +
+    (sparepartSubBadges?.PO_DOC ?? 0);
+  const opnameBadge = sparepartSubBadges?.OPNAME ?? 0;
+  const sparepartCoreBadge =
+    (sparepartSubBadges?.KATALOG ?? 0) + (sparepartSubBadges?.TRANSAKSI ?? 0);
+
+  const totalNotifCount = useMemo(() => {
+    if (notifications && notifications.length > 0) {
+      const danger = notifications
+        .filter((n) => n.tone === 'danger')
+        .reduce((acc, n) => acc + n.count, 0);
+      if (danger > 0) return danger;
+      return notifications.reduce((acc, n) => acc + n.count, 0);
+    }
+    return badgeCount + sparepartBadgeCount + shiftBadgeCount;
+  }, [notifications, badgeCount, sparepartBadgeCount, shiftBadgeCount]);
+
+  // Tutup popover saat klik luar
   useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[data-header-popover="true"]')) return;
+      if (
+        headerPopoverRef.current &&
+        !headerPopoverRef.current.contains(e.target as Node)
+      ) {
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null);
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('fullscreenchange', onFsChange);
     };
-    const onPointerDown = (e: MouseEvent) => {
-      if (openMenu && openMenu !== 'mobile_menu' && headerRef.current && !headerRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
+  }, []);
+
+  // Android Back Button untuk Drawer / Bottom Sheet / Notification Panel
+  const anyOverlayOpen = tabletDrawerOpen || moreSheetOpen || notifOpen || userMenuOpen;
+  useEffect(() => {
+    if (!anyOverlayOpen) return;
+    let pushed = false;
+    try {
+      window.history.pushState({ suqmaShellOverlay: true }, '');
+      pushed = true;
+    } catch {
+      pushed = false;
+    }
+    const onPop = () => {
+      pushed = false;
+      setTabletDrawerOpen(false);
+      setMoreSheetOpen(false);
+      setNotifOpen(false);
+      setUserMenuOpen(false);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if (pushed && window.history.state?.suqmaShellOverlay) {
+        try {
+          window.history.back();
+        } catch {
+          // Abaikan
+        }
       }
     };
-    document.addEventListener('fullscreenchange', onFsChange);
-    document.addEventListener('keydown', onKeyDown);
-    document.addEventListener('mousedown', onPointerDown);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('mousedown', onPointerDown);
-    };
-  }, [openMenu]);
+  }, [anyOverlayOpen]);
+
+  const chooseSection = useCallback(
+    (section: NavSectionKey, sub?: AnalisisSubTab) => {
+      onSelectSection(section, sub);
+      setTabletDrawerOpen(false);
+      setMoreSheetOpen(false);
+      setNotifOpen(false);
+      setUserMenuOpen(false);
+    },
+    [onSelectSection]
+  );
+
+  const chooseMesinSub = useCallback(
+    (sub: MesinSubTab) => {
+      if (sub === 'QR_LABELS' && !allowQrLabel) return;
+      onSelectSection('mesin');
+      onSelectMesinSubTab?.(sub);
+      setTabletDrawerOpen(false);
+      setMoreSheetOpen(false);
+      setNotifOpen(false);
+    },
+    [allowQrLabel, onSelectMesinSubTab, onSelectSection]
+  );
+  const chooseSparepart = useCallback(
+    (sub: SparepartSubTab) => {
+      if (!canAccessSparepartSubTab(sub, userRole, isSystemAdmin)) return;
+      onSelectSection('sparepart');
+      onSelectSparepartSubTab?.(sub);
+      setTabletDrawerOpen(false);
+      setMoreSheetOpen(false);
+      setNotifOpen(false);
+    },
+    [isSystemAdmin, onSelectSection, onSelectSparepartSubTab, userRole]
+  );
+
+  const openScanner = useCallback(() => {
+    setTabletDrawerOpen(false);
+    setMoreSheetOpen(false);
+    setNotifOpen(false);
+    setUserMenuOpen(false);
+    if (onOpenQrScanner) {
+      onOpenQrScanner();
+    } else {
+      setQrOpen(true);
+    }
+  }, [onOpenQrScanner]);
+
+  const handleDefaultQrAction = useCallback(
+    (payload: QrResolvePayload, actionId: string) => {
+      if (onQrAction) {
+        onQrAction(payload, actionId);
+        return;
+      }
+      switch (actionId) {
+        case 'OPEN_EQUIPMENT':
+          chooseSection('mesin');
+          break;
+        case 'CREATE_SPK_EQ':
+        case 'OPEN_SPK':
+          chooseSection('spk');
+          break;
+        case 'OPEN_PM_EQ':
+        case 'OPEN_PM_POINT':
+          chooseSection('pm');
+          break;
+        case 'PART_ISSUE':
+        case 'PART_RECEIVE':
+          chooseSparepart('TRANSAKSI');
+          break;
+        case 'PART_OPNAME':
+        case 'OPEN_OPNAME':
+          chooseSparepart('OPNAME');
+          break;
+        case 'PART_CREATE_PP':
+        case 'OPEN_PR_DOC':
+          chooseSparepart('PR');
+          break;
+        case 'OPEN_PO_MONITORING':
+          chooseSparepart('PO');
+          break;
+        case 'OPEN_PO_DOC':
+          chooseSparepart('PO_DOC');
+          break;
+        default:
+          chooseSparepart('KATALOG');
+          break;
+      }
+    },
+    [chooseSection, chooseSparepart, onQrAction]
+  );
 
   async function toggleFullscreen() {
     try {
@@ -357,1019 +458,1155 @@ export default function AppShell({
       } else {
         await document.exitFullscreen();
       }
-    } catch {}
+    } catch {
+      // Abaikan bila WebView tidak mendukung fullscreen API
+    }
   }
 
-  function chooseMenu(key: NavSectionKey, subTab?: AnalisisSubTab) {
-    onSelectSection(key, subTab);
-    setOpenMenu(null);
-  }
+  const breadcrumbTrail = useMemo(() => {
+    const map: Record<NavSectionKey, { id: string; en: string }> = {
+      beranda: { id: 'Beranda', en: 'Home' },
+      analisis: { id: 'Analisis', en: 'Analytics' },
+      spk: { id: 'SPK', en: 'Work Orders (SPK)' },
+      pm: { id: 'Preventive Maintenance', en: 'Preventive Maintenance' },
+      shift: { id: 'Jadwal Shift', en: 'Shift Schedule' },
+      sparepart: { id: 'Persediaan', en: 'Inventory & Procurement' },
+      mesin: { id: 'Equipment & Assets', en: 'Equipment & Assets' },
+      master: { id: 'Master Data', en: 'Master Data' },
+      laporan: { id: 'Laporan', en: 'Reports' },
+      pengaturan: { id: 'Pengaturan', en: 'Settings' },
+    };
 
-  function chooseSparepartSub(sub: SparepartSubTab) {
-    onSelectSection('sparepart');
-    onSelectSparepartSubTab?.(sub);
-    setOpenMenu(null);
-  }
+    const items = [tr(map[activeSection].id, map[activeSection].en)];
+    if (activeSection === 'analisis') {
+      const found = analisisSubs.find((s) => s.key === analisisSubTab);
+      if (found) items.push(tr(found.labelId, found.labelEn));
+    } else if (activeSection === 'sparepart') {
+      const subMap: Record<SparepartSubTab, { id: string; en: string }> = {
+        KATALOG: { id: 'Katalog & Stok', en: 'Catalog & Stock' },
+        TRANSAKSI: { id: 'Masuk / Keluar', en: 'In / Out' },
+        PR: { id: 'Purchase Request (PP)', en: 'Purchase Request (PR)' },
+        PO: { id: 'Proses Purchasing', en: 'Purchasing Process' },
+        PO_DOC: { id: 'Purchase Order', en: 'Purchase Order' },
+        OPNAME: { id: 'Stock Opname', en: 'Stock Opname' },
+      };
+      items.push(tr(subMap[sparepartSubTab].id, subMap[sparepartSubTab].en));
+    }
+    return items;
+  }, [activeSection, analisisSubTab, analisisSubs, sparepartSubTab, tr]);
 
-  const activeNav = NAV_ITEMS.find((i) => i.key === activeSection) || NAV_ITEMS[0];
-  const secondaryActive = SECONDARY_DESKTOP_KEYS.includes(activeSection);
+  const initials = useMemo(() => {
+    const parts = (userName || 'U').trim().split(/\s+/);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return (userName || 'U').trim().slice(0, 2).toUpperCase();
+  }, [userName]);
 
-  const bellActionCount = notifications
-    ? notifications.filter((n) => n.tone === 'danger').reduce((acc, n) => acc + n.count, 0)
-    : badgeCount + sparepartBadgeCount;
-  const totalBadgePill = bellActionCount > 0 ? bellActionCount : badgeCount + sparepartBadgeCount;
+  const isSparepartMainActive =
+    activeSection === 'sparepart' && (sparepartSubTab === 'KATALOG' || sparepartSubTab === 'TRANSAKSI');
+  const isPengadaanActive =
+    activeSection === 'sparepart' &&
+    (sparepartSubTab === 'PR' || sparepartSubTab === 'PO' || sparepartSubTab === 'PO_DOC');
+  const isOpnameActive = activeSection === 'sparepart' && sparepartSubTab === 'OPNAME';
 
-    const sparepartTotalBadge =
-    sparepartBadgeCount > 0
-      ? sparepartBadgeCount
-      : Object.values(sparepartSubBadges || {}).reduce((sum, n) => sum + (n || 0), 0);
+  function renderSidebarContent(isCompact: boolean) {
+    const sectionHeaderCls = isCompact
+      ? 'sr-only'
+      : 'px-3 pt-3.5 pb-1 text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-slate-400';
 
-  function itemBadge(key: NavSectionKey): number {
-    if (key === 'spk') return badgeCount;
-    if (key === 'sparepart') return sparepartTotalBadge;
-    return 0;
-  }
-
-  const initials = (userName || 'U').trim().slice(0, 1).toUpperCase();
-
-  function renderDesktopNavItem(item: NavItem) {
-    const isActive = activeSection === item.key;
-    const count = itemBadge(item.key);
-    const hasSub = Boolean(item.analisisSubItems?.length || item.sparepartSubItems?.length);
-    const subKey: OpenMenuKey =
-      item.key === 'analisis' ? 'analisis' : item.key === 'sparepart' ? 'sparepart' : null;
-    const isSubOpen = Boolean(subKey && openMenu === subKey);
+    const itemBase = (active: boolean) =>
+      `group flex w-full items-center ${
+        isCompact ? 'justify-center px-2' : 'justify-between px-3'
+      } min-h-[35px] rounded-lg text-[13.5px] tracking-tight transition-colors duration-150 ${
+        active
+          ? 'bg-[#0284C7] font-bold text-white shadow-xs'
+          : 'font-semibold text-slate-200/95 hover:bg-slate-800/80 hover:text-white'
+      }`;
 
     return (
-      <div key={item.key} className="relative">
-        <motion.button
-          type="button"
-          whileHover={{ scale: 1.08 }}
-          whileTap={{ scale: 0.96 }}
-          transition={macSpring}
-          onClick={() => {
-            if (hasSub && subKey) {
-              setOpenMenu((prev) => (prev === subKey ? null : subKey));
-            } else {
-              chooseMenu(item.key);
-            }
-          }}
-          className={`relative flex h-12 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13px] transition-colors ${
-            isActive
-              ? 'font-bold text-sky-700 after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2.5px] after:rounded-t-full after:bg-sky-600'
-              : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+      <div className="flex h-full flex-col">
+        {/* Brand Row */}
+        <div
+          className={`flex h-[52px] shrink-0 items-center border-b border-slate-800/90 ${
+            isCompact ? 'justify-center px-2' : 'justify-between px-3.5'
           }`}
         >
-          <span>{tr(item.shortId, item.shortEn)}</span>
-          {count > 0 && (
-            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-              {count > 99 ? '99+' : count}
+          <button
+            type="button"
+            onClick={() => chooseSection('beranda')}
+            className="flex items-center gap-2.5 text-left focus-visible:outline-none"
+            title="SUQMA CMMS"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0284C7] text-xs font-extrabold tracking-tight text-white shadow-xs">
+              SQ
             </span>
-          )}
-          {hasSub && (
-            <svg
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              className={`h-3.5 w-3.5 opacity-60 transition-transform ${isSubOpen ? 'rotate-180' : ''}`}
-              aria-hidden="true"
-            >
-              <path
-                fillRule="evenodd"
-                d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
-                clipRule="evenodd"
-              />
-            </svg>
-          )}
-        </motion.button>
-
-        <AnimatePresence>
-          {item.analisisSubItems && isSubOpen && (
-            <motion.div
-              key="analisis-sub"
-                    data-suqma-popup="true"
-              style={{ transformOrigin: '28px -18px' }}
-              {...macPopover}
-              className="absolute left-0 top-full z-40 mt-1 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
-            >
-              <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {tr('Analisis Maintenance', 'Maintenance Analytics')}
-              </p>
-              {item.analisisSubItems.map((sub) => {
-                const subActive = activeSection === 'analisis' && analisisSubTab === sub.key;
-                return (
-                  <motion.button
-                    key={sub.key}
-                    type="button"
-                    whileTap={{ scale: 0.97 }}
-                    transition={macSpring}
-                    onClick={() => chooseMenu('analisis', sub.key)}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
-                      subActive
-                        ? 'bg-sky-50 font-bold text-sky-700'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{tr(sub.labelId, sub.labelEn)}</span>
-                    {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
-                  </motion.button>
-                );
-              })}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence>
-          {item.sparepartSubItems && isSubOpen && (
-            <motion.div
-              key="sparepart-sub"
-                    data-suqma-popup="true"
-              style={{ transformOrigin: '28px -18px' }}
-              {...macPopover}
-              className="absolute left-0 top-full z-40 mt-1 w-64 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
-            >
-              <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {tr('Sparepart & Procurement', 'Spareparts & Procurement')}
-              </p>
-              {item.sparepartSubItems.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => {
-                const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
-                const subBadge = sparepartSubBadges?.[sub.key] ?? 0;
-                return (
-                  <motion.button
-                    key={sub.key}
-                    type="button"
-                    whileTap={{ scale: 0.97 }}
-                    transition={macSpring}
-                    onClick={() => chooseSparepartSub(sub.key)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
-                      subActive
-                        ? 'bg-sky-50 font-bold text-sky-700'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      {subBadge > 0 && (
-                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white">
-                          {subBadge > 99 ? '99+' : subBadge}
-                        </span>
-                      )}
-                      {subActive && <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />}
-                    </span>
-                  </motion.button>
-                );
-              })}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen overflow-x-clip bg-[#F8F9FA] text-slate-900">
-      {/* ODOO-STYLE TOP NAVBAR (LIGHT & DARK MODE READY) */}
-      <header
-        ref={headerRef}
-        className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur"
-      >
-        <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4 lg:px-5">
-          {/* LEFT: 9-Dot App Switcher + Brand + Horizontal Desktop Menu */}
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-            <div className="relative">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.12 }}
-                whileTap={{ scale: 0.92 }}
-                transition={macSpring}
-                aria-label={tr('Buka App Switcher', 'Open App Switcher')}
-                aria-expanded={openMenu === 'apps' || openMenu === 'mobile_menu'}
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setSwitcherOrigin({
-                    x: rect.left + rect.width / 2,
-                    y: rect.top + rect.height / 2,
-                    source: 'top_dots',
-                  });
-                  setOpenMenu((prev) =>
-                    prev === 'apps' || prev === 'mobile_menu'
-                      ? null
-                      : typeof window !== 'undefined' && window.innerWidth < 1024
-                        ? 'mobile_menu'
-                        : 'apps'
-                  );
-                }}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                  openMenu === 'apps' || openMenu === 'mobile_menu'
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-sky-50 hover:text-sky-700'
-                }`}
-              >
-                <motion.svg
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="h-4 w-4"
-                  aria-hidden="true"
-                  animate={
-                    prefersReducedMotion
-                      ? undefined
-                      : { rotate: openMenu === 'apps' || openMenu === 'mobile_menu' ? 90 : 0 }
-                  }
-                  transition={morphSpring}
-                >
-                  <circle cx="4" cy="4" r="1.7" />
-                  <circle cx="10" cy="4" r="1.7" />
-                  <circle cx="16" cy="4" r="1.7" />
-                  <circle cx="4" cy="10" r="1.7" />
-                  <circle cx="10" cy="10" r="1.7" />
-                  <circle cx="16" cy="10" r="1.7" />
-                  <circle cx="4" cy="16" r="1.7" />
-                  <circle cx="10" cy="16" r="1.7" />
-                  <circle cx="16" cy="16" r="1.7" />
-                </motion.svg>
-              </motion.button>
-
-              <AnimatePresence>
-                {openMenu === 'apps' && (
-                  <motion.div
-                    key="apps-panel"
-                    data-suqma-popup="true"
-                    style={{ transformOrigin: '16px -24px' }}
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
-                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
-                    transition={morphSpring}
-                    className="absolute left-0 top-full z-50 mt-2 hidden w-[540px] max-w-[92vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl backdrop-blur-xl will-change-transform lg:block"
-                  >
-                    <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">
-                          {tr('SUQMA CMMS — Semua Modul', 'SUQMA CMMS — All Modules')}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          PT Summa Makmur Persada · Cable Manufacturing Plant
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setOpenMenu(null)}
-                        className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
-                      >
-                        Esc
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {NAV_ITEMS.map((item, idx) => {
-                        const isActive = activeSection === item.key;
-                        const count = itemBadge(item.key);
-                        return (
-                          <motion.button
-                            key={item.key}
-                            type="button"
-                            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                            animate={{
-                              opacity: 1,
-                              y: 0,
-                              transition: prefersReducedMotion
-                                ? { duration: 0.1 }
-                                : { duration: 0.18, delay: 0.03 + Math.min(idx * 0.015, 0.15), ease: [0.22, 1, 0.36, 1] },
-                            }}
-                            whileTap={{ scale: 0.96 }}
-                            transition={macSpring}
-                            onClick={() => chooseMenu(item.key)}
-                            className={`group relative flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-colors ${
-                              isActive
-                                ? 'border-sky-500 bg-sky-50/80 ring-1 ring-sky-500/30'
-                                : 'border-slate-200/80 bg-white hover:border-sky-300 hover:bg-slate-50 hover:shadow-md'
-                            }`}
-                          >
-                            <div className="flex w-full items-center justify-between">
-                              <span
-                                className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
-                                  isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
-                                }`}
-                              >
-                                <NavIcon name={item.key} className="h-4 w-4" />
-                              </span>
-                              {count > 0 && (
-                                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                  {count > 99 ? '99+' : count}
-                                </span>
-                              )}
-                            </div>
-                            <div>
-                              <p className={`text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
-                                {tr(item.labelId, item.labelEn)}
-                              </p>
-                              <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
-                                {tr(item.descId, item.descEn)}
-                              </p>
-                            </div>
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.96 }}
-              transition={macSpring}
-              onClick={() => chooseMenu('beranda')}
-              className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-50"
-            >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-xs font-black tracking-tighter text-white shadow-sm">
-                SQ
+            {!isCompact && (
+              <span className="truncate text-[15px] font-extrabold tracking-tight text-white">
+                SUQMA CMMS
               </span>
-              <div className="min-w-0 leading-tight">
-                <p className="truncate text-[13px] font-extrabold tracking-tight text-slate-900">
-                  SUQMA CMMS
-                </p>
-                <p className="truncate text-[10px] font-medium text-sky-700 lg:hidden">
-                  {tr(activeNav.labelId, activeNav.labelEn)}
-                </p>
-              </div>
-            </motion.button>
+            )}
+          </button>
 
-            <span className="mx-1 hidden h-5 w-px bg-slate-200 lg:block" aria-hidden="true" />
+          {!isCompact && (
+            <button
+              type="button"
+              onClick={() => setSidebarPref(true)}
+              aria-label={tr('Ciutkan sidebar', 'Collapse sidebar')}
+              title={tr('Ciutkan sidebar', 'Collapse sidebar')}
+              className="hidden h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-white lg:inline-flex"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="m12.5 5-5 5 5 5M16.5 5l-5 5 5 5" />
+              </svg>
+            </button>
+          )}
+        </div>
 
-            {/* Desktop Horizontal Menu */}
-            <nav aria-label={tr('Navigasi Utama', 'Main Navigation')} className="hidden items-center gap-0.5 lg:flex">
-              {NAV_ITEMS.filter((i) => PRIMARY_DESKTOP_KEYS.includes(i.key)).map((item) =>
-                renderDesktopNavItem(item)
-              )}
+        {/* Scrollable Navigation Groups */}
+        <nav
+          aria-label={tr('Navigasi Utama', 'Main Navigation')}
+          className="flex-1 overflow-y-auto px-2.5 py-2"
+        >
+          {/* UTAMA */}
+          <p className={sectionHeaderCls}>{tr('Utama', 'Main')}</p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              title={tr('Beranda', 'Home')}
+              onClick={() => chooseSection('beranda')}
+              className={itemBase(activeSection === 'beranda')}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="beranda" />
+                {!isCompact && <span className="truncate">{tr('Beranda', 'Home')}</span>}
+              </span>
+            </button>
 
-              <div className="hidden items-center gap-0.5 xl:flex">
-                {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) =>
-                  renderDesktopNavItem(item)
-                )}
-              </div>
-
-              <div className="relative xl:hidden">
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.96 }}
-                  transition={macSpring}
-                  onClick={() => setOpenMenu((prev) => (prev === 'more' ? null : 'more'))}
-                  className={`relative flex h-12 items-center gap-1 whitespace-nowrap px-2.5 text-[13px] transition-colors ${
-                    secondaryActive
-                      ? 'font-bold text-sky-700 after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2.5px] after:rounded-t-full after:bg-sky-600'
-                      : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
-                  }`}
-                >
-                  <span>
-                    {secondaryActive ? tr(activeNav.shortId, activeNav.shortEn) : tr('Lainnya', 'More')}
-                  </span>
-                  <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5 opacity-60" aria-hidden="true">
+            <div>
+              <button
+                type="button"
+                title={tr('Analisis Maintenance', 'Maintenance Analytics')}
+                onClick={() => {
+                  if (isCompact) {
+                    chooseSection('analisis', analisisSubTab);
+                  } else if (activeSection !== 'analisis') {
+                    setExpandedGroup((p) => ({ ...p, analisis: true }));
+                    chooseSection('analisis', analisisSubTab);
+                  } else {
+                    setExpandedGroup((p) => ({ ...p, analisis: !p.analisis }));
+                  }
+                }}
+                className={itemBase(activeSection === 'analisis')}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <NavIcon name="analisis" />
+                  {!isCompact && <span className="truncate">{tr('Analisis', 'Analytics')}</span>}
+                </span>
+                {!isCompact && (
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    className={`h-[18px] w-[18px] shrink-0 transition-transform ${
+                      expandedGroup.analisis ? 'rotate-180' : ''
+                    }`}
+                  >
                     <path
                       fillRule="evenodd"
                       d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
                       clipRule="evenodd"
                     />
                   </svg>
-                </motion.button>
-                <AnimatePresence>
-                  {openMenu === 'more' && (
-                    <motion.div
-                      key="more-panel"
-                    data-suqma-popup="true"
-                      style={{ transformOrigin: '28px -18px' }}
-                      {...macPopover}
-                      className="absolute left-0 top-full z-40 mt-1 w-48 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl backdrop-blur-xl will-change-transform"
-                    >
-                      {NAV_ITEMS.filter((i) => SECONDARY_DESKTOP_KEYS.includes(i.key)).map((item) => {
-                        const isActive = activeSection === item.key;
-                        return (
-                          <motion.button
-                            key={item.key}
-                            type="button"
-                            whileTap={{ scale: 0.97 }}
-                            transition={macSpring}
-                            onClick={() => chooseMenu(item.key)}
-                            className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium ${
-                              isActive
-                                ? 'bg-sky-50 font-bold text-sky-700'
-                                : 'text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <NavIcon name={item.key} className="h-3.5 w-3.5" />
-                            <span>{tr(item.labelId, item.labelEn)}</span>
-                          </motion.button>
-                        );
-                      })}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            </nav>
-          </div>
-
-          {/* RIGHT SYSTRAY: LiveClock + Lang ID/EN + Theme Light/Dark + Fullscreen + Bell + User */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {rightHeaderSlot && (
-              <div className="hidden items-center pr-1 2xl:flex">{rightHeaderSlot}</div>
-            )}
-
-            {/* Toggle Bahasa ID / EN */}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.94 }}
-              transition={macSpring}
-              onClick={toggleLang}
-              title={tr('Ubah bahasa ke English', 'Switch language to Bahasa Indonesia')}
-              aria-label={tr('Ganti Bahasa', 'Switch Language')}
-              className="flex h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-extrabold tracking-wide text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
-            >
-              {lang.toUpperCase()}
-            </motion.button>
-
-            {/* Toggle Light Mode / Dark Mode */}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.94 }}
-              transition={macSpring}
-              onClick={toggleTheme}
-              title={
-                theme === 'dark'
-                  ? tr('Aktifkan Light Mode', 'Switch to Light Mode')
-                  : tr('Aktifkan Dark Mode', 'Switch to Dark Mode')
-              }
-              aria-label={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
-            >
-              {theme === 'dark' ? (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 text-amber-400" aria-hidden="true">
-                  <circle cx="12" cy="12" r="4" />
-                  <path strokeLinecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
-                </svg>
-              )}
-            </motion.button>
-
-            {/* Tombol Fullscreen Desktop */}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.94 }}
-              transition={macSpring}
-              onClick={() => void toggleFullscreen()}
-              title={
-                isFullscreen
-                  ? tr('Keluar Layar Penuh', 'Exit Fullscreen')
-                  : tr('Mode Layar Penuh', 'Fullscreen Mode')
-              }
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 md:flex"
-            >
-              {isFullscreen ? (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 9H4V4M15 9h5V4M9 15H4v5M15 15h5v5" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-                </svg>
-              )}
-            </motion.button>
-
-            {/* Lonceng Notifikasi */}
-            <div className="relative">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.08 }}
-                whileTap={{ scale: 0.94 }}
-                transition={macSpring}
-                aria-label={tr('Notifikasi', 'Notifications')}
-                aria-expanded={openMenu === 'notif'}
-                onClick={() => {
-                  if (notifications) {
-                    setOpenMenu((prev) => (prev === 'notif' ? null : 'notif'));
-                  } else {
-                    onOpenNotifications();
-                  }
-                }}
-                className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-                  openMenu === 'notif'
-                    ? 'border-sky-500 bg-sky-50 text-sky-700'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700'
-                }`}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z"
-                  />
-                </svg>
-                {totalBadgePill > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
-                    {totalBadgePill > 99 ? '99+' : totalBadgePill}
-                  </span>
                 )}
-              </motion.button>
-
-              <AnimatePresence>
-                {notifications && openMenu === 'notif' && (
-                  <motion.div
-                    key="notif-panel"
-                    data-suqma-popup="true"
-                    style={{ transformOrigin: 'calc(100% - 20px) -22px' }}
-                    {...macPopover}
-                    className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-slate-200 bg-white shadow-2xl backdrop-blur-xl will-change-transform sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-88"
-                  >
-                    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">
-                          {tr('Pusat Notifikasi', 'Notification Center')}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {totalBadgePill > 0
-                            ? tr(
-                                `${totalBadgePill} tugas perlu segera ditindaklanjuti`,
-                                `${totalBadgePill} tasks require immediate action`
-                              )
-                            : tr('Tidak ada alarm aktif saat ini', 'No active alerts right now')}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setOpenMenu(null)}
-                        className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
-                      >
-                        {tr('Tutup', 'Close')}
-                      </button>
-                    </div>
-
-                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto p-1.5">
-                      {notifications.length === 0 ? (
-                        <p className="px-3 py-6 text-center text-xs text-slate-500">
-                          {tr('Semua antrean SPK & pengadaan aman.', 'All work orders & procurement queues are clear.')}
-                        </p>
-                      ) : (
-                        notifications.map((item) => (
-                          <motion.button
-                            key={item.id}
-                            type="button"
-                            whileTap={{ scale: 0.98 }}
-                            transition={macSpring}
-                            onClick={() => {
-                              setOpenMenu(null);
-                              item.onClick();
-                            }}
-                            className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-sky-50/70"
-                          >
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-slate-900">{item.title}</p>
-                              {item.subtitle && (
-                                <p className="mt-0.5 text-[11px] text-slate-500">{item.subtitle}</p>
-                              )}
-                            </div>
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-extrabold ${
-                                item.tone === 'danger'
-                                  ? 'bg-rose-100 text-rose-700'
-                                  : item.tone === 'warn'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-sky-100 text-sky-700'
-                              }`}
-                            >
-                              {item.count}
-                            </span>
-                          </motion.button>
-                        ))
-                      )}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            {/* Profil Pengguna + Dropdown */}
-            <div className="relative">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.96 }}
-                transition={macSpring}
-                aria-label={tr('Menu Pengguna', 'User Menu')}
-                aria-expanded={openMenu === 'user'}
-                onClick={() => setOpenMenu((prev) => (prev === 'user' ? null : 'user'))}
-                className={`flex items-center gap-2 rounded-lg border px-1.5 py-1 transition-colors sm:px-2 ${
-                  openMenu === 'user'
-                    ? 'border-sky-500 bg-sky-50'
-                    : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50'
-                }`}
-              >
-                {userAvatarUrl ? (
-                  <img
-                    src={userAvatarUrl}
-                    alt={userName}
-                    className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
-                  />
-                ) : (
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[11px] font-bold text-white">
-                    {initials}
-                  </span>
-                )}
-                <div className="hidden text-left leading-tight sm:block">
-                  <p className="max-w-28 truncate text-xs font-bold text-slate-900">{userName}</p>
-                  <p className="max-w-28 truncate text-[10px] font-medium text-slate-500">
-                    {getRoleLabel(userRole)}
-                  </p>
-                </div>
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="hidden h-3.5 w-3.5 text-slate-400 sm:block"
-                  aria-hidden="true"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              </motion.button>
-
-              <AnimatePresence>
-                {openMenu === 'user' && (
-                  <motion.div
-                    key="user-panel"
-                    data-suqma-popup="true"
-                    style={{ transformOrigin: 'calc(100% - 24px) -22px' }}
-                    {...macPopover}
-                    className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-xl will-change-transform"
-                  >
-                    <div className="border-b border-slate-100 px-2.5 py-2">
-                      <p className="truncate text-xs font-bold text-slate-900">{userName}</p>
-                      <p className="text-[11px] font-medium text-sky-700">{getRoleLabel(userRole)}</p>
-                      <p className="mt-0.5 text-[10px] text-slate-400">SUQMA CMMS · Cable Plant</p>
-                    </div>
-                    <div className="mt-1 space-y-0.5">
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.97 }}
-                        transition={macSpring}
-                        onClick={() => chooseMenu('shift')}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        <NavIcon name="shift" className="h-3.5 w-3.5 text-sky-600" />
-                        <span>{tr('Jadwal Shift Saya', 'My Shift Schedule')}</span>
-                      </motion.button>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.97 }}
-                        transition={macSpring}
-                        onClick={() => chooseMenu('pengaturan')}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        <NavIcon name="pengaturan" className="h-3.5 w-3.5 text-slate-500" />
-                        <span>{tr('Pengaturan & Kata Sandi', 'Settings & Password')}</span>
-                      </motion.button>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.97 }}
-                        transition={macSpring}
-                        onClick={() => {
-                          setOpenMenu(null);
-                          onLogout();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-rose-600 hover:bg-rose-50"
-                      >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-3.5 w-3.5" aria-hidden="true">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" />
-                        </svg>
-                        <span>{tr('Keluar', 'Sign Out')}</span>
-                      </motion.button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Notif Toast */}
-      <AnimatePresence>
-        {notifToast && (
-          <motion.div
-            key="notif-toast"
-            initial={{ opacity: 0, y: -12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.96 }}
-            transition={macSpring}
-            className="w-full px-3 pt-2.5 sm:px-5 lg:px-6"
-          >
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-medium text-sky-950 shadow-sm">
-              <span>{notifToast}</span>
-              <button
-                type="button"
-                onClick={onClearNotifToast}
-                className="rounded px-2 py-0.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
-              >
-                {tr('Tutup', 'Close')}
               </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* MAIN WORKSPACE */}
-      <main className="min-h-[calc(100vh-3rem)] w-full overflow-x-clip px-3 py-3 pb-20 sm:px-5 sm:py-4 lg:px-6 lg:pb-6">
-        <motion.div
-          key={activeSection}
-          initial={{ opacity: 0, scale: 0.975, y: 8 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={macPageSpring}
-        >
-          {children}
-        </motion.div>
-      </main>
-
-      {/* MOBILE MENU SHEET */}
-      <AnimatePresence>
-        {openMenu === 'mobile_menu' && (
-          <div
-            key="mobile-menu-wrap"
-                    data-suqma-popup="true"
-            data-origin-expand-skip="true"
-            className="fixed inset-0 z-50 flex flex-col lg:hidden"
-          >
-            <motion.button
-              type="button"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              aria-label={tr('Tutup menu modul', 'Close modules menu')}
-              onClick={() => setOpenMenu(null)}
-              className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px]"
-            />
-            <motion.div
-              style={{
-                transformOrigin: `${Math.round(switcherOrigin.x)}px ${Math.round(switcherOrigin.y)}px`,
-              }}
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
-              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.08 }}
-              transition={morphSpring}
-              className="relative z-10 flex h-[100dvh] w-full flex-col overflow-y-auto bg-white px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] shadow-2xl will-change-transform"
-            >
-              <div className="sticky top-0 z-20 -mx-4 mb-3 flex items-center justify-between border-b border-slate-100 bg-white/95 px-4 pb-3 pt-1 backdrop-blur">
-                <div>
-                  <p className="text-sm font-extrabold text-slate-900">
-                    {tr('Semua Modul SUQMA', 'All SUQMA Modules')}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {userName} · {getRoleLabel(userRole)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu(null)}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600"
-                >
-                  {tr('Tutup', 'Close')}
-                </button>
-              </div>
-
-              {/* Quick Preferences Bar in Mobile Sheet */}
-              <div className="mb-3 grid grid-cols-2 gap-2">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.96 }}
-                  transition={macSpring}
-                  onClick={toggleLang}
-                  className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-[11px] font-bold text-slate-800"
-                >
-                  <span>🌐</span>
-                  <span>{lang === 'id' ? 'Bahasa: Indonesia' : 'Language: English'}</span>
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.96 }}
-                  transition={macSpring}
-                  onClick={toggleTheme}
-                  className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-[11px] font-bold text-slate-800"
-                >
-                  <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
-                  <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-                </motion.button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {NAV_ITEMS.map((item, idx) => {
-                  const isActive = activeSection === item.key;
-                  const count = itemBadge(item.key);
-                  return (
-                    <motion.button
-                      key={item.key}
-                      type="button"
-                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                      animate={{
-                        opacity: 1,
-                        y: 0,
-                        transition: prefersReducedMotion
-                          ? { duration: 0.1 }
-                          : { duration: 0.18, delay: 0.03 + Math.min(idx * 0.015, 0.15), ease: [0.22, 1, 0.36, 1] },
-                      }}
-                      whileTap={{ scale: 0.95 }}
-                      transition={macSpring}
-                      onClick={() => chooseMenu(item.key)}
-                      className={`relative flex items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left transition-colors ${
-                        isActive
-                          ? 'border-sky-500 bg-sky-50 ring-1 ring-sky-500/25'
-                          : 'border-slate-200 bg-white active:bg-slate-50'
-                      }`}
-                    >
-                      <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                          isActive ? 'border-sky-600 bg-sky-600 text-white' : item.tileTone
-                        }`}
-                      >
-                        <NavIcon name={item.key} className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className={`leading-tight break-words text-xs font-bold ${isActive ? 'text-sky-900' : 'text-slate-900'}`}>
-                          {tr(item.labelId, item.labelEn)}
-                        </p>
-                        <p className="truncate text-[10px] text-slate-500">
-                          {tr(item.shortId, item.shortEn)}
-                        </p>
-                      </div>
-                      {count > 0 && (
-                        <span className="ml-auto shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          {count > 99 ? '99+' : count}
-                        </span>
-                      )}
-                    </motion.button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
-                <div>
-                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {tr('Sub-Menu Analisis', 'Analytics Sub-Menu')}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {NAV_ITEMS.find((i) => i.key === 'analisis')?.analisisSubItems?.map((sub) => (
-                      <motion.button
+              {!isCompact && expandedGroup.analisis && (
+                <div className="mt-0.5 space-y-0.5 pl-9">
+                  {analisisSubs.map((sub) => {
+                    const active = activeSection === 'analisis' && analisisSubTab === sub.key;
+                    return (
+                      <button
                         key={sub.key}
                         type="button"
-                        whileTap={{ scale: 0.95 }}
-                        transition={macSpring}
-                        onClick={() => chooseMenu('analisis', sub.key)}
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                          activeSection === 'analisis' && analisisSubTab === sub.key
-                            ? 'border-sky-600 bg-sky-600 text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        onClick={() => chooseSection('analisis', sub.key)}
+                        className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition ${
+                          active
+                            ? 'bg-slate-800 font-bold text-sky-300'
+                            : 'font-medium text-slate-300 hover:bg-slate-800/60 hover:text-white'
                         }`}
                       >
-                        {tr(sub.labelId, sub.labelEn)}
-                      </motion.button>
-                    ))}
-                  </div>
+                        <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                      </button>
+                    );
+                  })}
                 </div>
+              )}
+            </div>
+          </div>
 
-                <div>
-                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {tr('Sub-Menu Sparepart & Procurement', 'Spareparts & Procurement Sub-Menu')}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {NAV_ITEMS.find((i) => i.key === 'sparepart')?.sparepartSubItems?.filter((sub) => sub.key !== 'PO_DOC' || canAccessPurchaseOrder(userRole, isSystemAdmin)).map((sub) => {
-                      const subBadge = sparepartSubBadges?.[sub.key] ?? 0;
-                      const subActive = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+          {/* MAINTENANCE */}
+          <p className={sectionHeaderCls}>MAINTENANCE</p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              title="SPK"
+              onClick={() => chooseSection('spk')}
+              className={`relative ${itemBase(activeSection === 'spk')}`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="spk" />
+                {!isCompact && <span className="truncate">SPK</span>}
+              </span>
+              {badgeCount > 0 && (
+                <span
+                  className={`${
+                    isCompact ? 'absolute right-1.5 top-1' : ''
+                  } inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white`}
+                >
+                  {badgeCount > 99 ? '99+' : badgeCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              title="Preventive Maintenance"
+              onClick={() => chooseSection('pm')}
+              className={itemBase(activeSection === 'pm')}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="pm" />
+                {!isCompact && <span className="truncate">Preventive Maintenance</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              title={tr('Jadwal Shift', 'Shift Schedule')}
+              onClick={() => chooseSection('shift')}
+              className={`relative ${itemBase(activeSection === 'shift')}`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="shift" />
+                {!isCompact && <span className="truncate">{tr('Jadwal Shift', 'Shift Schedule')}</span>}
+              </span>
+              {shiftBadgeCount > 0 && (
+                <span
+                  className={`${
+                    isCompact ? 'absolute right-1.5 top-1' : ''
+                  } inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white`}
+                >
+                  {shiftBadgeCount > 99 ? '99+' : shiftBadgeCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* PERSEDIAAN */}
+          <p className={sectionHeaderCls}>{tr('Persediaan', 'Inventory')}</p>
+          <div className="space-y-0.5">
+            <div>
+              <button
+                type="button"
+                title={tr('Sparepart', 'Spareparts')}
+                onClick={() => {
+                  if (isCompact) {
+                    chooseSparepart('KATALOG');
+                  } else if (!isSparepartMainActive) {
+                    setExpandedGroup((p) => ({ ...p, sparepart: true }));
+                    chooseSparepart('KATALOG');
+                  } else {
+                    setExpandedGroup((p) => ({ ...p, sparepart: !p.sparepart }));
+                  }
+                }}
+                className={`relative ${itemBase(isSparepartMainActive)}`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <NavIcon name="sparepart" />
+                  {!isCompact && <span className="truncate">{tr('Sparepart', 'Spareparts')}</span>}
+                </span>
+                {!isCompact && (
+                  <span className="flex items-center gap-1.5">
+                    {sparepartCoreBadge > 0 && (
+                      <span className="inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
+                        {sparepartCoreBadge > 99 ? '99+' : sparepartCoreBadge}
+                      </span>
+                    )}
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className={`h-[18px] w-[18px] shrink-0 transition-transform ${
+                        expandedGroup.sparepart ? 'rotate-180' : ''
+                      }`}
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  </span>
+                )}
+              </button>
+              {!isCompact && expandedGroup.sparepart && (
+                <div className="mt-0.5 space-y-0.5 pl-9">
+                  {sparepartSubs.map((sub) => {
+                    const active = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+                    const subCount = sparepartSubBadges?.[sub.key] ?? 0;
+                    return (
+                      <button
+                        key={sub.key}
+                        type="button"
+                        onClick={() => chooseSparepart(sub.key)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition ${
+                          active
+                            ? 'bg-slate-800 font-bold text-sky-300'
+                            : 'font-medium text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                        }`}
+                      >
+                        <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                        {subCount > 0 && (
+                          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                            {subCount > 99 ? '99+' : subCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {pengadaanSubs.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  title={tr('Pengadaan', 'Procurement')}
+                  onClick={() => {
+                    if (isCompact) {
+                      chooseSparepart(pengadaanSubs[0].key);
+                    } else {
+                      setExpandedGroup((p) => ({ ...p, pengadaan: !p.pengadaan }));
+                    }
+                  }}
+                  className={`relative ${itemBase(isPengadaanActive)}`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <NavIcon name="pengadaan" />
+                    {!isCompact && <span className="truncate">{tr('Pengadaan', 'Procurement')}</span>}
+                  </span>
+                  {isCompact ? (
+                    pengadaanBadge > 0 && (
+                      <span className="absolute right-1.5 top-1 inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                        {pengadaanBadge > 99 ? '99+' : pengadaanBadge}
+                      </span>
+                    )
+                  ) : (
+                    <span className="flex items-center gap-1.5">
+                      {pengadaanBadge > 0 && (
+                        <span className="inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
+                          {pengadaanBadge > 99 ? '99+' : pengadaanBadge}
+                        </span>
+                      )}
+                      <svg
+                        viewBox="0 0 20 20"
+                        fill="currentColor"
+                        className={`h-[18px] w-[18px] shrink-0 transition-transform ${
+                          expandedGroup.pengadaan ? 'rotate-180' : ''
+                        }`}
+                      >
+                        <path
+                          fillRule="evenodd"
+                          d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                    </span>
+                  )}
+                </button>
+                {!isCompact && expandedGroup.pengadaan && (
+                  <div className="mt-0.5 space-y-0.5 pl-9">
+                    {pengadaanSubs.map((sub) => {
+                      const active = activeSection === 'sparepart' && sparepartSubTab === sub.key;
+                      const subCount = sparepartSubBadges?.[sub.key] ?? 0;
                       return (
-                        <motion.button
+                        <button
                           key={sub.key}
                           type="button"
-                          whileTap={{ scale: 0.95 }}
-                          transition={macSpring}
-                          onClick={() => chooseSparepartSub(sub.key)}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                            subActive
-                              ? 'border-sky-600 bg-sky-600 text-white'
-                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                          onClick={() => chooseSparepart(sub.key)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition ${
+                            active
+                              ? 'bg-slate-800 font-semibold text-sky-300'
+                              : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
                           }`}
                         >
-                          <span>{tr(sub.labelId, sub.labelEn)}</span>
-                          {subBadge > 0 && (
-                            <span
-                              className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${
-                                subActive ? 'bg-white text-rose-600' : 'bg-rose-600 text-white'
-                              }`}
-                            >
-                              {subBadge > 99 ? '99+' : subBadge}
+                          <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                          {subCount > 0 && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                              {subCount > 99 ? '99+' : subCount}
                             </span>
                           )}
-                        </motion.button>
+                        </button>
                       );
                     })}
                   </div>
-                </div>
-
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.97 }}
-                  transition={macSpring}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    onLogout();
-                  }}
-                  className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 active:bg-rose-100"
-                >
-                  {tr(`Keluar dari Akun (${userName})`, `Sign Out (${userName})`)}
-                </motion.button>
+                )}
               </div>
-            </motion.div>
+            )}
+
+            {allowOpname && (
+              <button
+                type="button"
+                title="Stock Opname"
+                onClick={() => chooseSparepart('OPNAME')}
+                className={`relative ${itemBase(isOpnameActive)}`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <NavIcon name="opname" />
+                  {!isCompact && <span className="truncate">Stock Opname</span>}
+                </span>
+                {opnameBadge > 0 && (
+                  <span
+                    className={`${
+                      isCompact ? 'absolute right-1.5 top-1' : ''
+                    } inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white`}
+                  >
+                    {opnameBadge > 99 ? '99+' : opnameBadge}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* MANAJEMEN ASET */}
+          <p className={sectionHeaderCls}>{tr('Manajemen Aset', 'Asset Management')}</p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              title={tr('Equipment & Assets', 'Equipment & Assets')}
+              onClick={() => chooseMesinSub('ASSETS')}
+              className={itemBase(activeSection === 'mesin' && mesinSubTab === 'ASSETS')}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="mesin" />
+                {!isCompact && <span className="truncate">{tr('Equipment & Assets', 'Equipment & Assets')}</span>}
+              </span>
+            </button>
+            <button
+              type="button"
+              title={tr('Equipment History', 'Equipment History')}
+              onClick={() => chooseMesinSub('HISTORY')}
+              className={itemBase(activeSection === 'mesin' && mesinSubTab === 'HISTORY')}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="analisis" />
+                {!isCompact && <span className="truncate">{tr('Equipment History', 'Equipment History')}</span>}
+              </span>
+            </button>
+            {allowQrLabel && (
+              <button
+                type="button"
+                title={tr('QR Label Management', 'QR Label Management')}
+                onClick={() => chooseMesinSub('QR_LABELS')}
+                className={itemBase(activeSection === 'mesin' && mesinSubTab === 'QR_LABELS')}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <NavIcon name="qr" />
+                  {!isCompact && <span className="truncate">QR Label Management</span>}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* MANAJEMEN */}
+          <p className={sectionHeaderCls}>{tr('Manajemen', 'Management')}</p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              title="Master Data"
+              onClick={() => chooseSection('master')}
+              className={itemBase(activeSection === 'master')}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="master" />
+                {!isCompact && <span className="truncate">Master Data</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              title={tr('Laporan', 'Reports')}
+              onClick={() => chooseSection('laporan')}
+              className={itemBase(activeSection === 'laporan')}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <NavIcon name="laporan" />
+                {!isCompact && <span className="truncate">{tr('Laporan', 'Reports')}</span>}
+              </span>
+            </button>
+          </div>
+        </nav>
+
+        {/* Bottom Sidebar: Pengaturan */}
+        <div className="shrink-0 border-t border-slate-800/90 p-2.5">
+          <button
+            type="button"
+            title={tr('Pengaturan', 'Settings')}
+            onClick={() => chooseSection('pengaturan')}
+            className={itemBase(activeSection === 'pengaturan')}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <NavIcon name="pengaturan" />
+              {!isCompact && <span className="truncate">{tr('Pengaturan', 'Settings')}</span>}
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen w-full overflow-x-clip bg-[#F5F7FA] text-[#0F172A]">
+      {/* DESKTOP COLLAPSIBLE NAVY SIDEBAR (>= 1024px) */}
+      <aside
+        className={`suqma-navy-surface sticky top-0 hidden h-screen shrink-0 border-r border-slate-800 bg-[#0F172A] text-white transition-[width] duration-200 lg:block ${
+          collapsed ? 'w-[68px]' : 'w-[240px]'
+        }`}
+      >
+        {renderSidebarContent(collapsed)}
+      </aside>
+
+      {/* TABLET DRAWER SIDEBAR (768px - 1023px) */}
+      {tabletDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-slate-950/55 lg:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTabletDrawerOpen(false);
+          }}
+        >
+          <aside className="suqma-navy-surface h-full w-[260px] bg-[#0F172A] text-white shadow-2xl">
+            {renderSidebarContent(false)}
+          </aside>
+        </div>
+      )}
+
+      {/* MAIN COLUMN */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* MOBILE STICKY NAVY HEADER (< 768px) */}
+        <header className="suqma-navy-surface sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-800 bg-[#0F172A] px-3.5 text-white md:hidden">
+          <button
+            type="button"
+            onClick={() => chooseSection('beranda')}
+            className="flex items-center gap-2.5"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0284C7] text-xs font-extrabold text-white">
+              SQ
+            </span>
+            <span className="text-[15px] font-extrabold tracking-tight text-white">
+              SUQMA CMMS
+            </span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((p) => !p)}
+              aria-label={tr('Notifikasi', 'Notifications')}
+              className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-200 hover:bg-slate-800"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z" />
+              </svg>
+              {totalNotifCount > 0 && (
+                <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9px] font-bold text-white">
+                  {totalNotifCount > 99 ? '99+' : totalNotifCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-header-popover="true" onClick={() => setUserMenuOpen((p) => !p)}
+              aria-label={tr('Profil pengguna', 'User profile')}
+              className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-slate-600 text-xs font-bold text-white ring-1 ring-slate-500"
+            >
+              {userAvatarUrl ? (
+                <Image
+                  src={userAvatarUrl}
+                  alt={userName}
+                  width={32}
+                  height={32}
+                  unoptimized
+                  className="h-8 w-8 object-cover"
+                />
+              ) : (
+                initials
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* DESKTOP & TABLET WHITE TOP HEADER (>= 768px) */}
+        <header className="sticky top-0 z-30 hidden h-[52px] items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-4 md:flex lg:px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            {/* Sidebar Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                if (window.innerWidth < 1024) {
+                  setTabletDrawerOpen((p) => !p);
+                } else {
+                  setSidebarPref(!collapsed);
+                }
+              }}
+              aria-label={tr('Buka atau ciutkan sidebar', 'Toggle sidebar')}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+
+            {/* Breadcrumb */}
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13.5px] tracking-tight">
+              <button
+                type="button"
+                onClick={() => chooseSection('beranda')}
+                className="font-semibold text-[#475569] hover:text-[#0369A1]"
+              >
+                SUQMA
+              </button>
+              {breadcrumbTrail.map((crumb, idx) => (
+                <span key={`${crumb}-${idx}`} className="flex min-w-0 items-center gap-1.5">
+                  <span className="text-slate-400">/</span>
+                  <span
+                    className={`truncate ${
+                      idx === breadcrumbTrail.length - 1
+                        ? 'font-bold text-[#0F172A]'
+                        : 'font-semibold text-[#475569]'
+                    }`}
+                  >
+                    {crumb}
+                  </span>
+                </span>
+              ))}
+            </nav>
+          </div>
+
+          {/* Right Utilities */}
+          <div ref={headerPopoverRef} className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {rightHeaderSlot && <div className="hidden xl:block">{rightHeaderSlot}</div>}
+
+            {/* Universal QR Scanner Button */}
+            <button
+              type="button"
+              onClick={openScanner}
+              title={tr('Pindai QR / Barcode', 'Scan QR / Barcode')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-semibold text-[#0369A1] transition hover:bg-sky-100"
+            >
+              <NavIcon name="qr" className="h-4 w-4" />
+              <span className="hidden xl:inline">{tr('Scan QR', 'Scan QR')}</span>
+            </button>
+
+            {/* Language Selector */}
+            <button
+              type="button"
+              onClick={toggleLang}
+              title={tr('Ubah bahasa (ID / EN)', 'Switch language (ID / EN)')}
+              className="flex h-9 min-w-9 items-center justify-center rounded-lg border border-transparent px-2 text-xs font-bold text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+            >
+              {lang.toUpperCase()}
+            </button>
+
+            {/* Dark Mode */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={tr('Ubah mode gelap/terang', 'Toggle dark/light mode')}
+              title={theme === 'dark' ? tr('Mode terang', 'Light mode') : tr('Mode gelap', 'Dark mode')}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+            >
+              {theme === 'dark' ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
+                  <circle cx="12" cy="12" r="4" />
+                  <path strokeLinecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+                </svg>
+              )}
+            </button>
+
+            {/* Fullscreen */}
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label={tr('Layar penuh', 'Fullscreen')}
+              title={tr('Layar penuh', 'Fullscreen')}
+              className="hidden h-9 w-9 items-center justify-center rounded-lg text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A] lg:flex"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
+                {isFullscreen ? (
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 9H5V5m10 4h4V5M9 15H5v4m10-4h4v4" />
+                ) : (
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                )}
+              </svg>
+            </button>
+
+            {/* Notification Bell */}
+            <button
+              type="button"
+              onClick={() => {
+                setUserMenuOpen(false);
+                if (notifications) {
+                  setNotifOpen((p) => !p);
+                } else {
+                  onOpenNotifications();
+                }
+              }}
+              aria-label={tr('Pusat Notifikasi', 'Notification Center')}
+              className="relative flex h-9 w-9 items-center justify-center rounded-lg text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z" />
+              </svg>
+              {totalNotifCount > 0 && (
+                <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                  {totalNotifCount > 99 ? '99+' : totalNotifCount}
+                </span>
+              )}
+            </button>
+
+            <span className="mx-0.5 h-6 w-px bg-[#E2E8F0]" aria-hidden="true" />
+
+            {/* User Profile Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen(false);
+                setUserMenuOpen((p) => !p);
+              }}
+              className="flex items-center gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-slate-100"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#475569] text-xs font-bold text-white">
+                {userAvatarUrl ? (
+                  <Image
+                    src={userAvatarUrl}
+                    alt={userName}
+                    width={32}
+                    height={32}
+                    unoptimized
+                    className="h-8 w-8 object-cover"
+                  />
+                ) : (
+                  initials
+                )}
+              </span>
+              <span className="hidden leading-tight sm:block">
+                <span className="block max-w-[120px] truncate text-xs font-bold text-[#0F172A]">
+                  {userName}
+                </span>
+                <span className="block max-w-[140px] truncate text-[11px] text-[#64748B]">
+                  {getRoleLabel(userRole)}
+                </span>
+              </span>
+              <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 text-slate-400">
+                <path
+                  fillRule="evenodd"
+                  d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        {/* NOTIFICATION CENTER POPOVER (Desktop & Mobile) */}
+        {notifOpen && (
+          <div data-header-popover="true" className="fixed right-3 top-14 z-50 w-[min(360px,calc(100vw-1.5rem))] rounded-xl border border-[#E2E8F0] bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+              <div>
+                <p className="text-xs font-bold text-[#0F172A]">
+                  {tr('Pusat Notifikasi', 'Notification Center')}
+                </p>
+                <p className="text-[11px] text-[#64748B]">
+                  {tr('Tindakan prioritas sesuai peran Anda', 'Priority actions for your role')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotifOpen(false)}
+                className="rounded-md px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="max-h-[60vh] divide-y divide-[#E2E8F0] overflow-y-auto">
+              {!notifications || notifications.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-[#64748B]">
+                  {tr('Tidak ada notifikasi tertunda saat ini.', 'No pending notifications right now.')}
+                </div>
+              ) : (
+                notifications.map((item) => {
+                  const badgeCls =
+                    item.tone === 'danger'
+                      ? 'bg-rose-600 text-white'
+                      : item.tone === 'warn'
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-[#0369A1] text-white';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        item.onClick();
+                      }}
+                      className="flex w-full items-start justify-between gap-3 px-4 py-3 text-left transition hover:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#0F172A]">{item.title}</p>
+                        {item.subtitle && (
+                          <p className="mt-0.5 text-[11px] text-[#64748B]">{item.subtitle}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ${badgeCls}`}
+                      >
+                        {item.count > 99 ? '99+' : item.count}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
         )}
-      </AnimatePresence>
 
-      {/* MOBILE BOTTOM NAVIGATION BAR */}
+        {/* USER ACCOUNT POPOVER (Desktop & Mobile) */}
+        {userMenuOpen && (
+          <div data-header-popover="true" className="fixed right-3 top-14 z-50 w-64 rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-xl">
+            <div className="border-b border-[#E2E8F0] px-2.5 py-2">
+              <p className="truncate text-xs font-bold text-[#0F172A]">{userName}</p>
+              <p className="truncate text-[11px] text-[#64748B]">{getRoleLabel(userRole)}</p>
+            </div>
+            <div className="mt-1 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => chooseSection('pengaturan')}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-100"
+              >
+                <span>{tr('Pengaturan & Profil', 'Settings & Profile')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  toggleTheme();
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-100 md:hidden"
+              >
+                <span>{tr('Mode Tampilan', 'Appearance')}</span>
+                <span className="text-[11px] font-semibold text-[#0369A1]">
+                  {theme === 'dark' ? tr('Gelap', 'Dark') : tr('Terang', 'Light')}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  toggleLang();
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-slate-100 md:hidden"
+              >
+                <span>{tr('Bahasa', 'Language')}</span>
+                <span className="text-[11px] font-semibold text-[#0369A1]">{lang.toUpperCase()}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onLogout();
+                }}
+                className="flex w-full items-center rounded-lg px-2.5 py-2 text-xs font-semibold text-[#DC2626] hover:bg-rose-50"
+              >
+                {tr('Keluar', 'Sign Out')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TOAST BANNER (IF PROVIDED) */}
+        {notifToast && (
+          <div className="mx-3 mt-3 flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 lg:mx-5">
+            <span>{notifToast}</span>
+            <button
+              type="button"
+              onClick={onClearNotifToast}
+              className="rounded px-1.5 py-0.5 text-sky-700 hover:bg-sky-100"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* PAGE CONTENT */}
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 pb-24 pt-3 sm:px-4 md:pb-6 lg:px-5 lg:pt-4">
+          {children}
+        </main>
+      </div>
+
+      {/* MOBILE BOTTOM SHEET: MENU LAINNYA */}
+      {moreSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={tr('Menu Lainnya', 'More Menu')}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoreSheetOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-end bg-slate-950/55 md:hidden"
+        >
+          <div className="safe-pb flex max-h-[82vh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[#E2E8F0] bg-white shadow-2xl">
+            <div className="flex flex-col items-center pt-2.5 pb-1">
+              <span className="h-1 w-10 rounded-full bg-slate-300" />
+            </div>
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5">
+              <p className="text-sm font-bold text-[#0F172A]">{tr('Menu Lainnya', 'More Modules')}</p>
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+              {/* Persediaan & Pengadaan */}
+              <div>
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                  {tr('Persediaan & Pengadaan', 'Inventory & Procurement')}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => chooseSparepart('KATALOG')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="sparepart" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                    <span className="truncate">{tr('Katalog & Stok', 'Catalog & Stock')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chooseSparepart('TRANSAKSI')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="sparepart" className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span className="truncate">{tr('Masuk / Keluar', 'In / Out')}</span>
+                  </button>
+                  {pengadaanSubs.map((sub) => {
+                    const cnt = sparepartSubBadges?.[sub.key] ?? 0;
+                    return (
+                      <button
+                        key={sub.key}
+                        type="button"
+                        onClick={() => chooseSparepart(sub.key)}
+                        className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                      >
+                        <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                        {cnt > 0 && (
+                          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
+                            {cnt > 99 ? '99+' : cnt}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {allowOpname && (
+                    <button
+                      type="button"
+                      onClick={() => chooseSparepart('OPNAME')}
+                      className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                    >
+                      <span className="truncate">Stock Opname</span>
+                      {opnameBadge > 0 && (
+                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
+                          {opnameBadge > 99 ? '99+' : opnameBadge}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Modul Lain */}
+              <div>
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                  {tr('Operasional & Manajemen', 'Operations & Management')}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => chooseSection('analisis', 'AVAILABILITY')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="analisis" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                    <span>{tr('Analisis', 'Analytics')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chooseSection('shift')}
+                    className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <NavIcon name="shift" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                      <span className="truncate">{tr('Jadwal Shift', 'Shift Schedule')}</span>
+                    </span>
+                    {shiftBadgeCount > 0 && (
+                      <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
+                        {shiftBadgeCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chooseSection('mesin')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="mesin" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                    <span className="truncate">{tr('Equipment & Assets', 'Equipment')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chooseSection('master')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="master" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                    <span>Master Data</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chooseSection('laporan')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="laporan" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                    <span>{tr('Laporan', 'Reports')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chooseSection('pengaturan')}
+                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
+                  >
+                    <NavIcon name="pengaturan" className="h-4 w-4 shrink-0 text-[#0369A1]" />
+                    <span>{tr('Pengaturan', 'Settings')}</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  onLogout();
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-rose-200 bg-rose-50 text-xs font-bold text-[#DC2626]"
+              >
+                {tr(`Keluar (${userName})`, `Sign Out (${userName})`)}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE FIXED BOTTOM NAVIGATION (< 768px): Beranda | SPK | [SCAN QR] | PM | Lainnya */}
       <nav
         aria-label={tr('Navigasi Mobile', 'Mobile Navigation')}
-        className="safe-pb fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
+        className="safe-pb fixed inset-x-0 bottom-0 z-30 border-t border-[#E2E8F0] bg-white/98 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] backdrop-blur md:hidden"
       >
-        <div className="grid grid-cols-5 items-center">
-          {(
-            [
-              { key: 'beranda', labelId: 'Beranda', labelEn: 'Home' },
-              { key: 'spk', labelId: 'SPK', labelEn: 'SPK' },
-              { key: 'pm', labelId: 'PM', labelEn: 'PM' },
-              { key: 'sparepart', labelId: 'Sparepart', labelEn: 'Parts' },
-            ] as const
-          ).map((tab) => {
-            const isActive = activeSection === tab.key && openMenu !== 'mobile_menu';
-            const count = itemBadge(tab.key);
-            return (
-              <motion.button
-                key={tab.key}
-                type="button"
-                whileTap={{ scale: 0.88 }}
-                transition={macSpring}
-                onClick={() => chooseMenu(tab.key)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition-colors ${
-                  isActive ? 'text-sky-700' : 'text-slate-500 active:text-slate-800'
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute inset-x-4 top-0 h-0.5 rounded-b-full bg-sky-600" />
-                )}
-                <span className="relative">
-                  <NavIcon name={tab.key} className="h-5 w-5" />
-                  {count > 0 && (
-                    <span className="absolute -right-2.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white ring-2 ring-white">
-                      {count > 99 ? '99+' : count}
-                    </span>
-                  )}
-                </span>
-                <span className={isActive ? 'font-bold' : ''}>{tr(tab.labelId, tab.labelEn)}</span>
-              </motion.button>
-            );
-          })}
-
-          <motion.button
+        <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-1">
+          {/* 1. Beranda */}
+          <button
             type="button"
-            whileTap={{ scale: 0.88 }}
-            transition={macSpring}
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              setSwitcherOrigin({
-                x: rect.left + rect.width / 2,
-                y: rect.top + rect.height / 2,
-                source: 'bottom_menu',
-              });
-              setOpenMenu((prev) => (prev === 'mobile_menu' ? null : 'mobile_menu'));
-            }}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold transition-colors ${
-              openMenu === 'mobile_menu' ||
-              !['beranda', 'spk', 'pm', 'sparepart'].includes(activeSection)
-                ? 'text-sky-700'
-                : 'text-slate-500 active:text-slate-800'
+            onClick={() => chooseSection('beranda')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeSection === 'beranda' && !moreSheetOpen
+                ? 'bg-sky-50 text-[#0369A1]'
+                : 'text-[#64748B]'
             }`}
           >
-            {!['beranda', 'spk', 'pm', 'sparepart'].includes(activeSection) && (
-              <span className="absolute inset-x-4 top-0 h-0.5 rounded-b-full bg-sky-600" />
+            <NavIcon name="beranda" className="h-5 w-5" />
+            <span>{tr('Beranda', 'Home')}</span>
+          </button>
+
+          {/* 2. SPK */}
+          <button
+            type="button"
+            onClick={() => chooseSection('spk')}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeSection === 'spk' && !moreSheetOpen
+                ? 'bg-sky-50 text-[#0369A1]'
+                : 'text-[#64748B]'
+            }`}
+          >
+            <NavIcon name="spk" className="h-5 w-5" />
+            <span>SPK</span>
+            {badgeCount > 0 && (
+              <span className="absolute right-2.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9px] font-bold text-white">
+                {badgeCount > 99 ? '99+' : badgeCount}
+              </span>
             )}
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
-            <span>{tr('Menu', 'Menu')}</span>
-          </motion.button>
+          </button>
+
+          {/* 3. PRIMARY CENTER FLOATING ACTION: SCAN QR (58px circular corporate blue) */}
+          <div className="flex flex-col items-center justify-center">
+            <button
+              type="button"
+              onClick={openScanner}
+              aria-label={tr('Pindai QR Code', 'Scan QR Code')}
+              className="-mt-6 flex h-[58px] w-[58px] items-center justify-center rounded-full bg-[#0369A1] text-white shadow-[0_6px_16px_rgba(3,105,161,0.38)] ring-4 ring-white transition active:scale-95 hover:bg-[#075985]"
+            >
+              <NavIcon name="qr" className="h-7 w-7" />
+            </button>
+            <span className="mt-0.5 text-[10px] font-bold text-[#0369A1]">Scan QR</span>
+          </div>
+
+          {/* 4. PM */}
+          <button
+            type="button"
+            onClick={() => chooseSection('pm')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeSection === 'pm' && !moreSheetOpen
+                ? 'bg-sky-50 text-[#0369A1]'
+                : 'text-[#64748B]'
+            }`}
+          >
+            <NavIcon name="pm" className="h-5 w-5" />
+            <span>PM</span>
+          </button>
+
+          {/* 5. Lainnya */}
+          <button
+            type="button"
+            onClick={() => setMoreSheetOpen((p) => !p)}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              moreSheetOpen || !['beranda', 'spk', 'pm'].includes(activeSection)
+                ? 'bg-sky-50 text-[#0369A1]'
+                : 'text-[#64748B]'
+            }`}
+          >
+            <NavIcon name="more" className="h-5 w-5" />
+            <span>{tr('Lainnya', 'More')}</span>
+            {sparepartBadgeCount + shiftBadgeCount > 0 && (
+              <span className="absolute right-3 top-1.5 h-2 w-2 rounded-full bg-[#DC2626]" />
+            )}
+          </button>
         </div>
       </nav>
+
+      {/* UNIVERSAL QR SCANNER MODAL */}
+      <UniversalQrScannerModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        onResolvedAction={handleDefaultQrAction}
+      />
     </div>
   );
 }

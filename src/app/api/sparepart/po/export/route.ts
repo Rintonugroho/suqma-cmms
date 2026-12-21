@@ -1,3 +1,4 @@
+import { canAccessPurchasingProcess } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
@@ -74,6 +75,9 @@ export async function GET(req: NextRequest) {
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canAccessPurchasingProcess(user.role_akses, user.is_system_admin)) {
+      return NextResponse.json({ error: "Akun Teknisi tidak memiliki akses ekspor Proses Purchasing." }, { status: 403 });
     }
 
     const { searchParams } = new URL(req.url);

@@ -156,6 +156,18 @@ export async function GET(req: NextRequest) {
     await ensurePartUsagesTable();
 
     const { searchParams } = new URL(req.url);
+    if ((searchParams.get('mode') || '').trim().toLowerCase() === 'qr') {
+      const qrRows = await sql`
+        SELECT item_id, descriptions, category, location
+        FROM master_parts
+        WHERE aktif = TRUE
+        ORDER BY item_id ASC
+      `;
+      return NextResponse.json(
+        { data: qrRows, parts: qrRows, rows: qrRows, items: qrRows, total: qrRows.length },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
     const q = (searchParams.get('q') || '').trim();
     const category = (searchParams.get('category') || 'ALL').trim().toUpperCase();
     const status = (searchParams.get('status') || 'ALL').trim().toUpperCase();

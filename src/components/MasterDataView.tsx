@@ -1,4 +1,6 @@
 'use client';
+import InstantQrModal, { type InstantQrItem } from '@/components/InstantQrModal';
+import { buildEquipmentPublicQrUrl, buildInternalQrPayload } from '@/lib/qrParser';
 import { fetchMasterCached, invalidateMasterCache, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
@@ -12,6 +14,7 @@ const DynamicModuleLoader = () => (
 const MasterSparepartListView = dynamic(() => import('@/components/MasterSparepartListView'), { loading: DynamicModuleLoader });
 const AddPersonnelModal = dynamic(() => import('@/components/AddPersonnelModal'), { loading: () => null });
 const MasterPartCategoryManager = dynamic(() => import('@/components/MasterPartCategoryManager'), { loading: DynamicModuleLoader });
+const PmMeasurementPointsModal = dynamic(() => import('@/components/PmMeasurementPointsModal'), { loading: () => null });
 
 interface MasterDataPayload {
   departemen: Array<{ id_departemen: number; nama_departemen: string }>;
@@ -58,6 +61,7 @@ interface TemplatePayload {
 
 const cardCls = 'min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
 const FREQ_OPTIONS = ['Harian', 'Mingguan', '2 Mingguan', 'Bulanan', '3 Bulanan', 'Semester', 'Tahunan', '2 Tahunan'];
+const KONDISI_PRESETS = ['Running', 'Running / pengukuran dari titik akses aman sesuai IK', 'Standby / Aman', 'Shutdown / LOTO', 'Major Shutdown (LOTO)'];
 
 export default function MasterDataView({
   isAdmin,
@@ -114,6 +118,7 @@ export default function MasterDataView({
   } | null>(null);
 
   // Modal: Struktur Aset (Add/Edit)
+  const [instantQr, setInstantQr] = useState<{ heading: string; items: InstantQrItem[] } | null>(null);
   const [asetModal, setAsetModal] = useState<{
     mode: 'ADD' | 'EDIT';
     no_urut: string;
@@ -143,10 +148,17 @@ export default function MasterDataView({
     pelaksana_usulan: string;
     durasi_estimasi_menit: string;
     jumlah_personel: string;
+    kondisi_mesin: string;
+    sync_open_jadwal: boolean;
     is_predictive: boolean;
     parameter_ukur: string;
     satuan_ukur: string;
+    aturan_eval: string;
+    batas_min: string;
+    batas_warning: string;
+    batas_max: string;
   } | null>(null);
+  const [pointsModal, setPointsModal] = useState<{ kode_task: string; equipmentLabel: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -289,8 +301,40 @@ export default function MasterDataView({
         setNotice({ type: 'err', text: d.error || 'Gagal menyimpan Struktur Aset.' });
         return;
       }
+      const isAddMode = asetModal.mode === 'ADD';
+      const savedRow = d.row || asetModal;
+      const eqCode = String(savedRow.kode_equipment || asetModal.kode_equipment || '').trim().toUpperCase();
+      const eqName = String(savedRow.equipment || asetModal.equipment || '').trim();
+      const subCode = String(savedRow.kode_sub_equipment || asetModal.kode_sub_equipment || '').trim().toUpperCase();
+      const subName = String(savedRow.sub_equipment || asetModal.sub_equipment || '').trim();
+      const grup = String(savedRow.grup_equipment || asetModal.grup_equipment || 'LAINNYA').trim();
       setAsetModal(null);
       setNotice({ type: 'ok', text: d.message || 'Struktur Aset tersimpan.' });
+      if (isAddMode && eqCode) {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        const qrItems: InstantQrItem[] = [
+          {
+            badgeLabel: 'QR Equipment (Mesin)',
+            code: eqCode,
+            title: eqName || eqCode,
+            subtitle: grup,
+            qrPayload: buildEquipmentPublicQrUrl(eqCode, origin),
+          },
+        ];
+        if (subName) {
+          qrItems.push({
+            badgeLabel: 'QR Sub-Equipment',
+            code: subCode || eqCode,
+            title: subName,
+            subtitle: `${eqCode} — ${eqName}`,
+            qrPayload: buildInternalQrPayload('SUB_EQUIPMENT', subName, eqCode),
+          });
+        }
+        setInstantQr({
+          heading: `QR Code Mesin & Sub-Equipment (${eqCode})`,
+          items: qrItems,
+        });
+      }
       invalidateMasterCache();
       setMasterReloadKey((k) => k + 1);
       onPersonnelAdded?.();
@@ -762,9 +806,15 @@ export default function MasterDataView({
                         pelaksana_usulan: '',
                         durasi_estimasi_menit: '15',
                         jumlah_personel: '1',
+                        kondisi_mesin: 'Running',
+                        sync_open_jadwal: true,
                         is_predictive: false,
                         parameter_ukur: '',
                         satuan_ukur: '',
+                        aturan_eval: 'MAX_ONLY',
+                        batas_min: '',
+                        batas_warning: '',
+                        batas_max: '',
                       })
                     }
                     className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
@@ -827,30 +877,68 @@ export default function MasterDataView({
                       </p>
                     </div>
                     {isSysAdmin && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTplModal({
-                            mode: 'EDIT',
-                            kode_task: t.kode_task,
-                            kode_sub_equipment:
-                              t.kode_sub_equipment || matchedSub?.kode_sub_equipment || '',
-                            frekuensi: t.frekuensi,
-                            pekerjaan_pm: t.pekerjaan_pm,
-                            metode_pemeriksaan: t.metode_pemeriksaan || '',
-                            kriteria_standar: t.kriteria_standar || '',
-                            pelaksana_usulan: t.pelaksana_usulan || '',
-                            durasi_estimasi_menit: String(t.durasi_estimasi_menit ?? 0),
-                            jumlah_personel: String(t.jumlah_personel ?? 1),
-                            is_predictive: Boolean(t.is_predictive),
-                            parameter_ukur: t.parameter_ukur || '',
-                            satuan_ukur: t.satuan_ukur || '',
-                          })
-                        }
-                        className="shrink-0 rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-100"
-                      >
-                        Edit
-                      </button>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPointsModal({
+                              kode_task: t.kode_task,
+                              equipmentLabel: `${t.equipment} · ${t.sub_equipment} (${t.frekuensi})`,
+                            })
+                          }
+                          className="rounded border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-bold text-violet-800 hover:bg-violet-100"
+                        >
+                          Titik Ukur &amp; Batas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTplModal({
+                              mode: 'EDIT',
+                              kode_task: t.kode_task,
+                              kode_sub_equipment:
+                                t.kode_sub_equipment || matchedSub?.kode_sub_equipment || '',
+                              frekuensi: t.frekuensi,
+                              kondisi_mesin: '',
+                              sync_open_jadwal: true,
+                              pekerjaan_pm: t.pekerjaan_pm,
+                              metode_pemeriksaan: t.metode_pemeriksaan || '',
+                              kriteria_standar: t.kriteria_standar || '',
+                              pelaksana_usulan: t.pelaksana_usulan || '',
+                              durasi_estimasi_menit: String(t.durasi_estimasi_menit ?? 0),
+                              jumlah_personel: String(t.jumlah_personel ?? 1),
+                              is_predictive: Boolean(t.is_predictive),
+                              parameter_ukur: t.parameter_ukur || '',
+                              satuan_ukur: t.satuan_ukur || '',
+                              aturan_eval: 'MAX_ONLY',
+                              batas_min: '',
+                              batas_warning: '',
+                              batas_max: '',
+                            });
+                            fetch(`/api/master/measurement-points?kode_task=${encodeURIComponent(t.kode_task)}`, { cache: "no-store" })
+                              .then((r) => (r.ok ? r.json() : null))
+                              .then((d) => {
+                                if (!d?.task) return;
+                                setTplModal((prev) =>
+                                  prev && prev.kode_task === t.kode_task
+                                    ? {
+                                        ...prev,
+                                        kondisi_mesin: d.task.kondisi_mesin || '',
+                                        aturan_eval: d.task.aturan_eval || 'MAX_ONLY',
+                                        batas_min: d.task.batas_min != null ? String(d.task.batas_min) : '',
+                                        batas_warning: d.task.batas_warning != null ? String(d.task.batas_warning) : '',
+                                        batas_max: d.task.batas_max != null ? String(d.task.batas_max) : '',
+                                      }
+                                    : prev
+                                );
+                              })
+                              .catch(() => {});
+                          }}
+                          className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-100"
+                        >
+                          Edit
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
@@ -1181,6 +1269,23 @@ export default function MasterDataView({
                 </select>
               </div>
               <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Kondisi Mesin Saat Pengecekan (Running / Standby / Stop LOTO)
+                </label>
+                <input
+                  list="suqma-kondisi-presets"
+                  value={tplModal.kondisi_mesin}
+                  onChange={(e) => setTplModal({ ...tplModal, kondisi_mesin: e.target.value })}
+                  placeholder="Pilih atau ketik: Running / Standby / Shutdown (LOTO)"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <datalist id="suqma-kondisi-presets">
+                  {KONDISI_PRESETS.map((k) => (
+                    <option key={k} value={k} />
+                  ))}
+                </datalist>
+              </div>
+              <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-700">Pekerjaan PM *</label>
                 <textarea
                   required
@@ -1276,9 +1381,64 @@ export default function MasterDataView({
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700">Aturan Evaluasi</label>
+                    <select
+                      value={tplModal.aturan_eval}
+                      onChange={(e) => setTplModal({ ...tplModal, aturan_eval: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="MAX_ONLY">MAX_ONLY</option>
+                      <option value="MIN_ONLY">MIN_ONLY</option>
+                      <option value="RANGE">RANGE</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Min</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={tplModal.batas_min}
+                        onChange={(e) => setTplModal({ ...tplModal, batas_min: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Warn</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={tplModal.batas_warning}
+                        onChange={(e) => setTplModal({ ...tplModal, batas_warning: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700">Max</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={tplModal.batas_max}
+                        onChange={(e) => setTplModal({ ...tplModal, batas_max: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
+
+            {tplModal.mode === 'EDIT' && (
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={tplModal.sync_open_jadwal}
+                  onChange={(e) => setTplModal({ ...tplModal, sync_open_jadwal: e.target.checked })}
+                />
+                Sinkronkan perubahan kondisi mesin, pekerjaan, durasi &amp; PIC ke jadwal PM yang masih Open
+              </label>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1299,6 +1459,25 @@ export default function MasterDataView({
             </div>
           </form>
         </div>
+      )}
+
+      {/* MODAL EDITOR TITIK UKUR & BATAS */}
+      {pointsModal && isSysAdmin && (
+        <PmMeasurementPointsModal
+          kodeTask={pointsModal.kode_task}
+          equipmentLabel={pointsModal.equipmentLabel}
+          onClose={() => setPointsModal(null)}
+        />
+      )}
+
+      {/* MODAL QR OTOMATIS ASET / MESIN BARU */}
+      {instantQr && (
+        <InstantQrModal
+          heading={instantQr.heading}
+          items={instantQr.items}
+          defaultSize="100x60"
+          onClose={() => setInstantQr(null)}
+        />
       )}
 
       {/* MODAL TAMBAH PERSONEL (EKSISTING) */}

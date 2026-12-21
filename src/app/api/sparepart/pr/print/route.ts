@@ -1,5 +1,5 @@
 import { getSessionUser } from '@/lib/auth';
-import { normalizeRole } from '@/lib/roles';
+import { normalizeRole, canAccessPurchaseRequest } from '@/lib/roles';
 import { sql } from '@/lib/db';
 import { renderPurchaseRequest, type PrintLine } from '@/lib/print-purchase-request';
 import type { SignatureMapEntry } from '@/lib/signature';
@@ -9,6 +9,9 @@ const headers = { 'Cache-Control': 'private, no-store', 'Content-Type': 'text/pl
 export async function GET(request: Request) {
   const user = await getSessionUser();
   if (!user) return new Response('Silakan login kembali untuk mencetak PP.', { status: 401, headers });
+  if (!canAccessPurchaseRequest(user.role_akses, user.is_system_admin)) {
+    return new Response("Akun Teknisi tidak memiliki akses cetak Purchase Request (PP).", { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
   const ppNo = new URL(request.url).searchParams.get('pp_no')?.trim();
   if (!ppNo) return new Response('Nomor PP diperlukan.', { status: 400, headers });
 

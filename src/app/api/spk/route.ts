@@ -145,6 +145,19 @@ export async function POST(req: NextRequest) {
     `;
 
     const createdSpk = inserted[0];
+    if (createdSpk?.id_spk) {
+      await sql`
+        INSERT INTO spk_status_history (id_spk, from_status, to_status, changed_at, changed_by, note)
+        VALUES (
+          ${Number(createdSpk.id_spk)},
+          NULL,
+          'OPEN',
+          COALESCE(${createdSpk.timestamp_input || null}::timestamptz, NOW()),
+          ${String(requester || '').slice(0, 100)},
+          'SPK dibuat'
+        )
+      `.catch((e) => console.error('Gagal catat initial spk_status_history', e));
+    }
     let notified = false;
     if (createdSpk) {
       notified = await notifyNewSpk({

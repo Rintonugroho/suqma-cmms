@@ -1,6 +1,7 @@
 'use client';
 
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
+import PmQrVerificationBanner from '@/components/PmQrVerificationBanner';
 
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
@@ -22,6 +23,8 @@ export interface PmBaseItem {
   metode_pemeriksaan: string | null;
   kriteria_standar: string | null;
   is_predictive?: boolean;
+  measurement_points?: Array<{ point_key: string; point_label: string; unit: string }>;
+  measurements?: unknown[];
   kondisi_mesin?: string | null;
 }
 
@@ -47,6 +50,7 @@ interface DayInfoVisual {
 }
 
 interface PmWorkspaceViewProps<T extends PmBaseItem> {
+  saving?: boolean;
   pmDate: string;
   onChangeDate: (nextDate: string) => void;
   pmPic: string;
@@ -82,6 +86,7 @@ const SHORT_MONTHS_ID = [
 const SHORT_DAYS_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
 const FREQ_OPTIONS = [
+  { key: 'SMART_UPCOMING', label: 'Otomatis' },
   { key: 'ALL', label: 'Semua' },
   { key: 'NON_HARIAN', label: 'Non-Harian' },
   { key: 'HARIAN', label: 'Harian' },
@@ -141,10 +146,12 @@ function buildMonthGrid(year: number, month1to12: number): Array<{ iso: string; 
       inMonth: m === month1to12,
     });
   }
+  while (!cells[cells.length - 7].inMonth) cells.splice(-7);
   return cells;
 }
 
 export default function PmWorkspaceView<T extends PmBaseItem>({
+  saving = false,
   pmDate,
   onChangeDate,
   pmPic,
@@ -166,7 +173,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   renderPredictive,
   adminToolsSlot,
 }: PmWorkspaceViewProps<T>) {
-  const todayIso = useMemo(() => getTodayWibIso(), []);
+  const todayIso = getTodayWibIso();
   const { tr } = useAppPreferences();
   const activeDate = /^\d{4}-\d{2}-\d{2}$/.test(pmDate) ? pmDate : todayIso;
 
@@ -176,8 +183,17 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   const [calLoading, setCalLoading] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [qrVerified, setQrVerified] = useState<{ kode_equipment: string; equipment: string; scannedAt: string } | null>(null);
+  const qrAvailableMachines = useMemo(() => {
+    const map = new Map<string, { kode_equipment: string; equipment: string }>();
+    for (const item of pmList) {
+      const k = String(item.kode_equipment || '').trim();
+      if (k && !map.has(k)) map.set(k, { kode_equipment: k, equipment: item.equipment });
+    }
+    return Array.from(map.values());
+  }, [pmList]);
   const [showAdminTools, setShowAdminTools] = useState(false);
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
+
 
   // Sinkronkan bulan kalender bila pmDate berubah ke bulan berbeda
   useEffect(() => {
@@ -192,6 +208,8 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   useEffect(() => {
     const controller = new AbortController();
     setCalLoading(true);
+    setCalDays({});
+    setCalNearest(null);
     const qs = new URLSearchParams({
       mode: 'calendar',
       month: calYm,
@@ -217,7 +235,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
       });
 
     return () => controller.abort();
-  }, [calYm, pmPic, pmFreq, pmList.length]);
+  }, [calYm, pmPic, pmFreq, pmList]);
 
   const [calYear, calMonth] = useMemo(() => {
     const [y, m] = calYm.split('-').map(Number);
@@ -232,645 +250,226 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
     setCalYm(nextYm);
   }
 
-  const filteredList = useMemo(() => {
+  const matches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return pmList;
-    return pmList.filter((pm) =>
-      `${pm.kode_task} ${pm.kode_equipment} ${pm.equipment} ${pm.sub_equipment} ${pm.maintenance_task} ${pm.responsible_party} ${pm.frequency}`
-        .toLowerCase()
-        .includes(q)
+    return pmList.filter(pm =>
+      (!qrVerified || pm.kode_equipment?.trim() === qrVerified.kode_equipment.trim()) &&
+      (!q || [pm.kode_task,pm.kode_equipment,pm.equipment,pm.sub_equipment,pm.maintenance_task,pm.responsible_party,pm.frequency].join(' ').toLowerCase().includes(q))
     );
-  }, [pmList, searchQuery]);
-
-  const progress = useMemo(() => {
-    const total = filteredList.length;
-    const done = filteredList.filter((p) => String(p.status || 'Open').toLowerCase() !== 'open').length;
-    const ng = filteredList.filter((p) => String(p.status || '').toUpperCase().startsWith('NG')).length;
-    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-    return { total, done, ng, pct };
-  }, [filteredList]);
-
-  const jumpDate = nearestDate || calNearest;
-
+  }, [pmList, searchQuery, qrVerified]);
+  const groups = useMemo(() => {
+    const map = new Map<string,T[]>();
+    for(const task of matches) {
+      const key = task.date + ':' + (task.kode_equipment || task.equipment);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(task);
+    }
+    return Array.from(map);
+  }, [matches]);
+  const current = matches.filter(t => t.date === activeDate);
+  const complete = (t:T) => /^(closed|ng)/i.test(t.status || '');
+  const done = current.filter(complete).length;
+  const next = matches.find(t => t.date > activeDate)?.date || (!searchQuery && !qrVerified && !pmList.length ? nearestDate : null);
+  const selectDate = (iso:string) => {
+    if(!iso) return;
+    setCalYm(iso.slice(0,7));
+    setExpandedTask(null);
+    setLimit(12);
+    onChangeDate(iso);
+  };
+  const [limit, setLimit] = useState(12);
+  const [choice,setChoice] = useState<Record<string, 'OK'|'NG'>>({});
+  const [expandedTask, setExpandedTask] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const week = useMemo(() => {
+    const day = new Date(activeDate + 'T12:00:00Z').getUTCDay();
+    return Array.from({length: 7}, (_, i) => addDaysIso(activeDate, i - ((day + 6) % 7)));
+  }, [activeDate]);
+  const input = 'h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-800 md:h-10 md:text-sm';
+  const btn = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 hover:border-sky-400 disabled:opacity-60 md:min-h-10';
+  const primary = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-60 md:min-h-10';
+  const box = 'min-w-0 rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]';
+  const weekLabels = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'];
+  const dateInput = (
+    <label className={btn + ' relative min-w-0 flex-1 focus-within:ring-2 whitespace-nowrap'}>
+      {formatCompactMobileDate(activeDate)}
+      <input type="date" aria-label="Pilih tanggal PM" onClick={e=>e.currentTarget.showPicker?.()} value={activeDate}
+        onChange={e => { if(e.target.value) selectDate(e.target.value); }}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+    </label>
+  );
   return (
-    <section className="space-y-3 overflow-x-clip">
-      {/* ================================================================= */}
-      {/* DESKTOP CONTROL PANEL (PERSIS MOCKUP #4 — BIRU SUQMA)             */}
-      {/* ================================================================= */}
-      <div className="hidden rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:block space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={onGeneratePmH3}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700"
-              >
-                <span>{tr('+ Generate PM H-3', '+ Generate PM (D-3)')}</span>
-              </button>
-            )}
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-slate-900">
-                Preventive Maintenance
-              </h1>
-              <p className="text-[11px] text-slate-500">
-                Tanggal aktif: <strong className="text-slate-700">{formatReadableDateId(activeDate)}</strong>
-                {' · '}
-                {progress.done}/{progress.total} selesai ({progress.pct}%)
-              </p>
-            </div>
-          </div>
-
-          {/* Kanan: Pill Filter Frekuensi */}
-          <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-            {FREQ_OPTIONS.map((opt) => {
-              const active =
-                pmFreq === opt.key || (pmFreq === 'SMART_UPCOMING' && opt.key === 'NON_HARIAN');
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => onChangeFreq(opt.key)}
-                  className={`rounded-md px-2.5 py-1.5 text-xs font-bold transition ${
-                    active
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Baris 2: Search + Tanggal + PIC + Toggle Alat Admin */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex w-64 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50/70 px-2.5 py-1.5 focus-within:border-sky-500 focus-within:bg-white">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5 text-slate-400" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path strokeLinecap="round" d="m20 20-3.5-3.5" />
-              </svg>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={tr('Cari mesin, kode task, tugas...', 'Search machine, task code, job...')}
-                className="min-w-0 flex-1 bg-transparent text-xs focus:outline-none"
-              />
-              {searchQuery && (
-                <button type="button" onClick={() => setSearchQuery('')} className="text-xs font-bold text-slate-400">
-                  ×
-                </button>
-              )}
-            </div>
-
-            <input
-              type="date"
-              aria-label="Tanggal Jadwal PM"
-              value={activeDate}
-              onChange={(e) => onChangeDate(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-            />
-
-            {isAdmin ? (
-              <select
-                aria-label="Filter PIC Teknisi"
-                value={pmPic}
-                onChange={(e) => onChangePic(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-              >
-                <option value="ALL">{tr('Semua PIC Teknisi', 'All PIC Technicians')}</option>
-                {teknisiList.map((t) => (
-                  <option key={t.nama_panggilan} value={t.nama_panggilan}>
-                    PIC: {t.nama_panggilan}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-800">
-                PIC: {userNickname}
-              </span>
-            )}
-          </div>
-
-          {isAdmin && adminToolsSlot && (
-            <button
-              type="button"
-              onClick={() => setShowAdminTools((v) => !v)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
-                showAdminTools
-                  ? 'border-sky-500 bg-sky-50 text-sky-800'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {showAdminTools ? 'Tutup Alat Admin (PIC & Import) ▴' : 'Ganti PIC Massal & Import Excel ▾'}
-            </button>
-          )}
-        </div>
+    <section className="min-w-0 space-y-3 md:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <h1 className="text-[26px] font-black leading-tight tracking-[-0.03em] text-[#0F172A] md:text-[28px]">Preventive Maintenance</h1>
+        {isAdmin && <div className="flex flex-wrap items-center gap-2">
+          {adminToolsSlot && <button type="button" className={btn} aria-expanded={showAdminTools} onClick={() => setShowAdminTools(v => !v)}>Kelola PM {showAdminTools ? '▴' : '▾'}</button>}
+          <button type="button" className={primary} disabled={saving} onClick={() => void onGeneratePmH3()}>+ Generate PM H-3</button>
+        </div>}
       </div>
+      {isAdmin && showAdminTools && adminToolsSlot && <div className={box+' space-y-3 p-3'}>{adminToolsSlot}</div>}
+      <div className={box+' grid gap-3 p-3 md:p-4 xl:grid-cols-[minmax(0,1fr)_auto]'}>
+        <div className="flex items-center gap-1 md:hidden">
+          <button type="button" aria-label="Hari sebelumnya" className={btn+' min-w-11'} onClick={() => selectDate(addDaysIso(activeDate,-1))}>‹</button>
+          {dateInput}
+          <button type="button" aria-label="Hari berikutnya" className={btn+' min-w-11'} onClick={() => selectDate(addDaysIso(activeDate,1))}>›</button>
+          <button type="button" aria-expanded={filterOpen} className={btn} onClick={() => setFilterOpen(!filterOpen)}>Filter</button>
+        </div>
+        <div className="grid grid-cols-7 gap-1 lg:hidden">
+          {week.map((iso,i) => <button key={iso} type="button" onClick={() => selectDate(iso)} aria-pressed={activeDate === iso}
+            className={'flex min-h-14 flex-col items-center justify-center rounded-lg border text-sm font-bold ' + (iso === activeDate ? 'border-sky-600 bg-sky-600 text-white' : 'border-slate-200 text-slate-700')}>
+            <span className="text-xs font-medium">{weekLabels[i]}</span>{Number(iso.slice(-2))}
+          </button>)}
+        </div>
 
-      {/* ================================================================= */}
-      {/* MOBILE HEADER & PROGRESS (PERSIS MOCKUP MOBILE #4)                */}
-      {/* ================================================================= */}
-      <div className="space-y-2.5 md:hidden">
-        <div className="flex items-center justify-between gap-2">
-          {/* Date Stepper < Jum, 11 Des > */}
-          <div className="flex flex-1 items-center justify-between rounded-xl border border-slate-200 bg-white px-1.5 py-1 shadow-xs">
-            <button
-              type="button"
-              aria-label="Hari sebelumnya"
-              onClick={() => onChangeDate(addDaysIso(activeDate, -1))}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-sm font-bold text-slate-600 active:bg-slate-100"
-            >
-              ‹
-            </button>
-            <label className="relative flex cursor-pointer items-center gap-1 px-1 text-xs font-extrabold text-slate-900">
-              <span>{formatCompactMobileDate(activeDate)}</span>
-              <input
-                type="date"
-                aria-label="Pilih tanggal PM"
-                value={activeDate}
-                onChange={(e) => e.target.value && onChangeDate(e.target.value)}
-                className="absolute inset-0 cursor-pointer opacity-0"
-              />
+        <div className={(filterOpen?'grid':'hidden')+' gap-3 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(130px,0.6fr)] md:items-center'}>
+          <input type="search" aria-label="Cari tugas PM" className={input} placeholder={tr('Cari mesin, kode atau tugas…','Search equipment or task…')} value={searchQuery} onChange={e=>setSearchQuery(e.target.value)} />
+          <div className="relative hidden md:block">
+            <label className={btn+' focus-within:ring-2'}>{formatReadableDateId(activeDate)}
+              <input type="date" aria-label="Tanggal PM" className="absolute inset-0 h-full w-full opacity-0" value={activeDate} onChange={e=>selectDate(e.target.value)} onClick={e=>e.currentTarget.showPicker?.()}/>
             </label>
-            <button
-              type="button"
-              aria-label="Hari berikutnya"
-              onClick={() => onChangeDate(addDaysIso(activeDate, 1))}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-sm font-bold text-slate-600 active:bg-slate-100"
-            >
-              ›
-            </button>
           </div>
+          {isAdmin ? <select aria-label="PIC" value={pmPic} onChange={e=>onChangePic(e.target.value)} className={input}>
+            <option value="ALL">{tr('Semua PIC','All technicians')}</option>
+            {teknisiList.map(t=><option key={t.nama_panggilan} value={t.nama_panggilan}>{t.nama_panggilan}</option>)}
+          </select> : <span className="text-sm font-semibold">PIC · {userNickname}</span>}
 
-          {isAdmin ? (
-            <button
-              type="button"
-              onClick={onGeneratePmH3}
-              className="shrink-0 rounded-xl bg-sky-600 px-3 py-2 text-[11px] font-bold text-white shadow-xs active:bg-sky-700"
-            >
-              + Generate PM H-3
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowMobileFilters((v) => !v)}
-              className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-bold text-slate-700 shadow-xs"
-            >
-              Filter ▾
-            </button>
-          )}
+          <div className="col-span-full grid grid-cols-2 gap-1 rounded-lg bg-slate-50 p-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7">
+            {FREQ_OPTIONS.map(opt => <button type="button" key={opt.key} aria-pressed={pmFreq===opt.key}
+              onClick={()=>onChangeFreq(opt.key)} className={'min-h-11 rounded-md px-1 text-xs font-bold md:min-h-9 xl:text-sm '+(pmFreq===opt.key?'bg-sky-600 text-white':'text-slate-700 hover:bg-slate-100')}>
+              {opt.label}
+            </button>)}
+          </div>
         </div>
-
-        {/* Baris Progress + Toggle Filter Mobile */}
-        <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold text-slate-900">
-              Pekerjaan PM: {progress.done} / {progress.total} Selesai ({progress.pct}%)
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowMobileFilters((v) => !v)}
-              className="text-[11px] font-bold text-sky-700"
-            >
-              {showMobileFilters ? 'Tutup Filter ▴' : 'Filter & Cari ▾'}
-            </button>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className={`h-full rounded-full transition-all ${
-                progress.pct === 100 && progress.total > 0 ? 'bg-emerald-500' : 'bg-sky-600'
-              }`}
-              style={{ width: `${progress.pct}%` }}
-            />
-          </div>
-
-          {showMobileFilters && (
-            <div className="space-y-2 border-t border-slate-100 pt-2">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari mesin, kode task, tugas..."
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={pmFreq === 'SMART_UPCOMING' ? 'NON_HARIAN' : pmFreq}
-                  onChange={(e) => onChangeFreq(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold"
-                >
-                  {FREQ_OPTIONS.map((o) => (
-                    <option key={o.key} value={o.key}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                {isAdmin ? (
-                  <select
-                    value={pmPic}
-                    onChange={(e) => onChangePic(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold"
-                  >
-                    <option value="ALL">Semua PIC</option>
-                    {teknisiList.map((t) => (
-                      <option key={t.nama_panggilan} value={t.nama_panggilan}>
-                        {t.nama_panggilan}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="flex items-center justify-center rounded-lg bg-sky-50 px-2 py-1.5 text-xs font-bold text-sky-800">
-                    PIC: {userNickname}
-                  </div>
-                )}
-              </div>
-              {isAdmin && adminToolsSlot && (
-                <button
-                  type="button"
-                  onClick={() => setShowAdminTools((v) => !v)}
-                  className="w-full rounded-lg border border-sky-200 bg-sky-50 py-1.5 text-xs font-bold text-sky-800"
-                >
-                  {showAdminTools ? 'Sembunyikan Alat Admin' : 'Buka Ganti PIC Massal & Import Excel'}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <PmQrVerificationBanner availableMachines={qrAvailableMachines} verifiedEquipment={qrVerified}
+          onVerified={info=>{setQrVerified(info);setSearchQuery('');setExpandedTask(null);}}/>
+        {!filterOpen && <p className="break-words text-xs text-slate-600 md:hidden">{FREQ_OPTIONS.find(o=>o.key===pmFreq)?.label} · {pmPic==='ALL' ? tr('Semua PIC','All technicians') : pmPic} {searchQuery && ' · '+searchQuery}</p>}
       </div>
-
-      {/* SLOT ALAT ADMIN TERLIPAT (REASSIGN EQUIPMENT + EXCEL IMPORTER) */}
-      {isAdmin && showAdminTools && adminToolsSlot && (
-        <div className="space-y-3 rounded-xl border border-sky-200 bg-white p-3.5 shadow-xs">
-          {adminToolsSlot}
-        </div>
-      )}
-
-      {/* BANNER PERIODE KOSONG -> PINDAH KE JADWAL TERDEKAT */}
-      {pmList.length === 0 && !loading && jumpDate && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-950">
-          <span>
-            Belum ada jadwal PM pada <strong>{formatReadableDateId(activeDate)}</strong>. Jadwal terdekat tersedia pada{' '}
-            <strong>{formatReadableDateId(jumpDate)}</strong>.
-          </span>
-          <button
-            type="button"
-            onClick={() => onChangeDate(jumpDate)}
-            className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
-          >
-            Menuju Jadwal Terdekat ({jumpDate})
-          </button>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* DESKTOP SPLIT-VIEW: KALENDER BULANAN (KIRI) + CHECKLIST (KANAN)   */}
-      {/* ================================================================= */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* KIRI (7 KOLOM, DESKTOP): KALENDER BULANAN PM */}
-        <div className="hidden rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:col-span-7 lg:block">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => shiftMonth(-1)}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                ←
-              </button>
-              <h2 className="min-w-36 text-center text-sm font-extrabold text-slate-900">
-                {MONTH_NAMES_ID[calMonth - 1]} {calYear}
-              </h2>
-              <button
-                type="button"
-                onClick={() => shiftMonth(1)}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                →
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCalYm(todayIso.slice(0, 7));
-                  onChangeDate(todayIso);
-                }}
-                className="ml-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700 hover:bg-sky-100"
-              >
-                Hari Ini
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 text-[11px] text-slate-500">
-              {calLoading && <span className="text-sky-600 font-semibold">Memuat…</span>}
-              {!calLoading && Object.keys(calDays).length === 0 && calNearest && (
-                <button
-                  type="button"
-                  onClick={() => onChangeDate(calNearest)}
-                  className="rounded-md bg-sky-50 px-2 py-1 font-bold text-sky-700 hover:bg-sky-100"
-                >
-                  Bulan terdekat ({calNearest.slice(0, 7)}) →
-                </button>
-              )}
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-sky-500" /> Open
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Selesai
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-rose-500" /> NG
-              </span>
-            </div>
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(320px,38fr)_minmax(0,62fr)] 2xl:grid-cols-[minmax(320px,35fr)_minmax(0,65fr)]">
+        <aside className={box+' hidden p-4 lg:block'}>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <button className={btn} type="button" aria-label="Bulan sebelumnya" onClick={()=>shiftMonth(-1)}>←</button>
+            <h2 className="text-base font-bold">{MONTH_NAMES_ID[calMonth-1]} {calYear}</h2>
+            <button className={btn} type="button" aria-label="Bulan berikutnya" onClick={()=>shiftMonth(1)}>→</button>
+            <button type="button" className={btn} onClick={()=>selectDate(todayIso)}>{tr('Hari ini','Today')}</button>
           </div>
-
-          <div className="grid grid-cols-7 border-l border-t border-slate-200">
-            {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((dayName) => (
-              <div
-                key={dayName}
-                className="border-b border-r border-slate-200 bg-slate-50 py-2 text-center text-[11px] font-bold text-slate-600"
-              >
-                {dayName}
-              </div>
-            ))}
-
-            {calendarCells.map((cell) => {
-              const info = calDays[cell.iso];
-              const isSelected = cell.iso === activeDate;
-              const isToday = cell.iso === todayIso;
-              const allDone = Boolean(info && info.total > 0 && info.open === 0 && info.ng === 0);
-              const hasNg = Boolean(info && info.ng > 0);
-
-              return (
-                <button
-                  key={cell.iso}
-                  type="button"
-                  onClick={() => onChangeDate(cell.iso)}
-                  className={`flex min-h-[86px] flex-col justify-between border-b border-r border-slate-200 p-1.5 text-left transition ${
-                    isSelected
-                      ? 'bg-sky-50/90 ring-2 ring-inset ring-sky-600'
-                      : cell.inMonth
-                        ? 'bg-white hover:bg-slate-50'
-                        : 'bg-slate-50/60 text-slate-400 hover:bg-slate-100/70'
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span
-                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                        isToday
-                          ? 'bg-sky-600 text-white'
-                          : isSelected
-                            ? 'text-sky-800'
-                            : 'text-slate-700'
-                      }`}
-                    >
-                      {cell.day}
-                    </span>
-                    {info && info.total > 0 && (
-                      <span
-                        className={`rounded px-1 text-[9px] font-extrabold tabular-nums ${
-                          hasNg
-                            ? 'bg-rose-100 text-rose-700'
-                            : allDone
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-sky-100 text-sky-800'
-                        }`}
-                      >
-                        {info.done}/{info.total}
-                      </span>
-                    )}
-                  </div>
-
-                  {info && info.total > 0 && (
-                    <div className="mt-1 space-y-0.5">
-                      {info.tags.slice(0, 2).map((tag) => (
-                        <div
-                          key={tag}
-                          className={`truncate rounded px-1 py-0.5 text-[9px] font-bold ${
-                            hasNg
-                              ? 'border-l-2 border-rose-500 bg-rose-50 text-rose-800'
-                              : allDone
-                                ? 'border-l-2 border-emerald-500 bg-emerald-50 text-emerald-800'
-                                : 'border-l-2 border-sky-600 bg-sky-50 text-sky-900'
-                          }`}
-                        >
-                          {tag}
-                        </div>
-                      ))}
-                      {info.total > 2 && (
-                        <p className="px-0.5 text-[9px] font-semibold text-slate-400">
-                          +{info.total - Math.min(2, info.tags.length)} tugas
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </button>
-              );
+          <div className="mt-3 grid grid-cols-7 border-l border-t border-slate-200" aria-busy={calLoading}>
+            {weekLabels.map(day=><span key={day} className="border-b border-r border-slate-200 bg-slate-50 py-2 text-center text-xs font-semibold">{day}</span>)}
+            {calendarCells.map(({iso,day,inMonth})=>{
+              const item=calDays[iso];
+              const selected=iso===activeDate;
+              const info=item ? item.total+' tugas, '+item.done+' selesai, '+item.ng+' NG' : '';
+              return <button type="button" key={iso} aria-label={formatReadableDateId(iso)+' '+info} title={info} aria-pressed={selected} onClick={()=>selectDate(iso)}
+                className={'flex h-12 flex-col items-center justify-center gap-1 border-b border-r border-slate-200 text-sm font-semibold hover:bg-sky-50 2xl:h-16 '+(selected?'bg-sky-50':inMonth?'text-slate-800':'text-slate-400')}>
+                <span className={'grid size-7 place-items-center rounded-full '+(selected?'bg-sky-600 text-white':iso===todayIso?'ring-1 ring-sky-600':'')}>{day}</span>
+                <span className="flex h-1.5 gap-0.5">
+                  {item?.open>0 && <span className="size-1.5 rounded-full bg-sky-500"/>}
+                  {item?.done>0 && <span className="size-1.5 rounded-full bg-emerald-600"/>}
+                  {item?.ng>0 && <span className="size-1.5 rounded-full bg-rose-600"/>}
+                </span>
+              </button>
             })}
           </div>
-        </div>
-
-        {/* KANAN (5 KOLOM DESKTOP, FULL WIDTH MOBILE): DAFTAR CHECKLIST PM */}
-        <div className="flex flex-col rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:col-span-5">
-          {/* Header Panel Checklist */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-extrabold text-slate-900">
-                {tr('Daftar Checklist PM', 'PM Checklist')}
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                {formatReadableDateId(activeDate)} · {filteredList.length} item
-              </p>
-            </div>
-            {progress.ng > 0 && (
-              <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                {progress.ng} NG
-              </span>
-            )}
+          <div className="mt-3 flex flex-wrap gap-3 text-xs font-medium">
+            <span className="text-sky-700">● Open</span><span className="text-emerald-700">● Selesai</span><span className="text-rose-700">● NG</span>
+            {calLoading && <span>Memuat…</span>}
+            {calNearest && !calLoading && <button className="text-sky-700 underline" type="button" onClick={()=>selectDate(calNearest)}>Buka {formatReadableDateId(calNearest)}</button>}
           </div>
-
-          {/* Isi Daftar Checklist */}
-          <div className="flex-1 divide-y divide-slate-100 overflow-y-auto lg:max-h-[540px]">
-            {loading ? (
-              <p className="p-8 text-center text-xs text-slate-500">Memuat daftar checklist PM…</p>
-            ) : filteredList.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                Tidak ada tugas PM pada tanggal dan filter ini.
-              </div>
-            ) : (
-              filteredList.map((pm) => {
-                const cond = getConditionVisual(pm.kondisi_mesin);
-                const dayInfo = getDayInfo(pm.date, activeDate);
-                const isClosed = pm.status === 'Closed';
-                const isNg = String(pm.status || '').startsWith('NG');
-                const isOpen = !isClosed && !isNg;
-
-                return (
-                  <article key={pm.id_jadwal} className="p-3.5 transition hover:bg-slate-50/70 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        {/* Ikon Status Kotak Checklist */}
-                        <span
-                          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold ${
-                            isClosed
-                              ? 'border-emerald-500 bg-emerald-500 text-white'
-                              : isNg
-                                ? 'border-rose-500 bg-rose-500 text-white'
-                                : 'border-slate-300 bg-white text-transparent'
-                          }`}
-                        >
-                          {isNg ? '✕' : '✓'}
+        </aside>
+        <div className={box+' space-y-3 p-3 md:p-4'}>
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="text-lg font-bold">Checklist PM</h2><p className="text-xs text-slate-500">{formatReadableDateId(activeDate)}</p></div>
+            {!!current.length && !loading && <span className="text-sm font-semibold">{done} / {current.length} {tr('selesai','complete')}</span>}
+          </header>
+          {pmList.length >= 800 && <p role="status" className="text-sm text-amber-700">Daftar mencapai batas 800 tugas. Persempit filter PIC atau frekuensi untuk memeriksa kelengkapan.</p>}
+          {loading ? <p role="status">Memuat…</p> : <>
+            {current.length ? <progress aria-label="Progres tanggal aktif" className="block h-2 w-full accent-emerald-600" max={current.length} value={done}/> :
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm">
+                <div><strong>{tr('Tidak ada tugas sesuai tanggal dan filter.','No tasks for this date and filter.')}</strong>
+                  {next && <p>{next>activeDate?'Jadwal berikutnya':'Jadwal sebelumnya'} · {formatReadableDateId(next)}</p>}</div>
+                {next && <button type="button" className={primary} onClick={()=>selectDate(next)}>{tr('Buka jadwal','Open schedule')}</button>}
+                {(searchQuery || qrVerified) && <button type="button" className={btn} onClick={()=>{setSearchQuery('');setQrVerified(null);}}>Reset</button>}
+              </div>}
+            {groups.slice(0,limit).map(([key,items],index)=>{
+              const first=items[0];
+              const preview=first.date!==activeDate;
+              const count=items.filter(complete).length;
+              const closed=collapsed[key] ?? (index>0);
+              const pic=[...new Set(items.map(t=>t.responsible_party).filter(Boolean))].join(', ');
+              return <section key={key} className="rounded-xl border border-slate-200">
+                <button type="button" className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-left" aria-expanded={!closed}
+                  onClick={()=>setCollapsed(prev=>({...prev,[key]:!closed}))}>
+                  <span className="min-w-0 break-words">
+                    {preview && <span className="block text-xs font-semibold text-sky-700">Pratinjau · {formatReadableDateId(first.date)}</span>}
+                    <strong className="text-[15px]">{first.equipment}</strong>
+                    <span className="block text-xs text-slate-600">PIC · {pic || '—'}</span>
+                  </span>
+                  <span className="shrink-0 text-sm font-semibold tabular-nums">{count}/{items.length} {closed?'▸':'▾'}</span>
+                </button>
+                {!closed && <div className="divide-y divide-slate-100">
+                  {preview && <button type="button" className={btn+' m-2'} onClick={()=>selectDate(first.date)}>Buka {formatReadableDateId(first.date)}</button>}
+                  {items.map(pm=>{
+                    const id=String(pm.id_jadwal);
+                    const expanded=expandedTask===id;
+                    const ng=/^ng/i.test(pm.status);
+                    const finished=complete(pm);
+                    const cond=getConditionVisual(pm.kondisi_mesin);
+                    const day=getDayInfo(pm.date,todayIso);
+                    const tone=ng?'bg-rose-100 text-rose-800':finished?'bg-emerald-100 text-emerald-800':'bg-sky-50 text-sky-800';
+                    return <article key={id} className="min-w-0 px-3">
+                      <button type="button" className="scale-100! flex min-h-16 w-full flex-wrap items-center justify-between gap-2 py-3 text-left" aria-expanded={expanded}
+                        onClick={()=>setExpandedTask(expanded?null:id)}>
+                        <span className="min-w-0 flex-[1_1_190px] break-words">
+                          <span className="block text-sm font-semibold leading-5">{pm.maintenance_task}</span>
+                          <span className="text-xs text-slate-500">{pm.kode_task} · {pm.sub_equipment} · {pm.frequency}</span>
                         </span>
-
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs font-extrabold text-sky-700">
-                              {pm.kode_task}
-                            </span>
-                            <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
-                              {pm.frequency}
-                            </span>
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${cond.badgeClass}`}>
-                              {cond.label}
-                            </span>
-                            {String(pm.date).slice(0, 10) !== activeDate && (
-                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${dayInfo.badgeClass}`}>
-                                {dayInfo.formattedDate}
-                              </span>
-                            )}
-                          </div>
-
-                          <h3 className="mt-1 text-xs font-bold text-slate-900">
-                            {pm.equipment}{' '}
-                            <span className="font-normal text-slate-500">→ {pm.sub_equipment}</span>
-                          </h3>
-                          <p className="mt-0.5 text-xs text-slate-700">{pm.maintenance_task}</p>
-
-                          {pm.kriteria_standar && (
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              <strong className="text-slate-600">Kriteria:</strong> {pm.kriteria_standar}
+                        <span className={'rounded-md px-2 py-1 text-xs font-semibold '+tone}>{ng?'NG':finished?'Selesai':'Terjadwal'} {expanded?'⌃':'⌄'}</span>
+                      </button>
+                      {expanded && <div className="space-y-2 pb-3 text-sm">
+                        <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                          <span className={'rounded px-2 py-1 '+cond.badgeClass}>{cond.label}</span>
+                          <span className={'rounded px-2 py-1 '+day.badgeClass}>{day.dayLabel} · {day.formattedDate}</span>
+                        </div>
+                        <p>PIC · {pm.responsible_party || '—'} {pm.durasi_menit>0 && ' · '+pm.durasi_menit+' mnt'}</p>
+                        {pm.metode_pemeriksaan && <p>Metode · {pm.metode_pemeriksaan}</p>}
+                        {pm.kriteria_standar && <p>Kriteria · {pm.kriteria_standar}</p>}
+                        {pm.comment && <p className="break-words">{pm.comment}</p>}
+                        {(pm.is_predictive || (Array.isArray(pm.measurement_points) && pm.measurement_points.length > 0) || (Array.isArray(pm.measurements) && pm.measurements.length > 0)) && (!preview || finished) && renderPredictive?.(pm)}
+                        {preview && !finished && Array.isArray(pm.measurement_points) && pm.measurement_points.length > 0 && (
+                          <div className="space-y-2 rounded-lg border border-sky-200 bg-sky-50/70 p-2.5 text-xs">
+                            <p className="font-bold text-sky-900">
+                              Titik ukur yang akan diisi ({pm.measurement_points.length}):
                             </p>
-                          )}
-
-                          <p className="mt-1 text-[10px] text-slate-400">
-                            PIC: <strong className="text-slate-600">{pm.responsible_party}</strong> · Est. {pm.durasi_menit} mnt
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Aksi Desktop Ringkas di Kanan */}
-                      <div className="hidden shrink-0 flex-col items-end gap-1.5 sm:flex">
-                        {isClosed ? (
-                          <span className="rounded-md bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
-                            ✓ OK
-                          </span>
-                        ) : isNg ? (
-                          <span className="rounded-md bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-800">
-                            {pm.status}
-                          </span>
-                        ) : canExecute ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onCheckPm(pm, 'OK')}
-                              className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white"
-                            >
-                              ✓ OK
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onCheckPm(pm, 'NG')}
-                              className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-600 hover:text-white"
-                            >
-                              ✕ NG
+                            <div className="flex flex-wrap gap-1.5">
+                              {pm.measurement_points.map((pt) => (
+                                <span key={pt.point_key} className="rounded border border-sky-200 bg-white px-2 py-0.5 font-semibold text-slate-700">
+                                  {pt.point_label} ({pt.unit})
+                                </span>
+                              ))}
+                            </div>
+                            <button type="button" className={primary} onClick={() => selectDate(first.date)}>
+                              Buka {formatReadableDateId(first.date)} untuk mengisi
                             </button>
                           </div>
-                        ) : null}
-
-                        {isAdmin && isOpen && (
-                          <button
-                            type="button"
-                            onClick={() => onReassignSingle(pm)}
-                            className="text-[10px] font-bold text-indigo-700 hover:underline"
-                          >
-                            Ganti PIC
-                          </button>
                         )}
-                      </div>
-                    </div>
-
-                    {/* Slot Input Prediktif & Grafik Tren */}
-                    {renderPredictive && pm.is_predictive && (
-                      <div className="pl-6">{renderPredictive(pm)}</div>
-                    )}
-
-                    {/* Tombol Besar Mobile (✓ OK | ✕ NG) Persis Mockup Mobile #4 */}
-                    <div className="pt-1 sm:hidden">
-                      {isClosed ? (
-                        <div className="rounded-lg bg-emerald-100 py-1.5 text-center text-xs font-bold text-emerald-800">
-                          ✓ OK (Selesai)
-                        </div>
-                      ) : isNg ? (
-                        <div className="rounded-lg bg-rose-100 py-1.5 text-center text-xs font-bold text-rose-800">
-                          ✕ {pm.status}
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {canExecute && (
-                            <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onCheckPm(pm, 'OK')}
-                                className="rounded-xl border border-emerald-400 bg-emerald-50 py-2 text-xs font-extrabold text-emerald-800 active:bg-emerald-600 active:text-white"
-                              >
-                                ✓ OK
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onCheckPm(pm, 'NG')}
-                                className="rounded-xl border border-rose-300 bg-rose-50 py-2 text-xs font-extrabold text-rose-700 active:bg-rose-600 active:text-white"
-                              >
-                                ✕ NG
-                              </button>
-                            </div>
-                          )}
-                          {isAdmin && isOpen && (
-                            <button
-                              type="button"
-                              onClick={() => onReassignSingle(pm)}
-                              className="w-full rounded-lg border border-slate-200 py-1.5 text-[11px] font-bold text-indigo-700"
-                            >
-                              Ganti PIC ({pm.responsible_party})
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </div>
-
-          {/* Footer Progress Bar (Persis Mockup Desktop #4) */}
-          <div className="hidden border-t border-slate-100 bg-slate-50/70 px-4 py-3 md:block rounded-b-xl">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-              <span>
-                {progress.done} / {progress.total} Selesai ({progress.pct}%)
-              </span>
-              {progress.ng > 0 && <span className="text-rose-600">{progress.ng} Temuan NG</span>}
-            </div>
-            <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  progress.pct === 100 && progress.total > 0 ? 'bg-emerald-500' : 'bg-sky-600'
-                }`}
-                style={{ width: `${progress.pct}%` }}
-              />
-            </div>
-          </div>
+                        {!preview && !finished && <div className="flex flex-wrap gap-2">
+                          {canExecute && <>
+                            {(['OK','NG'] as const).map(v=><button type="button" key={v} disabled={saving}
+                              aria-pressed={choice[id]===v} className={btn+(choice[id]===v?' ring-2 ring-sky-600':'')}
+                              onClick={()=>setChoice(prev=>({...prev,[id]:v}))}>{choice[id]===v?'✓ ':''}{v}</button>)}
+                            <button type="button" className={primary} disabled={saving || !choice[id]} onClick={()=>onCheckPm(pm,choice[id])}>{tr('Simpan hasil','Save result')}</button>
+                          </>}
+                          {isAdmin && <button type="button" className={btn} disabled={saving} onClick={()=>onReassignSingle(pm)}>Ganti PIC</button>}
+                        </div>}
+                      </div>}
+                    </article>
+                  })}
+                </div>}
+              </section>
+            })}
+            {groups.length>limit && <button type="button" className={btn} onClick={()=>setLimit(n=>n+12)}>Lihat lebih banyak</button>}
+          </>}
         </div>
       </div>
     </section>

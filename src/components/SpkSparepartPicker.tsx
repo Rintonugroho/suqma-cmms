@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { canCreatePp, canExecuteMaintenance, type UserRole } from '@/lib/roles';
+import { canCreatePp, canExecuteMaintenance, type UserRole, canAccessPurchaseRequest } from '@/lib/roles';
 
 interface PartSuggestion {
   item_id: string;
@@ -68,6 +68,7 @@ export default function SpkSparepartPicker({
 }: SpkSparepartPickerProps) {
   const allowOut = canExecuteMaintenance(userRole);
   const allowPr = canCreatePp(userRole);
+  const allowViewPr = canAccessPurchaseRequest(userRole);
 
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<PartSuggestion[]>([]);
@@ -85,22 +86,25 @@ export default function SpkSparepartPicker({
   const loadLinked = useCallback(async () => {
     if (!noSpk) return;
     try {
-      const [txRes, prRes] = await Promise.all([
-        fetch(`/api/sparepart/transactions?no_spk=${noSpk}&limit=20`, { cache: 'no-store' }),
-        fetch(`/api/sparepart/pr?no_spk=${noSpk}&limit=20`, { cache: 'no-store' }),
-      ]);
+      const txPromise = fetch(`/api/sparepart/transactions?no_spk=${noSpk}&limit=20`, { cache: 'no-store' });
+      const prPromise = allowViewPr
+        ? fetch(`/api/sparepart/pr?no_spk=${noSpk}&limit=20`, { cache: 'no-store' })
+        : Promise.resolve(null);
+      const [txRes, prRes] = await Promise.all([txPromise, prPromise]);
       if (txRes.ok) {
         const td = await txRes.json();
         setLinkedTx(td.data || []);
       }
-      if (prRes.ok) {
+      if (prRes && prRes.ok) {
         const pd = await prRes.json();
         setLinkedPr(pd.data || []);
+      } else if (!allowViewPr) {
+        setLinkedPr([]);
       }
     } catch {
       // abaikan error jaringan sementara
     }
-  }, [noSpk]);
+  }, [noSpk, allowViewPr]);
 
   useEffect(() => {
     void loadLinked();
@@ -239,10 +243,10 @@ export default function SpkSparepartPicker({
     <div className="space-y-2.5 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
       <div>
         <p className="text-xs font-bold text-sky-950">
-          Integrasi Gudang Sparepart &amp; Pengajuan PP (SPK #{noSpk})
+          {allowViewPr ? `Integrasi Gudang Sparepart & Pengajuan PP (SPK #${noSpk})` : `Integrasi Gudang Sparepart (SPK #${noSpk})`}
         </p>
         <p className="text-[11px] text-slate-600">
-          Pilih part dari katalog untuk memotong stok otomatis (OUT) atau ajukan PP jika stok habis/Pending Part.
+          {allowViewPr ? 'Pilih part dari katalog untuk memotong stok otomatis (OUT) atau ajukan PP jika stok habis/Pending Part.' : 'Pilih part dari katalog untuk memotong stok otomatis (OUT).'}
         </p>
       </div>
 
@@ -378,7 +382,7 @@ export default function SpkSparepartPicker({
         </div>
       )}
 
-      {linkedPr.length > 0 && (
+      {allowViewPr && linkedPr.length > 0 && (
         <div className="space-y-1">
           <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
             PP Diajukan dari SPK Ini ({linkedPr.length})

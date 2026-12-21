@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { formatEvalLabel } from '@/lib/pdm';
 
 interface TrendMeta {
   kode_task: string;
@@ -14,10 +15,21 @@ interface TrendMeta {
   batas_max: number | string | null;
 }
 
+interface TrendPointDef {
+  point_key: string;
+  point_label: string;
+  group_label?: string | null;
+  unit: string;
+  batas_min: number | string | null;
+  batas_warning: number | string | null;
+  batas_max: number | string | null;
+}
+
 interface TrendPoint {
   id_jadwal: number;
   date: string;
   nilai_aktual: number | string;
+  satuan_aktual?: string | null;
   hasil_eval: string | null;
   executed_by: string | null;
 }
@@ -29,33 +41,54 @@ export default function PmTrendModal({
   kodeTask: string | null;
   onClose: () => void;
 }) {
-  const [loading, setLoading] = useState(false);
+  const [selectedPointKey, setSelectedPointKey] = useState<string>('');
+  const [loadedKey, setLoadedKey] = useState<string>('');
   const [meta, setMeta] = useState<TrendMeta | null>(null);
+  const [points, setPoints] = useState<TrendPointDef[]>([]);
+  const [activePoint, setActivePoint] = useState<TrendPointDef | null>(null);
   const [history, setHistory] = useState<TrendPoint[]>([]);
+
+  const requestKey = kodeTask ? `${kodeTask}::${selectedPointKey}` : '';
+  const loading = Boolean(kodeTask) && loadedKey !== requestKey;
 
   useEffect(() => {
     if (!kodeTask) return;
     let active = true;
-    setLoading(true);
-    fetch(`/api/pm/trend?kode_task=${encodeURIComponent(kodeTask)}`)
+    const qs = new URLSearchParams({ kode_task: kodeTask });
+    if (selectedPointKey) qs.set('point_key', selectedPointKey);
+
+    fetch(`/api/pm/trend?${qs.toString()}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((res) => {
         if (!active) return;
         setMeta(res.meta || null);
+        setPoints(Array.isArray(res.points) ? res.points : []);
+        setActivePoint(res.activePoint || null);
         setHistory(Array.isArray(res.history) ? res.history : []);
+        setLoadedKey(`${kodeTask}::${selectedPointKey}`);
       })
-      .finally(() => {
-        if (active) setLoading(false);
+      .catch(() => {
+        if (!active) return;
+        setHistory([]);
+        setLoadedKey(`${kodeTask}::${selectedPointKey}`);
       });
     return () => {
       active = false;
     };
-  }, [kodeTask]);
+  }, [kodeTask, selectedPointKey]);
 
   if (!kodeTask) return null;
 
+  const displayTitle = activePoint
+    ? `${activePoint.point_label} (${activePoint.unit})`
+    : meta?.parameter_ukur || kodeTask;
+  const displayUnit = activePoint?.unit || meta?.satuan_ukur || '';
+  const refMin = activePoint ? activePoint.batas_min : meta?.batas_min;
+  const refWarn = activePoint ? activePoint.batas_warning : meta?.batas_warning;
+  const refMax = activePoint ? activePoint.batas_max : meta?.batas_max;
+
   const nums = history.map((h) => Number(h.nilai_aktual)).filter((n) => Number.isFinite(n));
-  const refs = [meta?.batas_min, meta?.batas_warning, meta?.batas_max]
+  const refs = [refMin, refWarn, refMax]
     .map((v) => (v !== null && v !== undefined && v !== '' ? Number(v) : NaN))
     .filter((n) => Number.isFinite(n));
   const allVals = [...nums, ...refs];
@@ -76,51 +109,86 @@ export default function PmTrendModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-      <div className="w-full max-w-2xl rounded-xl bg-white p-5 shadow-xl space-y-4">
+      <div className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-slate-900">
-              Tren Predictive — {meta?.parameter_ukur || kodeTask}
-            </h3>
+            <h3 className="text-base font-bold text-slate-900">Tren Pengukuran — {displayTitle}</h3>
             <p className="text-xs text-slate-600">
               {meta?.equipment} • {meta?.sub_equipment} ({kodeTask})
             </p>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={() => {
+              setSelectedPointKey('');
+              onClose();
+            }}
             className="rounded-md bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700 hover:bg-slate-200"
           >
             Tutup
           </button>
         </div>
 
+        {points.length > 1 && (
+          <div className="flex flex-wrap gap-1.5">
+            {points.map((pt) => {
+              const isAct = (activePoint?.point_key || '') === pt.point_key;
+              return (
+                <button
+                  key={pt.point_key}
+                  type="button"
+                  onClick={() => setSelectedPointKey(pt.point_key)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    isAct
+                      ? 'border-sky-600 bg-sky-600 text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {pt.point_label} ({pt.unit})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {loading ? (
           <p className="py-10 text-center text-sm text-slate-500">Memuat data tren...</p>
         ) : history.length === 0 ? (
           <p className="py-10 text-center text-sm text-slate-500">
-            Belum ada data pengukuran aktual untuk task ini.
+            Belum ada data pengukuran aktual untuk titik ini.
           </p>
         ) : (
           <>
             <div className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
               <svg viewBox={`0 0 ${W} ${H}`} className="h-52 w-full">
-                {meta?.batas_warning != null && meta.batas_warning !== '' && (
+                {refMin != null && refMin !== '' && (
                   <line
                     x1={pad}
                     x2={W - pad}
-                    y1={toY(Number(meta.batas_warning))}
-                    y2={toY(Number(meta.batas_warning))}
+                    y1={toY(Number(refMin))}
+                    y2={toY(Number(refMin))}
+                    stroke="#0284c7"
+                    strokeDasharray="4 4"
+                    strokeWidth="1.5"
+                  />
+                )}
+                {refWarn != null && refWarn !== '' && (
+                  <line
+                    x1={pad}
+                    x2={W - pad}
+                    y1={toY(Number(refWarn))}
+                    y2={toY(Number(refWarn))}
                     stroke="#d97706"
                     strokeDasharray="4 4"
                     strokeWidth="1.5"
                   />
                 )}
-                {meta?.batas_max != null && meta.batas_max !== '' && (
+                {refMax != null && refMax !== '' && (
                   <line
                     x1={pad}
                     x2={W - pad}
-                    y1={toY(Number(meta.batas_max))}
-                    y2={toY(Number(meta.batas_max))}
+                    y1={toY(Number(refMax))}
+                    y2={toY(Number(refMax))}
                     stroke="#dc2626"
                     strokeDasharray="4 4"
                     strokeWidth="1.5"
@@ -134,17 +202,13 @@ export default function PmTrendModal({
                       ? '#dc2626'
                       : h.hasil_eval === 'WARNING'
                         ? '#d97706'
-                        : '#059669';
+                        : h.hasil_eval === 'BELUM_DIEVALUASI'
+                          ? '#0284c7'
+                          : '#059669';
                   return (
                     <g key={h.id_jadwal}>
                       <circle cx={toX(i)} cy={toY(val)} r="4.5" fill={fill} />
-                      <text
-                        x={toX(i)}
-                        y={toY(val) - 8}
-                        textAnchor="middle"
-                        fontSize="10"
-                        fill="#0f172a"
-                      >
+                      <text x={toX(i)} y={toY(val) - 8} textAnchor="middle" fontSize="10" fill="#0f172a">
                         {val}
                       </text>
                     </g>
@@ -166,11 +230,11 @@ export default function PmTrendModal({
                 <tbody>
                   {[...history].reverse().map((row) => (
                     <tr key={row.id_jadwal} className="border-t border-slate-100">
-                      <td className="px-3 py-1.5">{String(row.date).slice(0, 10)}</td>
-                      <td className="px-3 py-1.5 font-bold">
-                        {row.nilai_aktual} {meta?.satuan_ukur || ''}
+                      <td className="px-3 py-1.5 tabular-nums">{String(row.date).slice(0, 10)}</td>
+                      <td className="px-3 py-1.5 font-bold tabular-nums">
+                        {row.nilai_aktual} {displayUnit}
                       </td>
-                      <td className="px-3 py-1.5 font-semibold">{row.hasil_eval || '-'}</td>
+                      <td className="px-3 py-1.5 font-semibold">{formatEvalLabel(row.hasil_eval)}</td>
                       <td className="px-3 py-1.5">{row.executed_by || '-'}</td>
                     </tr>
                   ))}

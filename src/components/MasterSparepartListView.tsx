@@ -1,4 +1,5 @@
 'use client';
+import InstantQrModal, { type InstantQrItem } from '@/components/InstantQrModal';
 import { fetchMasterCached, getCachedPartCategories, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -88,6 +89,7 @@ export default function MasterSparepartListView({
 
   // Modal Tambah Part Baru
   const [showAdd, setShowAdd] = useState(false);
+  const [instantQr, setInstantQr] = useState<{ heading: string; items: InstantQrItem[] } | null>(null);
   const [savingAdd, setSavingAdd] = useState(false);
   const [generatingId, setGeneratingId] = useState(false);
   const [addForm, setAddForm] = useState({
@@ -121,7 +123,9 @@ export default function MasterSparepartListView({
       ...(needMeta ? { meta: '1' } : {}),
     });
 
-    setLoading(true);
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) setLoading(true);
+    });
     fetch('/api/master/spareparts?' + qs.toString(), {
       signal: controller.signal,
       cache: 'no-store',
@@ -290,6 +294,24 @@ export default function MasterSparepartListView({
         type: 'ok',
         text: `Sparepart ${d.part?.item_id || addForm.item_id} berhasil ditambahkan ke Master Sparepart.`,
       });
+      const createdId = String(d.part?.item_id || addForm.item_id || '').trim().toUpperCase();
+      if (createdId) {
+        const partRec = (d.part || {}) as Record<string, unknown>;
+        const formRec = addForm as unknown as Record<string, unknown>;
+        setInstantQr({
+          heading: `QR Code Sparepart Baru (${createdId})`,
+          items: [
+            {
+              badgeLabel: 'QR Sparepart',
+              code: createdId,
+              title: String(partRec.descriptions || formRec.descriptions || createdId).trim(),
+              subtitle: String(partRec.category || formRec.category || 'SPAREPART').trim(),
+              location: String(partRec.location || formRec.location || '').trim(),
+              qrPayload: createdId,
+            },
+          ],
+        });
+      }
       setReloadKey((k) => k + 1);
     } finally {
       setSavingAdd(false);
@@ -767,6 +789,14 @@ export default function MasterSparepartListView({
           setReloadKey((k) => k + 1);
         }}
       />
+      {instantQr && (
+        <InstantQrModal
+          heading={instantQr.heading}
+          items={instantQr.items}
+          defaultSize="70x40"
+          onClose={() => setInstantQr(null)}
+        />
+      )}
     </div>
   );
 }

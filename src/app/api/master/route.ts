@@ -12,6 +12,12 @@ function isPgErrorCode(err: unknown, code: string): boolean {
   );
 }
 
+function parseOptionalNum(val: unknown): number | null {
+  if (val === null || val === undefined || String(val).trim() === '') return null;
+  const n = Number(String(val).replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
 async function requireSystemAdmin() {
   const user = await getSessionUser();
   if (!user) {
@@ -173,6 +179,7 @@ export async function POST(req: NextRequest) {
       const kodeTask = String(body.kode_task || '').trim().toUpperCase();
       const kodeSubEquipment = String(body.kode_sub_equipment || '').trim();
       const frekuensi = String(body.frekuensi || '').trim();
+      const kondisiMesin = body.kondisi_mesin ? String(body.kondisi_mesin).trim() : null;
       const pekerjaanPm = String(body.pekerjaan_pm || '').trim();
       const metode = body.metode_pemeriksaan ? String(body.metode_pemeriksaan).trim() : null;
       const kriteria = body.kriteria_standar ? String(body.kriteria_standar).trim() : null;
@@ -182,6 +189,12 @@ export async function POST(req: NextRequest) {
       const isPredictive = Boolean(body.is_predictive);
       const parameterUkur = isPredictive && body.parameter_ukur ? String(body.parameter_ukur).trim() : null;
       const satuanUkur = isPredictive && body.satuan_ukur ? String(body.satuan_ukur).trim() : null;
+      const aturanEval = ['MAX_ONLY', 'MIN_ONLY', 'RANGE'].includes(String(body.aturan_eval || '').toUpperCase())
+        ? String(body.aturan_eval).toUpperCase()
+        : 'MAX_ONLY';
+      const batasMin = isPredictive ? parseOptionalNum(body.batas_min) : null;
+      const batasWarn = isPredictive ? parseOptionalNum(body.batas_warning) : null;
+      const batasMax = isPredictive ? parseOptionalNum(body.batas_max) : null;
 
       if (!kodeTask || !kodeSubEquipment || !frekuensi || !pekerjaanPm) {
         return NextResponse.json(
@@ -217,9 +230,10 @@ export async function POST(req: NextRequest) {
       const inserted = await sql`
         INSERT INTO master_task_list (
           kode_task, kode_equipment, equipment, kode_sub_equipment, sub_equipment,
-          frekuensi, pekerjaan_pm, metode_pemeriksaan, kriteria_standar,
+          frekuensi, kondisi_mesin, pekerjaan_pm, metode_pemeriksaan, kriteria_standar,
           pelaksana_usulan, durasi_estimasi_menit, jumlah_personel,
-          is_predictive, parameter_ukur, satuan_ukur
+          is_predictive, parameter_ukur, satuan_ukur,
+          batas_min, batas_warning, batas_max, aturan_eval
         ) VALUES (
           ${kodeTask},
           ${String(eq.kode_equipment)},
@@ -227,6 +241,7 @@ export async function POST(req: NextRequest) {
           ${String(eq.kode_sub_equipment)},
           ${String(eq.sub_equipment)},
           ${frekuensi},
+          ${kondisiMesin},
           ${pekerjaanPm},
           ${metode},
           ${kriteria},
@@ -235,9 +250,13 @@ export async function POST(req: NextRequest) {
           ${personel},
           ${isPredictive},
           ${parameterUkur},
-          ${satuanUkur}
+          ${satuanUkur},
+          ${batasMin},
+          ${batasWarn},
+          ${batasMax},
+          ${aturanEval}
         )
-        RETURNING kode_task, equipment, sub_equipment, frekuensi, pekerjaan_pm
+        RETURNING kode_task, equipment, sub_equipment, frekuensi, kondisi_mesin, pekerjaan_pm
       `;
 
       return NextResponse.json(
@@ -397,6 +416,8 @@ export async function PATCH(req: NextRequest) {
       const kodeTask = String(body.kode_task || '').trim();
       const kodeSubEquipment = body.kode_sub_equipment ? String(body.kode_sub_equipment).trim() : null;
       const frekuensi = String(body.frekuensi || '').trim();
+      const kondisiMesin = body.kondisi_mesin ? String(body.kondisi_mesin).trim() : null;
+      const syncOpenJadwal = body.sync_open_jadwal !== false;
       const pekerjaanPm = String(body.pekerjaan_pm || '').trim();
       const metode = body.metode_pemeriksaan ? String(body.metode_pemeriksaan).trim() : null;
       const kriteria = body.kriteria_standar ? String(body.kriteria_standar).trim() : null;
@@ -406,6 +427,12 @@ export async function PATCH(req: NextRequest) {
       const isPredictive = Boolean(body.is_predictive);
       const parameterUkur = isPredictive && body.parameter_ukur ? String(body.parameter_ukur).trim() : null;
       const satuanUkur = isPredictive && body.satuan_ukur ? String(body.satuan_ukur).trim() : null;
+      const aturanEval = ['MAX_ONLY', 'MIN_ONLY', 'RANGE'].includes(String(body.aturan_eval || '').toUpperCase())
+        ? String(body.aturan_eval).toUpperCase()
+        : 'MAX_ONLY';
+      const batasMin = isPredictive ? parseOptionalNum(body.batas_min) : null;
+      const batasWarn = isPredictive ? parseOptionalNum(body.batas_warning) : null;
+      const batasMax = isPredictive ? parseOptionalNum(body.batas_max) : null;
 
       if (!kodeTask || !frekuensi || !pekerjaanPm) {
         return NextResponse.json(
@@ -445,6 +472,7 @@ export async function PATCH(req: NextRequest) {
           kode_sub_equipment = COALESCE(${subKode}::text, kode_sub_equipment),
           sub_equipment = COALESCE(${subName}::text, sub_equipment),
           frekuensi = ${frekuensi},
+          kondisi_mesin = ${kondisiMesin},
           pekerjaan_pm = ${pekerjaanPm},
           metode_pemeriksaan = ${metode},
           kriteria_standar = ${kriteria},
@@ -453,17 +481,40 @@ export async function PATCH(req: NextRequest) {
           jumlah_personel = ${personel},
           is_predictive = ${isPredictive},
           parameter_ukur = ${parameterUkur},
-          satuan_ukur = ${satuanUkur}
+          satuan_ukur = ${satuanUkur},
+          batas_min = ${batasMin},
+          batas_warning = ${batasWarn},
+          batas_max = ${batasMax},
+          aturan_eval = ${aturanEval}
         WHERE kode_task = ${kodeTask}
-        RETURNING kode_task, equipment, sub_equipment, frekuensi, pekerjaan_pm
+        RETURNING kode_task, equipment, sub_equipment, frekuensi, kondisi_mesin, pekerjaan_pm
       `;
       if (!updated[0]) {
         return NextResponse.json({ error: `Template PM "${kodeTask}" tidak ditemukan.` }, { status: 404 });
       }
+
+      let syncedCount = 0;
+      if (syncOpenJadwal) {
+        const synced = await sql`
+          UPDATE jadwal_pm
+          SET
+            maintenance_task = ${pekerjaanPm},
+            kondisi_mesin = COALESCE(${kondisiMesin}::text, kondisi_mesin),
+            durasi_menit = ${durasi},
+            responsible_party = COALESCE(${pelaksana}::text, responsible_party)
+          WHERE kode_task = ${kodeTask}
+            AND LOWER(TRIM(COALESCE(status, 'open'))) = 'open'
+          RETURNING id_jadwal
+        `;
+        syncedCount = synced.length;
+      }
+
       return NextResponse.json({
         success: true,
         row: updated[0],
-        message: `Template PM "${kodeTask}" berhasil diperbarui.`,
+        message: syncOpenJadwal
+          ? `Template PM "${kodeTask}" diperbarui (${syncedCount} jadwal Open ikut disinkronkan).`
+          : `Template PM "${kodeTask}" berhasil diperbarui.`,
       });
     }
 
