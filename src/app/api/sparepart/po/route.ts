@@ -2,7 +2,7 @@ import { isPgPermissionError } from '@/lib/ddlSafe';
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
-import { canManagePo } from '@/lib/roles';
+import { canManagePo, canAccessPurchasingProcess } from '@/lib/roles';
 
 const MANUAL_PO_STATUSES = [
   'Siap Dibuat PO',
@@ -39,6 +39,9 @@ export async function GET(req: NextRequest) {
     const user = await getSessionUser();
     if (!user) {
       return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canAccessPurchasingProcess(user.role_akses, user.is_system_admin)) {
+      return NextResponse.json({ error: "Akun Teknisi tidak memiliki akses ke Proses Purchasing." }, { status: 403 });
     }
 
     const { searchParams } = new URL(req.url);

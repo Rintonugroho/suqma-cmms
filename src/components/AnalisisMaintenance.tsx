@@ -1,95 +1,262 @@
 'use client';
 
-import { useAppPreferences } from '@/components/AppPreferencesProvider';
-
 import type { ReactNode } from 'react';
-import { useEffect, useMemo, useState } from 'react';
-import type { report } from '@/lib/availability';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppPreferences } from '@/components/AppPreferencesProvider';
+import {
+  ActionButton,
+  BottomSheet,
+  EmptyState,
+  LoadingSkeleton,
+  ModalDrawer,
+  StatusBadge,
+} from '@/components/ui';
+import {
+  formatDurationMinutes,
+  formatLocaleDate,
+  formatLocaleNumber,
+  formatPercent,
+  resolveOperationalTone,
+} from '@/lib/designSystem';
+import type {
+  MachinePeriodMetric,
+  RunningStopItem,
+  TrendPoint,
+} from '@/lib/availability';
 
-type AvailabilityPayload = ReturnType<typeof report> & {
-  scope?: 'PRODUCTION' | 'UTILITY' | 'ALL';
-  includeCommissioning?: boolean;
+type ScopeKey = 'PRODUCTION' | 'UTILITY' | 'ALL';
+type PeriodPreset =
+  | 'today'
+  | 'yesterday'
+  | '7d'
+  | '30d'
+  | 'this_month'
+  | 'last_month'
+  | 'custom';
+type MachineStatusFilter =
+  | 'ALL'
+  | 'RUNNING'
+  | 'ABNORMAL'
+  | 'STOP'
+  | 'COMMISSIONING'
+  | 'INACTIVE';
+
+interface MachinePerformanceRow extends MachinePeriodMetric {
+  kode_equipment: string;
+  grup_equipment: string;
+  status_aset: string;
+  currentStatus: 'RUNNING' | 'ABNORMAL' | 'STOP' | 'COMMISSIONING' | 'INACTIVE';
+}
+
+interface ExcludedAssetRow {
+  machine: string;
+  kode_equipment: string;
+  grup_equipment: string;
+  status_aset: string;
+}
+
+interface AvailabilityPayload {
+  percent: number | null;
+  down: number;
+  availableMs: number;
+  failureCount: number;
+  mttrMs: number | null;
+  mtbfMs: number | null;
+  trend: TrendPoint[];
+  dataAvailable: { from: string; to: string } | null;
+  ranking: Array<[string, number]>;
+  runningStops: RunningStopItem[];
+  active: number;
+  now: number;
+  since: number;
+  period: PeriodPreset;
+  selectedPeriod: { from: string; to: string; days: number };
+  previousPeriod?: {
+    from: string;
+    to: string;
+    comparable: boolean;
+    percent: number | null;
+    down: number | null;
+    failureCount: number | null;
+    mttrMs: number | null;
+    mtbfMs: number | null;
+  };
+  machinePerformance?: MachinePerformanceRow[];
+  excludedAssets?: ExcludedAssetRow[];
+  scope: ScopeKey;
+  includeCommissioning: boolean;
   lifecycleCounts?: {
     active: number;
     commissioning: number;
     onOrder: number;
     inactive: number;
   };
-  machines: string[];
-  missing: number;
-};
+  machines?: string[];
+  missing?: number;
+}
 
-const SCOPE_LABELS: Record<'PRODUCTION' | 'UTILITY' | 'ALL', string> = {
-  ALL: 'Semua Aset',
-  PRODUCTION: 'Produksi',
-  UTILITY: 'Utility & Kelistrikan',
-};
+interface MachineDrawerDetail {
+  machine?: {
+    kode_equipment: string;
+    equipment: string;
+    grup_equipment: string;
+    plant: string;
+    status_aset: string;
+    is_stopped: boolean;
+  };
+  spkHistory?: Array<{
+    id_spk: number;
+    no_spk: number;
+    sub_equipment?: string;
+    kondisi?: string;
+    masalah?: string;
+    status?: string;
+    teknisi?: string | null;
+    stop_at?: string | null;
+    ready_at?: string | null;
+  }>;
+}
 
-const PERIOD_LABELS: Record<string, string> = {
-  '1': 'Hari Produksi Ini',
-  '7': '7 Hari Terakhir',
-  '30': '30 Hari Terakhir',
-};
+const FILTER_STORAGE_KEY = 'suqma_avail_filters_v2';
+const PAGE_SIZE = 10;
 
-const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+function todayProdYmd(): string {
+  const now = Date.now();
+  const prodStart = Math.floor((now - 3600000) / 86400000) * 86400000 + 3600000;
+  return new Date(prodStart + 7 * 3600000).toISOString().slice(0, 10);
+}
 
-const pct = (n: number | null) =>
-  n === null ? '—' : n.toLocaleString('id-ID', { maximumFractionDigits: 1 }) + '%';
+function shiftYmd(ymd: string, deltaDays: number): string {
+  const dt = new Date(`${ymd}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
 
-const durationHm = (ms: number) => {
-  const m = Math.max(0, Math.round(ms / 60000));
-  return Math.floor(m / 60) + 'j ' + (m % 60) + 'm';
-};
-
-const formatMttr = (ms: number | null | undefined) => {
-  if (ms == null || ms <= 0) return '—';
-  const m = Math.round(ms / 60000);
-  if (m < 60) return `${m} mnt`;
-  const h = Math.floor(m / 60);
-  const rem = m % 60;
-  return rem > 0 ? `${h}j ${rem}m` : `${h} jam`;
-};
-
-const formatMtbf = (ms: number | null | undefined) => {
-  if (ms == null || ms <= 0) return '—';
-  const h = ms / 3600000;
-  if (h < 1) return `${Math.round(ms / 60000)} mnt`;
-  if (h < 10) return `${h.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam`;
-  return `${Math.round(h).toLocaleString('id-ID')} jam`;
-};
-
-const formatTotalDown = (ms: number) => {
-  if (ms <= 0) return '0 mnt';
-  const h = ms / 3600000;
-  if (h < 1) return `${Math.round(ms / 60000)} mnt`;
-  return `${h.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam`;
-};
-
-const formatTotalDownShort = (ms: number) => {
-  if (ms <= 0) return '0 m';
-  const h = ms / 3600000;
-  if (h < 1) return `${Math.round(ms / 60000)} m`;
-  return `${h.toLocaleString('id-ID', { maximumFractionDigits: 1 })} j`;
-};
-
-const formatShortDay = (ymd: string | undefined) => {
-  if (!ymd) return '—';
-  const parts = ymd.split('-');
-  if (parts.length !== 3) return ymd;
-  return `${Number(parts[2])} ${MONTHS_ID[Number(parts[1]) - 1] || parts[1]}`;
-};
-
-const timeWib = (ms: number) =>
-  new Date(ms).toLocaleString('id-ID', {
-    timeZone: 'Asia/Jakarta',
-    day: '2-digit',
+function formatShortDayMonth(ymd: string, lang: 'id' | 'en'): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd;
+  const dt = new Date(`${ymd}T08:00:00+07:00`);
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'id-ID', {
+    day: 'numeric',
     month: 'short',
+    timeZone: 'Asia/Jakarta',
+  }).format(dt);
+}
+
+function formatDateRangeLabel(from: string, to: string, lang: 'id' | 'en'): string {
+  if (!from || !to) return '—';
+  if (from === to) return formatLocaleDate(`${from}T08:00:00+07:00`, lang);
+  const f = formatShortDayMonth(from, lang);
+  const t = formatLocaleDate(`${to}T08:00:00+07:00`, lang);
+  return `${f} – ${t}`;
+}
+
+function formatStopSinceCompact(ts: number, lang: 'id' | 'en'): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '—';
+  const dayMonth = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'id-ID', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'Asia/Jakarta',
+  }).format(d);
+  const hm = new Intl.DateTimeFormat('id-ID', {
     hour: '2-digit',
     minute: '2-digit',
-  });
+    hour12: false,
+    timeZone: 'Asia/Jakarta',
+  }).format(d);
+  return `${dayMonth}, ${hm} WIB`;
+}
 
-const cardCls =
-  'min-w-0 rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]';
+function formatDurationMs(
+  ms: number | null | undefined,
+  lang: 'id' | 'en',
+  fallback = '—'
+): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return fallback;
+  const totalMin = Math.round(ms / 60000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (lang === 'en') {
+    if (h === 0) return `${m}m`;
+    return `${h}h ${String(m).padStart(2, '0')}m`;
+  }
+  if (h === 0) return `${m}m`;
+  return `${h}j ${String(m).padStart(2, '0')}m`;
+}
+
+function formatMtbfHours(
+  ms: number | null | undefined,
+  lang: 'id' | 'en',
+  fallback = '—'
+): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return fallback;
+  const hours = ms / 3600000;
+  const formatted = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'id-ID', {
+    minimumFractionDigits: hours >= 20 ? 0 : 1,
+    maximumFractionDigits: hours >= 20 ? 0 : 1,
+  }).format(hours);
+  return lang === 'en' ? `${formatted} hr` : `${formatted} jam`;
+}
+
+function formatAvailHeadline(
+  value: number | null | undefined,
+  lang: 'id' | 'en'
+): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const rounded1 = Math.round(value * 10) / 10;
+  const isWhole = Math.abs(rounded1 - Math.round(rounded1)) < 0.05;
+  const formatted = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'id-ID', {
+    minimumFractionDigits: isWhole ? 0 : 1,
+    maximumFractionDigits: 1,
+  }).format(rounded1);
+  return `${formatted}%`;
+}
+
+function formatDeltaBadge(
+  current: number | null | undefined,
+  prev: number | null | undefined,
+  higherIsBetter: boolean,
+  formatDiff: (absDiff: number) => string
+): { text: string; toneCls: string } | null {
+  if (
+    typeof current !== 'number' ||
+    typeof prev !== 'number' ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(prev)
+  ) {
+    return null;
+  }
+  const diff = current - prev;
+  if (Math.abs(diff) < 0.0001) {
+    return { text: '0', toneCls: 'text-[#64748B] bg-slate-100 border-slate-200' };
+  }
+  const up = diff > 0;
+  const improved = higherIsBetter ? up : !up;
+  return {
+    text: `${up ? '▲' : '▼'} ${formatDiff(Math.abs(diff))}`,
+    toneCls: improved
+      ? 'text-[#059669] bg-emerald-50 border-emerald-200'
+      : 'text-[#DC2626] bg-rose-50 border-rose-200',
+  };
+}
+
+function statusMeta(
+  st: MachinePerformanceRow['currentStatus'],
+  tr: (id: string, en: string) => string
+): { label: string; tone: 'success' | 'warning' | 'danger' | 'info' | 'neutral' } {
+  switch (st) {
+    case 'RUNNING':
+      return { label: 'Running', tone: 'success' };
+    case 'ABNORMAL':
+      return { label: 'Abnormal', tone: 'warning' };
+    case 'STOP':
+      return { label: 'Stop', tone: 'danger' };
+    case 'COMMISSIONING':
+      return { label: 'Commissioning', tone: 'info' };
+    default:
+      return { label: tr('Non-Aktif', 'Inactive'), tone: 'neutral' };
+  }
+}
 
 export default function AnalisisMaintenance({
   subTab,
@@ -104,19 +271,147 @@ export default function AnalisisMaintenance({
   spkSlot?: ReactNode;
   pmSlot?: ReactNode;
 }) {
-  const [days, setDays] = useState('30');
-  const { tr } = useAppPreferences();
-  const [scope, setScope] = useState<'PRODUCTION' | 'UTILITY' | 'ALL'>('ALL');
-  const [machine, setMachine] = useState('');
-  const [shift, setShift] = useState('0');
-  const [includeCommissioning, setIncludeCommissioning] = useState(false);
-  const [showMoreMobileFilters, setShowMoreMobileFilters] = useState(false);
+  const { lang, tr } = useAppPreferences();
+
+  // Filter states (persisted in sessionStorage)
+  const [period, setPeriod] = useState<PeriodPreset>('30d');
+  const [customFrom, setCustomFrom] = useState<string>(() => shiftYmd(todayProdYmd(), -29));
+  const [customTo, setCustomTo] = useState<string>(() => todayProdYmd());
+  const [scope, setScope] = useState<ScopeKey>('ALL');
+  const [machine, setMachine] = useState<string>('');
+  const [shift, setShift] = useState<string>('0');
+  const [includeCommissioning, setIncludeCommissioning] = useState<boolean>(false);
+
+  // UI interaction states
+  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [excludedOpen, setExcludedOpen] = useState(false);
+  const [topMode, setTopMode] = useState<'DURATION' | 'CONTRIBUTION'>('DURATION');
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState<number | null>(null);
+
+  // Machine performance table states
+  const [perfSearch, setPerfSearch] = useState('');
+  const [perfStatus, setPerfStatus] = useState<MachineStatusFilter>('ALL');
+  const [perfSortKey, setPerfSortKey] = useState<
+    'machine' | 'availabilityPct' | 'downMs' | 'breakdownCount' | 'mttrMs' | 'mtbfMs'
+  >('downMs');
+  const [perfSortDir, setPerfSortDir] = useState<'asc' | 'desc'>('desc');
+  const [perfPage, setPerfPage] = useState(1);
+  const [expandedPerfRow, setExpandedPerfRow] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  // Machine history drawer state
+  const [drawerMachine, setDrawerMachine] = useState<MachinePerformanceRow | null>(null);
+  const [drawerDetail, setDrawerDetail] = useState<MachineDrawerDetail | null>(null);
+  const [drawerLoadedCode, setDrawerLoadedCode] = useState<string>('');
+
+  // API state
   const [data, setData] = useState<AvailabilityPayload | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string>('');
   const [choices, setChoices] = useState<string[]>([]);
+  const [loadedKey, setLoadedKey] = useState<string>('');
+  const restoredRef = useRef(false);
+  const periodPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  // Restore saved filters asynchronously on mount
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const t = window.setTimeout(() => {
+      try {
+        const raw = window.sessionStorage.getItem(FILTER_STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw) as Partial<{
+          period: PeriodPreset;
+          customFrom: string;
+          customTo: string;
+          scope: ScopeKey;
+          machine: string;
+          shift: string;
+          includeCommissioning: boolean;
+        }>;
+        if (saved.period) setPeriod(saved.period);
+        if (saved.customFrom) setCustomFrom(saved.customFrom);
+        if (saved.customTo) setCustomTo(saved.customTo);
+        if (saved.scope) setScope(saved.scope);
+        if (typeof saved.machine === 'string') setMachine(saved.machine);
+        if (typeof saved.shift === 'string') setShift(saved.shift);
+        if (typeof saved.includeCommissioning === 'boolean') {
+          setIncludeCommissioning(saved.includeCommissioning);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // Persist filters
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        FILTER_STORAGE_KEY,
+        JSON.stringify({
+          period,
+          customFrom,
+          customTo,
+          scope,
+          machine,
+          shift,
+          includeCommissioning,
+        })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [period, customFrom, customTo, scope, machine, shift, includeCommissioning]);
+
+  // Close desktop period dropdown on outside click
+  useEffect(() => {
+    if (!periodMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (periodPopoverRef.current && !periodPopoverRef.current.contains(e.target as Node)) {
+        setPeriodMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [periodMenuOpen]);
+
+  // Live clock tick for Running Downtime (every 30s)
+  useEffect(() => {
+    const t0 = window.setTimeout(() => setNowTick(Date.now()), 0);
+    const interval = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => {
+      window.clearTimeout(t0);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const queryParams = useMemo(() => {
+    const params = new URLSearchParams({
+      period,
+      scope,
+      machine,
+      shift,
+      includeCommissioning: includeCommissioning ? '1' : '0',
+    });
+    if (period === 'custom') {
+      params.set('from', customFrom);
+      params.set('to', customTo);
+    }
+    return params.toString();
+  }, [period, customFrom, customTo, scope, machine, shift, includeCommissioning]);
+
+  const loading = subTab === 'AVAILABILITY' && loadedKey !== queryParams && !error;
 
   useEffect(() => {
     if (subTab !== 'AVAILABILITY') return;
+    if (period === 'custom' && (!customFrom || !customTo || customTo < customFrom)) {
+      return;
+    }
+
     const controller = new AbortController();
     let busy = false;
 
@@ -124,115 +419,381 @@ export default function AnalisisMaintenance({
       if (busy) return;
       busy = true;
       try {
-        const params = new URLSearchParams({
-          days,
-          scope,
-          machine,
-          shift,
-          includeCommissioning: includeCommissioning ? '1' : '0',
-        });
-        const response = await fetch('/api/availability?' + params.toString(), {
+        const res = await fetch(`/api/availability?${queryParams}`, {
           signal: controller.signal,
           cache: 'no-store',
         });
-        if (!response.ok) {
-          throw new Error(
-            response.status === 401
-              ? 'Sesi berakhir. Silakan login kembali.'
-              : 'Data availability belum dapat dimuat.',
+        const body = await res.json().catch(() => ({}));
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          setError(String(body?.error || 'Gagal memuat data availability.'));
+          setLoadedKey(queryParams);
+          return;
+        }
+        const payload = body as AvailabilityPayload;
+        setData(payload);
+        setError('');
+        setLoadedKey(queryParams);
+        if (Array.isArray(payload.machines)) {
+          setChoices(payload.machines);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setError(
+            tr(
+              'Gagal terhubung ke server analytics. Coba muat ulang.',
+              'Failed to connect to analytics server. Please retry.'
+            )
           );
-        }
-        const payload: AvailabilityPayload = await response.json();
-        if (!controller.signal.aborted) {
-          setChoices(payload.machines || []);
-          setData(payload);
-          setError('');
-        }
-      } catch (e) {
-        if (!controller.signal.aborted) {
-          setError(e instanceof Error ? e.message : 'Gagal memuat data.');
+          setLoadedKey(queryParams);
         }
       } finally {
         busy = false;
       }
     }
 
-    setData(null);
-    setError('');
     void load();
-    const timer = setInterval(load, 60000);
+    const timer = window.setInterval(() => {
+      void load();
+    }, 60000);
+
     return () => {
       controller.abort();
-      clearInterval(timer);
+      window.clearInterval(timer);
     };
-  }, [days, scope, machine, shift, includeCommissioning, subTab]);
+  }, [subTab, queryParams, period, customFrom, customTo, tr]);
 
-  const series = data?.trend ?? [];
-  const hasTrackingData = data ? data.percent !== null || data.down > 0 : false;
-  const maxRankingMs = data?.ranking?.[0]?.[1] || 1;
-
-  // Bangun segmen garis & area SVG untuk grafik Tren Availability Harian
-  const chartGeometry = useMemo(() => {
-    if (!series.length) return { segments: [] as Array<Array<{ x: number; y: number; day: string; value: number }>>, ticks: [] as Array<{ x: number; label: string }> };
-
-    const left = 42;
-    const right = 588;
-    const top = 14;
-    const bottom = 132;
-    const height = bottom - top;
-    const denom = Math.max(1, series.length - 1);
-
-    const segments: Array<Array<{ x: number; y: number; day: string; value: number }>> = [];
-    let current: Array<{ x: number; y: number; day: string; value: number }> = [];
-
-    series.forEach((pt, idx) => {
-      if (pt.value === null || !Number.isFinite(pt.value)) {
-        if (current.length) {
-          segments.push(current);
-          current = [];
+  // Fetch Machine Detail Drawer on demand
+  useEffect(() => {
+    const kode = drawerMachine?.kode_equipment;
+    if (!kode) return;
+    const controller = new AbortController();
+    fetch(`/api/machines/${encodeURIComponent(kode)}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!controller.signal.aborted) {
+          setDrawerDetail(d as MachineDrawerDetail | null);
+          setDrawerLoadedCode(kode);
         }
-        return;
-      }
-      const clamped = Math.max(0, Math.min(100, pt.value));
-      const x = left + ((right - left) * idx) / denom;
-      const y = bottom - (clamped / 100) * height;
-      current.push({ x, y, day: pt.day, value: pt.value });
-    });
-    if (current.length) segments.push(current);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setDrawerDetail(null);
+          setDrawerLoadedCode(kode);
+        }
+      });
+    return () => controller.abort();
+  }, [drawerMachine?.kode_equipment]);
 
-    // Pilih maksimal 6 label sumbu X agar rapi di desktop & mobile
-    const tickIndexes = new Set<number>([0, series.length - 1]);
-    const step = Math.max(1, Math.ceil((series.length - 1) / 5));
-    for (let i = step; i < series.length - 1; i += step) {
-      tickIndexes.add(i);
+  const resetFilters = useCallback(() => {
+    setPeriod('30d');
+    setCustomFrom(shiftYmd(todayProdYmd(), -29));
+    setCustomTo(todayProdYmd());
+    setScope('ALL');
+    setMachine('');
+    setShift('0');
+    setIncludeCommissioning(false);
+    setPerfPage(1);
+    setPeriodMenuOpen(false);
+    setError('');
+  }, []);
+
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (period !== '30d') n += 1;
+    if (scope !== 'ALL') n += 1;
+    if (machine) n += 1;
+    if (shift !== '0') n += 1;
+    if (includeCommissioning) n += 1;
+    return n;
+  }, [period, scope, machine, shift, includeCommissioning]);
+
+  // Plot ONLY actual available range on trend chart (preserve internal null gaps)
+  const plottedTrend = useMemo(() => {
+    const raw = data?.trend || [];
+    const firstValid = raw.findIndex((p) => p.value !== null);
+    if (firstValid === -1) return [];
+    let lastValid = raw.length - 1;
+    while (lastValid >= firstValid && raw[lastValid].value === null) {
+      lastValid -= 1;
     }
-    const ticks = Array.from(tickIndexes)
-      .sort((a, b) => a - b)
-      .map((i) => ({
-        x: left + ((right - left) * i) / denom,
-        label: formatShortDay(series[i]?.day),
-      }));
+    return raw.slice(firstValid, lastValid + 1);
+  }, [data?.trend]);
 
-    return { segments, ticks, bottom };
-  }, [series]);
+  // Adaptive Y-axis geometry matching the crisp clean chart in screenshots
+  const chartGeom = useMemo(() => {
+    const W = 620;
+    const H = 248;
+    const padL = 44;
+    const padR = 26;
+    const padT = 30;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const validVals = plottedTrend
+      .map((p) => p.value)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+
+    if (validVals.length === 0) {
+      return {
+        W,
+        H,
+        padL,
+        padR,
+        padT,
+        padB,
+        yMin: 90,
+        yMax: 100,
+        ticks: [90, 95, 100],
+        points: [] as Array<{ x: number; y: number | null; item: TrendPoint; idx: number }>,
+        segments: [] as Array<{ line: string; area: string }>,
+        lastValidIdx: -1,
+      };
+    }
+
+    const rawMin = Math.min(...validVals);
+    const rawMax = Math.max(...validVals);
+    const span = Math.max(rawMax - rawMin, 4);
+    const yMin = Math.max(0, Math.floor((rawMin - span * 0.22) / 5) * 5);
+    const yMax = Math.min(100, Math.max(yMin + 10, Math.ceil((rawMax + span * 0.1) / 5) * 5));
+    const finalYMin = yMax - yMin < 5 ? Math.max(0, yMax - 10) : yMin;
+    const yRange = Math.max(yMax - finalYMin, 1);
+
+    const stepX = plottedTrend.length > 1 ? plotW / (plottedTrend.length - 1) : 0;
+    const points = plottedTrend.map((item, idx) => {
+      const x = plottedTrend.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
+      const y =
+        item.value === null
+          ? null
+          : padT + plotH - ((item.value - finalYMin) / yRange) * plotH;
+      return { x, y, item, idx };
+    });
+
+    const segments: Array<{ line: string; area: string }> = [];
+    let cur: Array<{ x: number; y: number }> = [];
+    const baseY = padT + plotH;
+
+    const flush = () => {
+      if (cur.length === 0) return;
+      const line = cur
+        .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+        .join(' ');
+      const area =
+        cur.length > 1
+          ? `${line} L${cur[cur.length - 1].x.toFixed(1)},${baseY.toFixed(1)} L${cur[0].x.toFixed(1)},${baseY.toFixed(1)} Z`
+          : '';
+      segments.push({ line, area });
+      cur = [];
+    };
+
+    for (const pt of points) {
+      if (pt.y === null) flush();
+      else cur.push({ x: pt.x, y: pt.y });
+    }
+    flush();
+
+    const midTick = Math.round((finalYMin + yMax) / 2);
+    const ticks =
+      yMax - finalYMin <= 10
+        ? [finalYMin, midTick, yMax]
+        : [
+            finalYMin,
+            Math.round(finalYMin + yRange * 0.33),
+            Math.round(finalYMin + yRange * 0.67),
+            yMax,
+          ];
+
+    let lastValidIdx = -1;
+    for (let i = points.length - 1; i >= 0; i--) {
+      if (points[i].y !== null) {
+        lastValidIdx = i;
+        break;
+      }
+    }
+
+    return {
+      W,
+      H,
+      padL,
+      padR,
+      padT,
+      padB,
+      yMin: finalYMin,
+      yMax,
+      ticks: [...new Set(ticks)],
+      points,
+      segments,
+      lastValidIdx,
+    };
+  }, [plottedTrend]);
+
+  // Top 5 Downtime with safe Contribution %
+  const top5Rows = useMemo(() => {
+    const totalDown = data?.down ?? 0;
+    const ranking = data?.ranking || [];
+    const maxMs = ranking[0]?.[1] || 1;
+    const perfMap = new Map((data?.machinePerformance || []).map((m) => [m.machine, m]));
+
+    return ranking.map(([mName, downMs], idx) => {
+      const contribPct = totalDown > 0 ? (downMs / totalDown) * 100 : 0;
+      return {
+        rank: idx + 1,
+        machine: mName,
+        downMs,
+        contribPct,
+        durationRatio: maxMs > 0 ? (downMs / maxMs) * 100 : 0,
+        perf: perfMap.get(mName) || null,
+      };
+    });
+  }, [data?.down, data?.ranking, data?.machinePerformance]);
+
+  // Filtered, sorted & paginated Machine Performance Overview
+  const filteredPerf = useMemo(() => {
+    const all = data?.machinePerformance || [];
+    const q = perfSearch.trim().toLowerCase();
+    const list = all.filter((row) => {
+      if (perfStatus !== 'ALL' && row.currentStatus !== perfStatus) return false;
+      if (
+        q &&
+        !row.machine.toLowerCase().includes(q) &&
+        !row.kode_equipment.toLowerCase().includes(q) &&
+        !row.grup_equipment.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const numVal = (v: number | null | undefined, dir: 'asc' | 'desc') => {
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      return dir === 'asc' ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+    };
+
+    return [...list].sort((a, b) => {
+      if (perfSortKey === 'machine') {
+        const cmp = a.machine.localeCompare(b.machine, 'id');
+        return perfSortDir === 'asc' ? cmp : -cmp;
+      }
+      const va = numVal(a[perfSortKey], perfSortDir);
+      const vb = numVal(b[perfSortKey], perfSortDir);
+      return perfSortDir === 'asc' ? va - vb : vb - va;
+    });
+  }, [data?.machinePerformance, perfSearch, perfStatus, perfSortKey, perfSortDir]);
+
+  const totalPerfPages = Math.max(1, Math.ceil(filteredPerf.length / PAGE_SIZE));
+  const safePerfPage = Math.min(perfPage, totalPerfPages);
+  const pagedPerf = useMemo(() => {
+    const start = (safePerfPage - 1) * PAGE_SIZE;
+    return filteredPerf.slice(start, start + PAGE_SIZE);
+  }, [filteredPerf, safePerfPage]);
+
+  function togglePerfSort(key: typeof perfSortKey) {
+    if (perfSortKey === key) {
+      setPerfSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setPerfSortKey(key);
+      setPerfSortDir(key === 'machine' ? 'asc' : 'desc');
+    }
+    setPerfPage(1);
+  }
+
+  async function handleExportExcel() {
+    if (!data || filteredPerf.length === 0) return;
+    setExporting(true);
+    try {
+      const XLSX = await import('xlsx');
+      const rows = filteredPerf.map((r) => ({
+        'Kode Equipment': r.kode_equipment || '-',
+        'Machine Name': r.machine,
+        Group: r.grup_equipment || '-',
+        'Availability (%)':
+          r.availabilityPct !== null ? Number(r.availabilityPct.toFixed(1)) : 'N/A',
+        'Total Downtime (min)': Math.round(r.downMs / 60000),
+        'Breakdown Count': r.breakdownCount,
+        'MTTR (min)': r.mttrMs !== null ? Math.round(r.mttrMs / 60000) : 'N/A',
+        'MTBF (hr)': r.mtbfMs !== null ? Number((r.mtbfMs / 3600000).toFixed(1)) : 'N/A',
+        'Current Status': r.currentStatus,
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Machine Performance');
+      const fileName = `SUQMA_Availability_${data.selectedPeriod.from}_${data.selectedPeriod.to}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const effectiveNow = nowTick ?? data?.now ?? 0;
+  const machineCount = data?.machinePerformance?.length ?? data?.machines?.length ?? 0;
+  const excludedCount = data?.excludedAssets?.length ?? 0;
+  const prev = data?.previousPeriod;
+
+  const availDelta = prev?.comparable
+    ? formatDeltaBadge(data?.percent, prev.percent, true, (d) =>
+        `${formatPercent(d, lang, 1, '0%').replace('%', '')} pt`
+      )
+    : null;
+  const downDelta = prev?.comparable
+    ? formatDeltaBadge(data?.down, prev.down, false, (d) => formatDurationMs(d, lang, '0m'))
+    : null;
+  const mttrDelta = prev?.comparable
+    ? formatDeltaBadge(data?.mttrMs, prev.mttrMs, false, (d) => formatDurationMs(d, lang, '0m'))
+    : null;
+  const mtbfDelta = prev?.comparable
+    ? formatDeltaBadge(data?.mtbfMs, prev.mtbfMs, true, (d) => formatMtbfHours(d, lang, '0h'))
+    : null;
+
+  const periodOptions: Array<{ value: PeriodPreset; label: string }> = [
+    { value: 'today', label: tr('Hari Ini', 'Today') },
+    { value: 'yesterday', label: tr('Kemarin', 'Yesterday') },
+    { value: '7d', label: tr('7 Hari Terakhir', 'Last 7 Days') },
+    { value: '30d', label: tr('30 Hari Terakhir', 'Last 30 Days') },
+    { value: 'this_month', label: tr('Bulan Ini', 'This Month') },
+    { value: 'last_month', label: tr('Bulan Lalu', 'Last Month') },
+    { value: 'custom', label: tr('Rentang Kustom', 'Custom Date Range') },
+  ];
+
+  const periodTriggerLabel = data?.selectedPeriod
+    ? formatDateRangeLabel(data.selectedPeriod.from, data.selectedPeriod.to, lang)
+    : periodOptions.find((p) => p.value === period)?.label ||
+      tr('30 Hari Terakhir', 'Last 30 Days');
+
+  const availColorCls =
+    data?.percent == null
+      ? 'text-[#0F172A]'
+      : data.percent >= 95
+        ? 'text-[#15803D]'
+        : data.percent >= 85
+          ? 'text-[#D97706]'
+          : 'text-[#DC2626]';
+
+  const hoveredPoint =
+    hoveredIdx !== null && chartGeom.points[hoveredIdx]
+      ? chartGeom.points[hoveredIdx]
+      : null;
+
+  const lastValidPoint =
+    chartGeom.lastValidIdx >= 0 ? chartGeom.points[chartGeom.lastValidIdx] : null;
 
   return (
-    <section className="space-y-4 overflow-x-clip">
-      {/* HEADER + SEGMENTED SUB-TAB SWITCHER (ODOO STYLE BIRU SUQMA) */}
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
-            {tr('Analisis Maintenance', 'Maintenance Analytics')}
-          </h1>
-          <p className="text-[11px] text-slate-500">
-            {tr('Tren Availability, Top Downtime, MTTR, MTBF, SPK & Preventive Maintenance', 'Availability Trend, Top Downtime, MTTR, MTBF, Work Orders & PM')}
-          </p>
-        </div>
+    <section className="space-y-3.5 overflow-x-clip">
+      {/* ================================================================= */}
+      {/* ROW 1 — PAGE HEADER & SEGMENTED TABS (Availability | SPK | PM)    */}
+      {/* ================================================================= */}
+      <div className="flex flex-col justify-between gap-2.5 md:flex-row md:items-center">
+        <h1 className="text-[26px] font-black leading-tight tracking-[-0.03em] text-[#0F172A] md:text-[28px]">
+          {tr('Analisis Maintenance', 'Maintenance Analytics')}
+        </h1>
 
         <div
           role="tablist"
           aria-label="Tab Analisis Maintenance"
-          className="inline-flex w-fit rounded-lg border border-slate-200 bg-slate-100/80 p-0.5"
+          className="grid w-full grid-cols-3 rounded-xl border border-[#CBD5E1] bg-white p-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:inline-flex md:w-auto"
         >
           {(
             [
@@ -240,591 +801,1519 @@ export default function AnalisisMaintenance({
               ['SPK', 'SPK'],
               ['PM', 'PM'],
             ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={subTab === key}
-              onClick={() => onChangeSubTab(key)}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-bold transition ${
-                subTab === key
-                  ? 'bg-sky-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          ).map(([key, label], idx) => {
+            const active = subTab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onChangeSubTab(key)}
+                className={`relative min-h-[36px] rounded-[9px] px-5 text-[14px] font-extrabold tracking-tight transition md:min-h-[34px] ${
+                  active
+                    ? 'bg-[#0284C7] text-white shadow-xs'
+                    : 'text-[#475569] hover:bg-slate-50 hover:text-[#0F172A]'
+                } ${
+                  !active && idx === 2 && subTab === 'AVAILABILITY'
+                    ? 'before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-[#E2E8F0]'
+                    : ''
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {subTab === 'SPK' && (spkSlot ?? <div className={cardCls}>Memuat analisis SPK…</div>)}
-      {subTab === 'PM' && (pmSlot ?? <div className={cardCls}>Memuat analisis PM…</div>)}
+      {subTab === 'SPK' && (spkSlot ?? <LoadingSkeleton variant="card" count={2} />)}
+      {subTab === 'PM' && (pmSlot ?? <LoadingSkeleton variant="card" count={2} />)}
 
       {subTab === 'AVAILABILITY' && (
         <>
-          {/* FILTER BAR RINGKAS (PERSIS MOCKUP #2 DESKTOP & MOBILE) */}
-          <div className="rounded-xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-2.5">
-            {/* Desktop Filter Row */}
-            <div className="hidden flex-wrap items-center gap-2 md:flex">
-              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">{tr('Periode:', 'Period:')}</span>
-                <select
-                  aria-label="Periode"
-                  value={days}
-                  onChange={(e) => setDays(e.target.value)}
-                  className="bg-transparent font-bold text-slate-800 focus:outline-none"
+          {/* =============================================================== */}
+          {/* ROW 2 — COMPACT FILTER BAR (DESKTOP SINGLE ROW / MOBILE 2-COL)  */}
+          {/* =============================================================== */}
+          <div className="space-y-2">
+            {/* Desktop Clean Single-Row Filter Bar */}
+            <div className="hidden flex-wrap items-center gap-2.5 md:flex">
+              {/* Period Date Picker Dropdown */}
+              <div ref={periodPopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPeriodMenuOpen((p) => !p)}
+                  className="inline-flex h-[40px] min-w-[215px] items-center justify-between gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[13px] font-semibold text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-[#94A3B8]"
                 >
-                  <option value="1">Hari Produksi Ini</option>
-                  <option value="7">7 Hari Terakhir</option>
-                  <option value="30">30 Hari Terakhir</option>
-                </select>
-              </label>
+                  <span className="flex items-center gap-2 truncate">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true">
+                      <rect x="3" y="4" width="18" height="17" rx="2" />
+                      <path strokeLinecap="round" d="M8 2v4M16 2v4M3 10h18" />
+                    </svg>
+                    <span className="truncate">{periodTriggerLabel}</span>
+                  </span>
+                  <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true">
+                    <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
+                  </svg>
+                </button>
 
-              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">{tr('Cakupan:', 'Scope:')}</span>
+                {periodMenuOpen && (
+                  <div className="absolute left-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-xl">
+                    <div className="space-y-0.5">
+                      {periodOptions.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            setPeriod(opt.value);
+                            setPerfPage(1);
+                            if (opt.value !== 'custom') setPeriodMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-bold transition ${
+                            period === opt.value
+                              ? 'bg-sky-50 text-[#0284C7]'
+                              : 'text-[#334155] hover:bg-slate-50'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {period === opt.value && <span>✓</span>}
+                        </button>
+                      ))}
+                    </div>
+                    {period === 'custom' && (
+                      <div className="mt-2 space-y-2 border-t border-[#E2E8F0] pt-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="text-[11px] font-bold text-[#475569]">
+                            {tr('Dari', 'From')}
+                            <input
+                              type="date"
+                              value={customFrom}
+                              max={customTo || todayProdYmd()}
+                              onChange={(e) => {
+                                setCustomFrom(e.target.value);
+                                setPerfPage(1);
+                              }}
+                              className="mt-0.5 w-full rounded-lg border border-[#CBD5E1] px-2 py-1.5 text-xs font-semibold text-[#0F172A]"
+                            />
+                          </label>
+                          <label className="text-[11px] font-bold text-[#475569]">
+                            {tr('Sampai', 'To')}
+                            <input
+                              type="date"
+                              value={customTo}
+                              min={customFrom}
+                              max={todayProdYmd()}
+                              onChange={(e) => {
+                                setCustomTo(e.target.value);
+                                setPerfPage(1);
+                              }}
+                              className="mt-0.5 w-full rounded-lg border border-[#CBD5E1] px-2 py-1.5 text-xs font-semibold text-[#0F172A]"
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPeriodMenuOpen(false)}
+                          className="w-full rounded-lg bg-[#0284C7] py-1.5 text-xs font-bold text-white hover:bg-[#0369A1]"
+                        >
+                          {tr('Terapkan', 'Apply')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Scope Select with Icon */}
+              <div className="relative flex h-[40px] min-w-[162px] items-center rounded-xl border border-[#CBD5E1] bg-white px-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="mr-2 h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" />
+                </svg>
                 <select
-                  aria-label="Cakupan Aset"
+                  aria-label={tr('Cakupan Aset', 'Asset Scope')}
                   value={scope}
                   onChange={(e) => {
-                    setScope(e.target.value as 'PRODUCTION' | 'UTILITY' | 'ALL');
+                    setScope(e.target.value as ScopeKey);
                     setMachine('');
+                    setPerfPage(1);
                   }}
-                  className="bg-transparent font-bold text-slate-800 focus:outline-none"
+                  className="h-full w-full cursor-pointer bg-transparent pr-1 text-[13px] font-semibold text-[#0F172A] focus:outline-none"
                 >
-                  <option value="ALL">Semua Aset</option>
-                  <option value="PRODUCTION">Produksi</option>
-                  <option value="UTILITY">Utility &amp; Kelistrikan</option>
+                  <option value="ALL">{tr('Semua Aset', 'All Assets')}</option>
+                  <option value="PRODUCTION">{tr('Produksi', 'Production')}</option>
+                  <option value="UTILITY">{tr('Utility & Kelistrikan', 'Utility & Electrical')}</option>
                 </select>
-              </label>
+              </div>
 
-              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">{tr('Mesin:', 'Machine:')}</span>
+              {/* Machine Select with Icon */}
+              <div className="relative flex h-[40px] min-w-[175px] max-w-[230px] items-center rounded-xl border border-[#CBD5E1] bg-white px-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="mr-2 h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z" />
+                </svg>
                 <select
-                  aria-label="Filter Mesin"
+                  aria-label={tr('Pilih Mesin', 'Select Machine')}
                   value={machine}
-                  onChange={(e) => setMachine(e.target.value)}
-                  className="max-w-44 bg-transparent font-bold text-slate-800 focus:outline-none"
+                  onChange={(e) => {
+                    setMachine(e.target.value);
+                    setPerfPage(1);
+                  }}
+                  className="h-full w-full cursor-pointer truncate bg-transparent pr-1 text-[13px] font-semibold text-[#0F172A] focus:outline-none"
                 >
-                  <option value="">Semua Mesin</option>
+                  <option value="">{tr('Semua Mesin', 'All Machines')}</option>
                   {choices.map((m) => (
                     <option key={m} value={m}>
                       {m}
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
 
-              <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
-                <span className="font-semibold text-slate-500">Shift:</span>
+              {/* Shift Select with Icon */}
+              <div className="relative flex h-[40px] min-w-[162px] items-center rounded-xl border border-[#CBD5E1] bg-white px-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="mr-2 h-4 w-4 shrink-0 text-[#475569]" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
                 <select
-                  aria-label="Filter Shift"
+                  aria-label="Shift"
                   value={shift}
-                  onChange={(e) => setShift(e.target.value)}
-                  className="bg-transparent font-bold text-slate-800 focus:outline-none"
+                  onChange={(e) => {
+                    setShift(e.target.value);
+                    setPerfPage(1);
+                  }}
+                  className="h-full w-full cursor-pointer bg-transparent pr-1 text-[13px] font-semibold text-[#0F172A] focus:outline-none"
                 >
-                  <option value="0">Semua</option>
+                  <option value="0">{tr('Semua Shift', 'All Shifts')}</option>
                   <option value="1">Shift 1 (08–16)</option>
                   <option value="2">Shift 2 (16–00)</option>
                   <option value="3">Shift 3 (00–08)</option>
                 </select>
-              </label>
+              </div>
 
-              <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              <span className="h-6 w-px bg-[#CBD5E1]" aria-hidden="true" />
+
+              {/* Reset Button (Blue Outlined Pill matching screenshot) */}
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex h-[40px] items-center gap-1.5 rounded-xl border border-[#38BDF8] bg-white px-4 text-[13px] font-bold text-[#0284C7] shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:bg-sky-50"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="h-4 w-4" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5" />
+                </svg>
+                <span>{tr('Reset', 'Reset')}</span>
+              </button>
+            </div>
+
+            {/* Mobile Filter Bar (2 Controls: Date Pill + Filter Button) */}
+            <div className="flex items-center gap-2 md:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(true)}
+                className="flex min-h-[42px] flex-1 items-center justify-between gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[13px] font-bold text-[#0F172A] shadow-xs"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0 text-[#0284C7]" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="17" rx="2" />
+                    <path strokeLinecap="round" d="M8 2v4M16 2v4M3 10h18" />
+                  </svg>
+                  <span className="truncate">{periodTriggerLabel}</span>
+                </span>
+                <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 shrink-0 text-[#64748B]" aria-hidden="true">
+                  <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(true)}
+                className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[#38BDF8] bg-white px-4 text-[13px] font-bold text-[#0284C7] shadow-xs"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+                  <path strokeLinecap="round" d="M4 7h16M4 17h16" />
+                  <circle cx="9" cy="7" r="2" fill="white" />
+                  <circle cx="15" cy="17" r="2" fill="white" />
+                </svg>
+                <span>{tr('Filter', 'Filter')}</span>
+                {activeFilterCount > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#0284C7] px-1 text-[10px] font-extrabold text-white">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Subtle Data Coverage Strip + Commissioning Toggle (Desktop & Mobile) */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-0.5 text-[11.5px] font-medium text-[#64748B]">
+              <span>
+                {tr('Data aktual', 'Data available')}:{' '}
+                <strong className="font-bold text-[#334155]">
+                  {data?.dataAvailable
+                    ? formatDateRangeLabel(data.dataAvailable.from, data.dataAvailable.to, lang)
+                    : tr('Belum ada pelacakan', 'No tracking data')}
+                </strong>
+              </span>
+              <span>
+                <strong className="font-bold text-[#334155]">
+                  {formatLocaleNumber(machineCount, lang)}
+                </strong>{' '}
+                {tr('mesin', 'machines')} · 08:00 WIB
+              </span>
+              {data?.since ? (
+                <span className="hidden sm:inline">
+                  {tr('Mulai pelacakan', 'Tracking start')}:{' '}
+                  <strong className="font-bold text-[#334155]">
+                    {formatLocaleDate(data.since, lang)}
+                  </strong>
+                </span>
+              ) : null}
+              <label className="hidden cursor-pointer items-center gap-1.5 select-none md:inline-flex">
                 <input
                   type="checkbox"
                   checked={includeCommissioning}
                   onChange={(e) => {
                     setIncludeCommissioning(e.target.checked);
-                    setMachine('');
+                    setPerfPage(1);
                   }}
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600"
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#0284C7]"
                 />
-                <span>
-                  Commissioning
-                  {data?.lifecycleCounts && data.lifecycleCounts.commissioning > 0
-                    ? ` (${data.lifecycleCounts.commissioning})`
-                    : ''}
+                <span className="font-semibold text-[#475569]">
+                  {tr('Sertakan Commissioning', 'Include Commissioning')}
                 </span>
               </label>
-            </div>
-
-            {/* Mobile Filter Row (2 Dropdown Utama + Toggle Lanjutan) */}
-            <div className="space-y-2 md:hidden">
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Periode"
-                  value={days}
-                  onChange={(e) => setDays(e.target.value)}
-                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800"
-                >
-                  <option value="1">Hari Ini</option>
-                  <option value="7">7 Hari</option>
-                  <option value="30">30 Hari</option>
-                </select>
-
-                <select
-                  aria-label="Cakupan Aset"
-                  value={scope}
-                  onChange={(e) => {
-                    setScope(e.target.value as 'PRODUCTION' | 'UTILITY' | 'ALL');
-                    setMachine('');
-                  }}
-                  className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-bold text-slate-800"
-                >
-                  <option value="ALL">Semua Aset</option>
-                  <option value="PRODUCTION">Produksi</option>
-                  <option value="UTILITY">Utility</option>
-                </select>
-              </div>
-
-              <div className="flex items-center justify-between">
+              {excludedCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => setShowMoreMobileFilters((v) => !v)}
-                  className="text-[11px] font-bold text-sky-700"
+                  onClick={() => setExcludedOpen((p) => !p)}
+                  className="inline-flex items-center gap-1 font-bold text-[#0284C7] hover:underline"
                 >
-                  {showMoreMobileFilters ? 'Sembunyikan Filter Mesin & Shift ▴' : 'Filter Mesin & Shift ▾'}
+                  <span>
+                    {excludedCount} {tr('dikecualikan', 'excluded')}
+                  </span>
+                  <span>{excludedOpen ? '▴' : '▾'}</span>
                 </button>
-                {(machine || shift !== '0' || includeCommissioning) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMachine('');
-                      setShift('0');
-                      setIncludeCommissioning(false);
-                    }}
-                    className="text-[11px] font-bold text-rose-600"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-
-              {showMoreMobileFilters && (
-                <div className="grid grid-cols-1 gap-2 border-t border-slate-100 pt-2">
-                  <select
-                    aria-label="Filter Mesin"
-                    value={machine}
-                    onChange={(e) => setMachine(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800"
-                  >
-                    <option value="">Semua Mesin</option>
-                    {choices.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Filter Shift"
-                    value={shift}
-                    onChange={(e) => setShift(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800"
-                  >
-                    <option value="0">Semua Shift</option>
-                    <option value="1">Shift 1 (08.00–16.00)</option>
-                    <option value="2">Shift 2 (16.00–00.00)</option>
-                    <option value="3">Shift 3 (00.00–08.00)</option>
-                  </select>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={includeCommissioning}
-                      onChange={(e) => {
-                        setIncludeCommissioning(e.target.checked);
-                        setMachine('');
-                      }}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600"
-                    />
-                    <span>Sertakan Mesin Commissioning</span>
-                  </label>
-                </div>
               )}
             </div>
 
-            {/* Info Cakupan & Status Lifecycle Aset */}
-            {data && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-sky-50 px-2 py-0.5 font-bold text-sky-800">
-                    {SCOPE_LABELS[scope]}
-                  </span>
-                  <span>· {PERIOD_LABELS[days] || `${days} Hari`}</span>
-                  <span>· Hari produksi 08.00 WIB</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {data.lifecycleCounts &&
-                    (data.lifecycleCounts.onOrder > 0 ||
-                      data.lifecycleCounts.inactive > 0 ||
-                      (!includeCommissioning && data.lifecycleCounts.commissioning > 0)) && (
-                      <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
-                        Dikecualikan:{' '}
-                        {[
-                          data.lifecycleCounts.onOrder > 0 ? `${data.lifecycleCounts.onOrder} On Order` : '',
-                          !includeCommissioning && data.lifecycleCounts.commissioning > 0
-                            ? `${data.lifecycleCounts.commissioning} Commissioning`
-                            : '',
-                          data.lifecycleCounts.inactive > 0 ? `${data.lifecycleCounts.inactive} Nonaktif` : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+            {excludedOpen && data?.excludedAssets && data.excludedAssets.length > 0 && (
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-3 text-xs shadow-xs">
+                <p className="font-bold text-[#0F172A]">
+                  {tr('Aset dikecualikan dari perhitungan:', 'Assets excluded from calculation:')}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {data.excludedAssets.map((ex) => (
+                    <span
+                      key={`${ex.kode_equipment}-${ex.machine}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F5F7FA] px-2.5 py-1 text-[11px] font-semibold text-[#0F172A]"
+                    >
+                      <span>{ex.machine}</span>
+                      <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#64748B]">
+                        {ex.status_aset}
                       </span>
-                    )}
-                  <span>Pelacakan sejak {timeWib(data.since)} WIB</span>
+                    </span>
+                  ))}
                 </div>
               </div>
             )}
           </div>
 
           {error && (
-            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-[#DC2626]">
               {error}
             </div>
           )}
 
-          {!data && !error && (
-            <div className={`${cardCls} py-8 text-center text-xs text-slate-500`}>
-              Memuat analitik availability &amp; keandalan mesin…
+          {loading && !data ? (
+            <div className="space-y-3">
+              <LoadingSkeleton variant="kpi" count={4} />
+              <LoadingSkeleton variant="card" count={2} />
             </div>
-          )}
-
-          {data && (
+          ) : (
             <>
-              {data.missing > 0 && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
-                  {data.missing} SPK breakdown aktif belum memiliki waktu stop tercatat. Perhitungan hanya memakai stop tercatat.
-                </div>
-              )}
-
-              {/* GRAFIK UTAMA: TREN AVAILABILITY HARIAN (LEBAR PENUH) */}
-              <div className={cardCls}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      {tr('Tren Availability Harian', 'Daily Availability Trend')}
-                    </h2>
-                    <p className="text-[11px] text-slate-500">
-                      {SCOPE_LABELS[scope]} · {series.length} hari produksi · Basis 24 jam/mesin
-                    </p>
-                  </div>
-
-                  {/* Pill Ringkasan Langsung (Availability %, Stop, SPK Aktif) */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-right">
-                      <p className="text-[10px] font-semibold text-emerald-700">Availability</p>
-                      <p className="text-base font-extrabold leading-tight tabular-nums text-emerald-700">
-                        {pct(data.percent)}
-                      </p>
-                    </div>
-                    <div className="hidden rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-right sm:block">
-                      <p className="text-[10px] font-semibold text-slate-500">Mesin Stop</p>
-                      <p
-                        className={`text-base font-extrabold leading-tight tabular-nums ${
-                          data.runningStops.length > 0 ? 'text-rose-600' : 'text-slate-800'
-                        }`}
-                      >
-                        {data.runningStops.length}
-                      </p>
-                    </div>
-                    <div className="hidden rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-right sm:block">
-                      <p className="text-[10px] font-semibold text-slate-500">SPK Aktif</p>
-                      <p className="text-base font-extrabold leading-tight tabular-nums text-sky-700">
-                        {data.active + data.missing}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {!hasTrackingData && data.now < data.since ? (
-                  <p className="mt-4 rounded-lg bg-slate-50 p-4 text-xs text-slate-600">
-                    Belum ada data pelacakan pada periode ini.
-                  </p>
-                ) : (
-                  <div className="mt-3">
-                    <svg
-                      viewBox="0 0 600 156"
-                      role="img"
-                      aria-label="Tren availability harian"
-                      className="max-h-56 w-full"
-                    >
-                      <defs>
-                        <linearGradient id="suqmaAvailGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0284c7" stopOpacity="0.22" />
-                          <stop offset="100%" stopColor="#0284c7" stopOpacity="0.01" />
-                        </linearGradient>
-                      </defs>
-
-                      {/* Grid horizontal 0%, 50%, 85%, 100% */}
-                      {[0, 50, 85, 100].map((val) => {
-                        const y = 132 - (val / 100) * 118;
-                        return (
-                          <g key={val}>
-                            <line
-                              x1="42"
-                              x2="588"
-                              y1={y}
-                              y2={y}
-                              stroke={val === 0 ? '#cbd5e1' : '#e2e8f0'}
-                              strokeDasharray={val === 85 ? '3 3' : undefined}
-                            />
-                            <text x="4" y={y + 3} fontSize="9.5" fill="#64748b">
-                              {val}%
-                            </text>
-                          </g>
-                        );
-                      })}
-
-                      {/* Area & Garis Tren */}
-                      {chartGeometry.segments.map((seg, sIdx) => {
-                        const linePoints = seg.map((p) => `${p.x},${p.y}`).join(' ');
-                        const areaPath =
-                          seg.length > 1
-                            ? `M ${seg[0].x},${chartGeometry.bottom} ` +
-                              seg.map((p) => `L ${p.x},${p.y}`).join(' ') +
-                              ` L ${seg[seg.length - 1].x},${chartGeometry.bottom} Z`
-                            : '';
-
-                        return (
-                          <g key={sIdx}>
-                            {areaPath && <path d={areaPath} fill="url(#suqmaAvailGrad)" />}
-                            {seg.length > 1 && (
-                              <polyline
-                                fill="none"
-                                stroke="#0284c7"
-                                strokeWidth="2.4"
-                                strokeLinejoin="round"
-                                strokeLinecap="round"
-                                points={linePoints}
-                              />
-                            )}
-                            {seg.map((p) => (
-                              <circle
-                                key={p.day}
-                                cx={p.x}
-                                cy={p.y}
-                                r={series.length > 15 ? 2.8 : 3.6}
-                                fill="#ffffff"
-                                stroke="#0284c7"
-                                strokeWidth="2"
-                              >
-                                <title>
-                                  {formatShortDay(p.day)} · Availability {pct(p.value)}
-                                </title>
-                              </circle>
-                            ))}
-                          </g>
-                        );
-                      })}
-
-                      {/* Label sumbu X */}
-                      {chartGeometry.ticks.map((tk, idx) => (
-                        <text
-                          key={`${tk.label}-${idx}`}
-                          x={tk.x}
-                          y="150"
-                          textAnchor={
-                            idx === 0
-                              ? 'start'
-                              : idx === chartGeometry.ticks.length - 1
-                                ? 'end'
-                                : 'middle'
-                          }
-                          fontSize="9.5"
-                          fill="#64748b"
-                        >
-                          {tk.label}
-                        </text>
-                      ))}
+              {/* =========================================================== */}
+              {/* ROW 3 — FOUR KPI CARDS (Horizontal Icon Box + Bold Metrics) */}
+              {/* =========================================================== */}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {/* CARD 1 — AVAILABILITY */}
+                <div
+                  title={tr(
+                    'Persentase waktu operasi efektif mesin terhadap kapasitas 24 jam/hari produksi (mulai 08:00 WIB).',
+                    'Effective operating time percentage over 24h production day (starting 08:00 WIB).'
+                  )}
+                  className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-5 w-5" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 12h4l2.5-6 4 12 2.5-6H21" />
                     </svg>
                   </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[12.5px] font-semibold text-[#475569]">
+                        Availability
+                      </span>
+                      {availDelta && (
+                        <span className={`hidden rounded border px-1 py-0.5 text-[9.5px] font-bold xl:inline ${availDelta.toneCls}`}>
+                          {availDelta.text}
+                        </span>
+                      )}
+                    </div>
+                    <p className={`suqma-kpi-num mt-0.5 text-[27px] font-black leading-tight sm:text-[31px] ${availColorCls}`}>
+                      {formatAvailHeadline(data?.percent, lang)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* CARD 2 — TOTAL DOWNTIME */}
+                <div
+                  title={tr(
+                    'Akumulasi durasi mesin berhenti (stop_at hingga ready_at, interval tumpang tindih digabungkan).',
+                    'Accumulated stop duration (stop_at to ready_at, overlapping intervals merged).'
+                  )}
+                  className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-[#D97706]">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="h-5 w-5" aria-hidden="true">
+                      <circle cx="12" cy="12" r="8.5" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 7.5V12l3 2" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[12.5px] font-semibold text-[#475569]">
+                        Total Downtime
+                      </span>
+                      {downDelta && (
+                        <span className={`hidden rounded border px-1 py-0.5 text-[9.5px] font-bold xl:inline ${downDelta.toneCls}`}>
+                          {downDelta.text}
+                        </span>
+                      )}
+                    </div>
+                    <p className="suqma-kpi-num mt-0.5 truncate text-[24px] font-black leading-tight text-[#0F172A] sm:text-[29px]">
+                      {data ? formatDurationMs(data.down, lang, '0m') : '—'}
+                    </p>
+                    <p className="text-[11.5px] font-medium text-[#64748B]">
+                      {formatLocaleNumber(data?.failureCount ?? 0, lang)}{' '}
+                      {tr('kejadian', 'events')}
+                    </p>
+                  </div>
+                </div>
+
+                {/* CARD 3 — MTTR */}
+                <div
+                  title={tr(
+                    'Mean Time To Repair = Total Downtime ÷ Jumlah Kejadian Breakdown pada periode terpilih.',
+                    'Mean Time To Repair = Total Downtime ÷ Breakdown Count.'
+                  )}
+                  className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-[#0284C7]">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="h-5 w-5" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4 17l3 3 4.9-4.9a4.5 4.5 0 0 0 5.8-5.8l-2.3 2.3-2.8-2.8 2.3-2.3Z" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[12.5px] font-semibold text-[#475569]">
+                        MTTR
+                      </span>
+                      {mttrDelta && (
+                        <span className={`hidden rounded border px-1 py-0.5 text-[9.5px] font-bold xl:inline ${mttrDelta.toneCls}`}>
+                          {mttrDelta.text}
+                        </span>
+                      )}
+                    </div>
+                    <p className="suqma-kpi-num mt-0.5 truncate text-[24px] font-black leading-tight text-[#0F172A] sm:text-[29px]">
+                      {formatDurationMs(data?.mttrMs, lang, '—')}
+                    </p>
+                  </div>
+                </div>
+
+                {/* CARD 4 — MTBF */}
+                <div
+                  title={tr(
+                    'Mean Time Between Failures = Total Waktu Operasi (Uptime) ÷ Jumlah Kejadian Breakdown.',
+                    'Mean Time Between Failures = Total Uptime ÷ Breakdown Count.'
+                  )}
+                  className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-[#7C3AED]">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" className="h-5 w-5" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[12.5px] font-semibold text-[#475569]">
+                        MTBF
+                      </span>
+                      {mtbfDelta && (
+                        <span className={`hidden rounded border px-1 py-0.5 text-[9.5px] font-bold xl:inline ${mtbfDelta.toneCls}`}>
+                          {mtbfDelta.text}
+                        </span>
+                      )}
+                    </div>
+                    <p className="suqma-kpi-num mt-0.5 truncate text-[24px] font-black leading-tight text-[#0F172A] sm:text-[29px]">
+                      {formatMtbfHours(data?.mtbfMs, lang, '—')}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* =========================================================== */}
+              {/* ROW 4 — MESIN MASIH BERHENTI (CURRENTLY STOPPED MACHINES)   */}
+              {/* =========================================================== */}
+              <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                {/* Card Header */}
+                <div className="flex items-center justify-between gap-2 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-50 text-[#DC2626]">
+                      <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                        <path d="M7.86 2h8.28L22 7.86v8.28L16.14 22H7.86L2 16.14V7.86L7.86 2Z" />
+                        <rect x="7" y="10.8" width="10" height="2.4" rx="1" fill="white" />
+                      </svg>
+                    </span>
+                    <h2 className="text-[18px] font-black tracking-[-0.025em] text-[#0F172A] sm:text-[19px]">
+                      {tr('Mesin Masih Berhenti', 'Currently Stopped Machines')}
+                    </h2>
+                    <span
+                      className={`hidden rounded-full px-2.5 py-0.5 text-xs font-extrabold md:inline-flex ${
+                        (data?.runningStops?.length ?? 0) > 0
+                          ? 'bg-rose-50 text-[#DC2626]'
+                          : 'bg-emerald-50 text-[#059669]'
+                      }`}
+                    >
+                      {data?.runningStops?.length ?? 0} {tr('mesin', 'machines')}
+                    </span>
+                    {(data?.active ?? 0) > 0 && (
+                      <span className="hidden rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-[#475569] lg:inline-flex">
+                        {tr('SPK terkait stop', 'Stop-related SPK')}: {data?.active}
+                      </span>
+                    )}
+                    {(data?.missing ?? 0) > 0 && (
+                      <span className="hidden rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-[#D97706] lg:inline-flex">
+                        {data?.missing} {tr('tanpa jam stop', 'missing stop time')}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Mobile Pill on Right matching Mobile Mockup */}
+                  <span
+                    className={`inline-flex shrink-0 rounded-full px-2.5 py-0.5 text-xs font-extrabold md:hidden ${
+                      (data?.runningStops?.length ?? 0) > 0
+                        ? 'bg-rose-50 text-[#DC2626]'
+                        : 'bg-emerald-50 text-[#059669]'
+                    }`}
+                  >
+                    {data?.runningStops?.length ?? 0} {tr('mesin', 'machines')}
+                  </span>
+                </div>
+
+                {!data?.runningStops || data.runningStops.length === 0 ? (
+                  <div className="mx-4 mb-3.5 flex items-center gap-2.5 rounded-xl bg-emerald-50/80 px-3.5 py-2.5 text-xs font-bold text-[#059669]">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100">✓</span>
+                    <span>
+                      {tr('Tidak ada mesin yang sedang berhenti.', 'No machines currently stopped.')}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    {/* Desktop Compact Table Matching Screenshot */}
+                    <div className="hidden px-4 pb-4 md:block">
+                      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+                        <table className="min-w-full border-collapse text-left text-[13px]">
+                          <thead className="bg-[#EEF2F6]">
+                            <tr>
+                              <th className="px-4 py-2.5 font-extrabold text-[#0F172A]">
+                                {tr('Mesin', 'Machine')}
+                              </th>
+                              <th className="px-3.5 py-2.5 font-extrabold text-[#0F172A]">SPK</th>
+                              <th className="px-3.5 py-2.5 font-extrabold text-[#0F172A]">
+                                {tr('Mulai berhenti', 'Stop since')}
+                              </th>
+                              <th className="px-3.5 py-2.5 font-extrabold text-[#0F172A]">
+                                {tr('Durasi', 'Duration')}
+                              </th>
+                              <th className="px-3.5 py-2.5 font-extrabold text-[#0F172A]">PIC</th>
+                              <th className="px-4 py-2.5 text-right font-bold text-[#334155]">
+                                {tr('Aksi', 'Action')}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                            {data.runningStops.map((stop) => {
+                              const runMs = Math.max(0, effectiveNow - stop.start);
+                              const mainTicket = stop.tickets[0] || '';
+                              const hasPic = Boolean(stop.pic && stop.pic.trim());
+                              return (
+                                <tr
+                                  key={`${stop.machine}-${mainTicket}`}
+                                  className="transition hover:bg-slate-50/80"
+                                >
+                                  <td className="px-4 py-3">
+                                    <p className="font-extrabold tracking-tight text-[#0F172A]">
+                                      {stop.machine}
+                                    </p>
+                                    {stop.description && (
+                                      <p className="mt-0.5 max-w-[260px] truncate text-[11.5px] font-medium text-[#64748B]">
+                                        {stop.description}
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3.5 py-3 font-bold text-[#0284C7]">
+                                    {stop.tickets.length > 0
+                                      ? stop.tickets.map((t) => `SPK #${t}`).join(', ')
+                                      : '—'}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3.5 py-3 font-medium text-[#334155]">
+                                    {formatStopSinceCompact(stop.start, lang)}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3.5 py-3 font-extrabold tabular-nums text-[#DC2626]">
+                                    {formatDurationMs(runMs, lang, '0m')}
+                                  </td>
+                                  <td className="whitespace-nowrap px-3.5 py-3">
+                                    {hasPic ? (
+                                      <span className="text-xs font-bold text-[#0F172A]">{stop.pic}</span>
+                                    ) : (
+                                      <StatusBadge label="Unassigned" tone="warning" />
+                                    )}
+                                  </td>
+                                  <td className="whitespace-nowrap px-4 py-3 text-right">
+                                    {mainTicket ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenSpkDetail(mainTicket, stop.machine)}
+                                        className="rounded-lg bg-[#0284C7] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0369A1]"
+                                      >
+                                        {tr('Detail SPK', 'View SPK')}
+                                      </button>
+                                    ) : (
+                                      '—'
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Mobile Clean Divided Rows Matching Mobile Screenshot */}
+                    <div className="divide-y divide-[#E2E8F0] border-t border-[#E2E8F0] md:hidden">
+                      {data.runningStops.map((stop) => {
+                        const runMs = Math.max(0, effectiveNow - stop.start);
+                        const mainTicket = stop.tickets[0] || '';
+                        return (
+                          <button
+                            key={`m-${stop.machine}-${mainTicket}`}
+                            type="button"
+                            onClick={() => {
+                              if (mainTicket) onOpenSpkDetail(mainTicket, stop.machine);
+                            }}
+                            className="flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition active:bg-slate-50"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-[14.5px] font-extrabold tracking-tight text-[#0F172A]">
+                                {stop.machine}
+                              </p>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+                                <span className="font-extrabold text-[#0284C7]">
+                                  {mainTicket ? `SPK #${mainTicket}` : '—'}
+                                </span>
+                                <span className="text-slate-300">|</span>
+                                <span className="font-medium text-[#475569]">
+                                  {formatStopSinceCompact(stop.start, lang)}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className="text-[14.5px] font-extrabold tabular-nums text-[#DC2626]">
+                                {formatDurationMs(runMs, lang, '0m')}
+                              </span>
+                              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4 text-[#64748B]" aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="m7.5 5 5 5-5 5" />
+                              </svg>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
               </div>
 
-              {/* BAGIAN BAWAH: TOP 5 MESIN DOWNTIME (KIRI) + MTTR / MTBF / TOTAL DOWNTIME (KANAN) */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* KIRI (7 KOLOM): TOP 5 MESIN DOWNTIME TERBANYAK */}
-                <div className={`${cardCls} lg:col-span-7`}>
+              {/* =========================================================== */}
+              {/* ROW 5 — TREN AVAILABILITY (58%) & DOWNTIME TERTINGGI (42%)  */}
+              {/* =========================================================== */}
+              <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+                {/* LEFT: TREN AVAILABILITY */}
+                <div className="flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:col-span-7">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      {tr('Top 5 Mesin Downtime Terbanyak', 'Top 5 Highest Downtime Machines')}
-                    </h2>
-                    <span className="text-[11px] font-semibold text-slate-400">
-                      {SCOPE_LABELS[scope]}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" className="h-4 w-4 text-[#0284C7]" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 16l6-6 4 4 8-8" />
+                      </svg>
+                      <h2 className="text-[18px] font-black tracking-[-0.025em] text-[#0F172A] sm:text-[19px]">
+                        {tr('Tren Availability', 'Daily Availability Trend')}
+                      </h2>
+                    </div>
+                    {data?.dataAvailable && (
+                      <span className="hidden text-[11px] font-semibold text-[#64748B] sm:inline">
+                        {formatDateRangeLabel(data.dataAvailable.from, data.dataAvailable.to, lang)}
+                      </span>
+                    )}
                   </div>
 
-                  {!data.ranking.length ? (
-                    <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 text-center text-xs text-slate-500">
-                      Belum ada downtime breakdown tercatat pada periode ini.
+                  {plottedTrend.length === 0 ? (
+                    <div className="my-6">
+                      <EmptyState
+                        title={tr('Belum ada data pelacakan pada periode ini', 'No tracking data in this period')}
+                        description={tr(
+                          'Pilih periode setelah tanggal awal pelacakan untuk melihat grafik tren availability.',
+                          'Select a period after the tracking start date to view the trend chart.'
+                        )}
+                      />
                     </div>
                   ) : (
-                    <div className="mt-4 space-y-3">
-                      {data.ranking.map(([m, ms], idx) => {
-                        const widthPct = Math.max(6, (100 * ms) / maxRankingMs);
-                        return (
-                          <div key={m} className="grid grid-cols-12 items-center gap-2 text-xs">
-                            <span
-                              className="col-span-5 truncate font-semibold text-slate-700 sm:col-span-4"
-                              title={m}
-                            >
-                              {idx + 1}. {m}
-                            </span>
-                            <div className="col-span-5 h-3.5 overflow-hidden rounded-md bg-slate-100 sm:col-span-6">
-                              <div
-                                className={`h-full rounded-md transition-all ${
-                                  idx === 0 ? 'bg-sky-700' : idx === 1 ? 'bg-sky-600' : 'bg-sky-400'
-                                }`}
-                                style={{ width: `${widthPct}%` }}
+                    <div className="relative mt-2">
+                      <svg
+                        viewBox={`0 0 ${chartGeom.W} ${chartGeom.H}`}
+                        className="h-[220px] w-full overflow-visible sm:h-[250px]"
+                        role="img"
+                        aria-label="Tren Availability"
+                        onMouseLeave={() => setHoveredIdx(null)}
+                      >
+                        <defs>
+                          <linearGradient id="suqmaAvailBlueGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#0284C7" stopOpacity="0.28" />
+                            <stop offset="100%" stopColor="#0284C7" stopOpacity="0.02" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Horizontal Gridlines & Adaptive Y-Axis Labels */}
+                        {chartGeom.ticks.map((tickVal) => {
+                          const plotH = chartGeom.H - chartGeom.padT - chartGeom.padB;
+                          const y =
+                            chartGeom.padT +
+                            plotH -
+                            ((tickVal - chartGeom.yMin) /
+                              Math.max(chartGeom.yMax - chartGeom.yMin, 1)) *
+                              plotH;
+                          return (
+                            <g key={tickVal}>
+                              <line
+                                x1={chartGeom.padL}
+                                x2={chartGeom.W - chartGeom.padR}
+                                y1={y}
+                                y2={y}
+                                stroke={tickVal === chartGeom.yMin ? '#CBD5E1' : '#E2E8F0'}
+                                strokeDasharray={tickVal === chartGeom.yMin ? undefined : '3 3'}
+                                strokeWidth="1"
                               />
-                            </div>
-                            <span className="col-span-2 text-right font-bold tabular-nums text-slate-800">
-                              {durationHm(ms)}
+                              <text
+                                x={chartGeom.padL - 8}
+                                y={y + 4}
+                                textAnchor="end"
+                                className="fill-[#475569] text-[11px] font-semibold"
+                              >
+                                {tickVal}%
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Vertical Subtle Dashed Gridlines at X-Axis Label Ticks */}
+                        {chartGeom.points.map((pt) => {
+                          const total = chartGeom.points.length;
+                          const labelStep = total <= 5 ? 1 : total <= 10 ? 2 : Math.ceil(total / 4);
+                          const showLabel =
+                            pt.idx === 0 || pt.idx === total - 1 || pt.idx % labelStep === 0;
+                          if (!showLabel) return null;
+                          return (
+                            <line
+                              key={`vg-${pt.item.day}`}
+                              x1={pt.x}
+                              x2={pt.x}
+                              y1={chartGeom.padT}
+                              y2={chartGeom.H - chartGeom.padB}
+                              stroke="#E2E8F0"
+                              strokeDasharray={pt.idx === 0 ? undefined : '3 3'}
+                              strokeWidth="1"
+                            />
+                          );
+                        })}
+
+                        {/* Area Fill + Smooth Crisp Blue Line */}
+                        {chartGeom.segments.map((seg, i) => (
+                          <g key={i}>
+                            {seg.area && <path d={seg.area} fill="url(#suqmaAvailBlueGrad)" />}
+                            <path
+                              d={seg.line}
+                              fill="none"
+                              stroke="#0284C7"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </g>
+                        ))}
+
+                        {/* Points & X-Axis Labels */}
+                        {chartGeom.points.map((pt) => {
+                          const total = chartGeom.points.length;
+                          const labelStep = total <= 5 ? 1 : total <= 10 ? 2 : Math.ceil(total / 4);
+                          const showLabel =
+                            pt.idx === 0 || pt.idx === total - 1 || pt.idx % labelStep === 0;
+                          const isLast = pt.idx === chartGeom.lastValidIdx;
+                          const isHovered = hoveredIdx === pt.idx;
+
+                          return (
+                            <g key={pt.item.day}>
+                              {pt.y !== null && (
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={isLast || isHovered ? 5.2 : 3.8}
+                                  fill={isLast || isHovered ? '#0284C7' : '#FFFFFF'}
+                                  stroke="#0284C7"
+                                  strokeWidth={isLast || isHovered ? 2.4 : 2.2}
+                                />
+                              )}
+                              {showLabel && (
+                                <text
+                                  x={pt.x}
+                                  y={chartGeom.H - 8}
+                                  textAnchor={
+                                    pt.idx === 0
+                                      ? 'start'
+                                      : pt.idx === total - 1
+                                        ? 'end'
+                                        : 'middle'
+                                  }
+                                  className="fill-[#475569] text-[11px] font-semibold"
+                                >
+                                  {formatShortDayMonth(pt.item.day, lang)}
+                                </text>
+                              )}
+                              <rect
+                                x={pt.x - 16}
+                                y={chartGeom.padT}
+                                width={32}
+                                height={chartGeom.H - chartGeom.padT - chartGeom.padB}
+                                fill="transparent"
+                                className="cursor-pointer"
+                                onMouseEnter={() => setHoveredIdx(pt.idx)}
+                                onClick={() =>
+                                  setHoveredIdx((prevIdx) => (prevIdx === pt.idx ? null : pt.idx))
+                                }
+                              />
+                            </g>
+                          );
+                        })}
+
+                        {/* Floating Blue Callout Pill Above Latest/Hovered Point (exact mockup style) */}
+                        {(() => {
+                          const activePt = hoveredPoint && hoveredPoint.y !== null ? hoveredPoint : lastValidPoint;
+                          if (!activePt || activePt.y === null || activePt.item.value === null) return null;
+                          const pillText = formatAvailHeadline(activePt.item.value, lang);
+                          const pillW = 48;
+                          const pillH = 22;
+                          const cx = Math.min(
+                            Math.max(activePt.x, chartGeom.padL + pillW / 2),
+                            chartGeom.W - chartGeom.padR - pillW / 2 + 12
+                          );
+                          const py = Math.max(4, activePt.y - 34);
+                          return (
+                            <g className="pointer-events-none">
+                              <rect
+                                x={cx - pillW / 2}
+                                y={py}
+                                width={pillW}
+                                height={pillH}
+                                rx="6"
+                                fill="#0284C7"
+                              />
+                              <polygon
+                                points={`${cx - 4},${py + pillH} ${cx + 4},${py + pillH} ${cx},${py + pillH + 5}`}
+                                fill="#0284C7"
+                              />
+                              <text
+                                x={cx}
+                                y={py + 14.5}
+                                textAnchor="middle"
+                                className="fill-white text-[11px] font-extrabold"
+                              >
+                                {pillText}
+                              </text>
+                            </g>
+                          );
+                        })()}
+                      </svg>
+
+                      {/* Detailed Tooltip Strip on Hover/Tap */}
+                      {hoveredPoint && (
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-[#EDF5FD] px-3 py-2 text-xs">
+                          <span className="font-extrabold text-[#0F172A]">
+                            {formatLocaleDate(`${hoveredPoint.item.day}T08:00:00+07:00`, lang)}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-3 text-[11.5px] font-bold text-[#334155]">
+                            <span>
+                              Avail:{' '}
+                              <span className="text-[#0284C7]">
+                                {formatPercent(hoveredPoint.item.value, lang, 1, '—')}
+                              </span>
+                            </span>
+                            <span>
+                              Downtime:{' '}
+                              <span className="text-[#D97706]">
+                                {formatDurationMs(hoveredPoint.item.downMs, lang, '0m')}
+                              </span>
+                            </span>
+                            <span>
+                              Breakdown: <span className="text-[#0F172A]">{hoveredPoint.item.breakdownCount}</span>
+                            </span>
+                            <span>
+                              {tr('Mesin', 'Machines')}:{' '}
+                              <span className="text-[#0F172A]">{hoveredPoint.item.machineCount}</span>
                             </span>
                           </div>
-                        );
-                      })}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                {/* KANAN (5 KOLOM) — DESKTOP: MTTR + MTBF + TOTAL DOWNTIME (PERSIS MOCKUP DESKTOP #2) */}
-                <div className="hidden space-y-3 lg:col-span-5 lg:block">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className={cardCls}>
-                      <p className="text-xs font-semibold text-slate-500">MTTR:</p>
-                      <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-slate-900">
-                        {formatMttr(data.mttrMs)}
-                      </p>
-                      <p className="mt-1 text-[10px] text-slate-400">
-                        Rata-rata durasi pemulihan
-                      </p>
-                    </div>
-
-                    <div className={cardCls}>
-                      <p className="text-xs font-semibold text-slate-500">MTBF:</p>
-                      <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-slate-900">
-                        {formatMtbf(data.mtbfMs)}
-                      </p>
-                      <p className="mt-1 text-[10px] text-slate-400">
-                        Rata-rata antar gangguan
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className={cardCls}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-500">Total Downtime:</p>
-                        <p className="mt-1 text-2xl font-extrabold tabular-nums text-sky-700">
-                          {formatTotalDown(data.down)}
-                        </p>
+                {/* RIGHT: DOWNTIME TERTINGGI */}
+                <div className="flex flex-col justify-between rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:col-span-5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4 text-[#0284C7]" aria-hidden="true">
+                          <rect x="4" y="13" width="3.5" height="7" rx="1" />
+                          <rect x="10.25" y="8" width="3.5" height="12" rx="1" />
+                          <rect x="16.5" y="4" width="3.5" height="16" rx="1" />
+                        </svg>
+                        <h2 className="text-[18px] font-black tracking-[-0.025em] text-[#0F172A] sm:text-[19px]">
+                          {tr('Downtime Tertinggi', 'Top 5 Downtime')}
+                        </h2>
                       </div>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
-                        {data.failureCount} kejadian
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] text-slate-500">
-                      Rincian: <strong>{durationHm(data.down)}</strong> · Mesin stop saat ini:{' '}
-                      <strong className={data.runningStops.length > 0 ? 'text-rose-600' : 'text-emerald-700'}>
-                        {data.runningStops.length}
-                      </strong>
-                    </p>
-                  </div>
-                </div>
 
-                {/* MOBILE / TABLET STRIP 3 KOLOM: MTTR | MTBF | TOTAL (PERSIS MOCKUP MOBILE #2) */}
-                <div className="rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:hidden">
-                  <div className="grid grid-cols-3 divide-x divide-slate-200">
-                    <div className="px-2.5 py-3 text-center">
-                      <p className="text-[11px] font-semibold text-slate-500">MTTR</p>
-                      <p className="mt-1 text-base font-extrabold tabular-nums text-slate-900">
-                        {formatMttr(data.mttrMs)}
-                      </p>
+                      {/* Pill Toggle: [ Durasi | % ] matching screenshots */}
+                      <div className="inline-flex rounded-full border border-[#CBD5E1] bg-white p-0.5 text-[11.5px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setTopMode('DURATION')}
+                          className={`rounded-full px-3 py-1 transition ${
+                            topMode === 'DURATION'
+                              ? 'bg-[#0284C7] text-white shadow-xs'
+                              : 'text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {tr('Durasi', 'Duration')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTopMode('CONTRIBUTION')}
+                          className={`rounded-full px-3 py-1 transition ${
+                            topMode === 'CONTRIBUTION'
+                              ? 'bg-[#0284C7] text-white shadow-xs'
+                              : 'text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          %
+                        </button>
+                      </div>
                     </div>
-                    <div className="px-2.5 py-3 text-center">
-                      <p className="text-[11px] font-semibold text-slate-500">MTBF</p>
-                      <p className="mt-1 text-base font-extrabold tabular-nums text-slate-900">
-                        {formatMtbf(data.mtbfMs)}
-                      </p>
-                    </div>
-                    <div className="px-2.5 py-3 text-center">
-                      <p className="text-[11px] font-semibold text-slate-500">Total</p>
-                      <p className="mt-1 text-base font-extrabold tabular-nums text-sky-700">
-                        {formatTotalDownShort(data.down)}
-                      </p>
-                    </div>
+
+                    {top5Rows.length === 0 ? (
+                      <div className="mt-6">
+                        <EmptyState
+                          title={tr('Tidak ada downtime tercatat', 'No downtime recorded')}
+                          description={tr(
+                            'Seluruh mesin pada cakupan filter beroperasi tanpa catatan downtime.',
+                            'All machines ran without recorded downtime in this filter scope.'
+                          )}
+                        />
+                      </div>
+                    ) : (
+                      <div className="mt-4 space-y-3">
+                        {top5Rows.map((row) => {
+                          const barWidth =
+                            topMode === 'DURATION'
+                              ? Math.max(6, Math.min(100, row.durationRatio))
+                              : Math.max(6, Math.min(100, row.contribPct));
+                          const isTop = row.rank === 1;
+                          return (
+                            <button
+                              key={row.machine}
+                              type="button"
+                              onClick={() => {
+                                if (row.perf) setDrawerMachine(row.perf);
+                              }}
+                              className="group grid w-full grid-cols-12 items-center gap-2.5 text-left"
+                            >
+                              <span className="col-span-5 truncate text-[13.5px] font-black tracking-tight text-[#0F172A] group-hover:text-[#0284C7] group-hover:underline sm:col-span-4">
+                                {row.machine}
+                              </span>
+                              <div className="col-span-4 h-3.5 overflow-hidden rounded-[5px] bg-[#E8F1FA] sm:col-span-5">
+                                <div
+                                  style={{ width: `${barWidth}%` }}
+                                  className={`h-full rounded-[5px] transition-all duration-200 ${
+                                    isTop
+                                      ? 'bg-gradient-to-r from-[#0284C7] to-[#2563EB]'
+                                      : 'bg-[#2196F3]'
+                                  }`}
+                                />
+                              </div>
+                              <span className="col-span-3 text-right text-[13.5px] font-extrabold tabular-nums text-[#0F172A]">
+                                {topMode === 'DURATION'
+                                  ? formatDurationMs(row.downMs, lang, '0m')
+                                  : formatPercent(row.contribPct, lang, 1, '0%')}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+
+                  {/* Soft Blue Info Insight Box Matching Screenshots */}
+                  {top5Rows.length > 0 && (data?.down ?? 0) > 0 && (
+                    <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#D7E8FA] bg-[#EDF5FD] px-3.5 py-2.5 text-[12.5px] text-[#1E3A5F]">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-[#0284C7] text-[11px] font-extrabold text-[#0284C7]">
+                        i
+                      </span>
+                      <p className="leading-snug font-medium">
+                        <strong className="font-extrabold text-[#0369A1]">
+                          {top5Rows[0].machine}
+                        </strong>{' '}
+                        {tr('menyumbang', 'contributes')}{' '}
+                        <strong className="font-extrabold text-[#0284C7]">
+                          {formatPercent(top5Rows[0].contribPct, lang, 1, '0%')}
+                        </strong>{' '}
+                        {tr('total downtime.', 'of total downtime.')}
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* DAFTAR MESIN MASIH STOP SAAT INI */}
-              <div className={cardCls}>
-                <div className="flex items-center justify-between gap-2">
+              {/* =========================================================== */}
+              {/* ROW 6 — MACHINE PERFORMANCE OVERVIEW (TABLE + MOBILE CARDS) */}
+              {/* =========================================================== */}
+              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                   <div>
-                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      {tr('Mesin Masih Stop', 'Currently Stopped Machines')}
+                    <h2 className="text-[18px] font-black tracking-[-0.025em] text-[#0F172A] sm:text-[19px]">
+                      {tr('Performa Mesin', 'Machine Performance Overview')}
                     </h2>
-                    <p className="text-[11px] text-slate-500">
-                      Status breakdown aktif secara real-time
+                    <p className="text-[11.5px] font-medium text-[#64748B]">
+                      {formatLocaleNumber(filteredPerf.length, lang)}{' '}
+                      {tr('mesin sesuai filter aktif', 'machines matching active filter')}
                     </p>
                   </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      data.runningStops.length > 0
-                        ? 'bg-rose-100 text-rose-700'
-                        : 'bg-emerald-100 text-emerald-700'
-                    }`}
-                  >
-                    {data.runningStops.length > 0
-                      ? `${data.runningStops.length} Stop Saat Ini`
-                      : 'Semua Berjalan'}
-                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-[180px] flex-1 sm:w-56 sm:flex-none">
+                      <input
+                        type="search"
+                        value={perfSearch}
+                        onChange={(e) => {
+                          setPerfSearch(e.target.value);
+                          setPerfPage(1);
+                        }}
+                        placeholder={tr('Cari nama / kode mesin...', 'Search machine...')}
+                        className="min-h-[38px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-base font-medium text-[#0F172A] placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none sm:text-xs"
+                      />
+                    </div>
+
+                    <select
+                      aria-label={tr('Filter status mesin', 'Filter machine status')}
+                      value={perfStatus}
+                      onChange={(e) => {
+                        setPerfStatus(e.target.value as MachineStatusFilter);
+                        setPerfPage(1);
+                      }}
+                      className="min-h-[38px] rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-xs font-bold text-[#0F172A]"
+                    >
+                      <option value="ALL">{tr('Semua Status', 'All Statuses')}</option>
+                      <option value="RUNNING">Running</option>
+                      <option value="ABNORMAL">Abnormal</option>
+                      <option value="STOP">Stop</option>
+                      <option value="COMMISSIONING">Commissioning</option>
+                      <option value="INACTIVE">Inactive</option>
+                    </select>
+
+                    <ActionButton
+                      variant="secondary"
+                      size="sm"
+                      loading={exporting}
+                      disabled={filteredPerf.length === 0}
+                      onClick={() => void handleExportExcel()}
+                    >
+                      {tr('Export Excel', 'Export Excel')}
+                    </ActionButton>
+                  </div>
                 </div>
 
-                {!data.runningStops.length ? (
-                  <p className="mt-3 text-xs text-slate-500">
-                    Tidak ada mesin yang masih stop saat ini pada cakupan {SCOPE_LABELS[scope]}.
-                  </p>
+                {pagedPerf.length === 0 ? (
+                  <div className="mt-4">
+                    <EmptyState
+                      title={tr('Tidak ada mesin yang cocok dengan pencarian', 'No matching machines found')}
+                    />
+                  </div>
                 ) : (
-                  <div className="mt-3 divide-y divide-slate-100">
-                    {data.runningStops.map((s) => (
-                      <div
-                        key={s.machine}
-                        className="flex flex-col justify-between gap-2 py-2.5 sm:flex-row sm:items-center"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-bold text-slate-900 sm:text-sm">
-                            {s.machine}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            Mulai stop: {timeWib(s.start)} WIB · SPK #{s.tickets.join(', #')}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-rose-50 px-2.5 py-1 text-xs font-bold tabular-nums text-rose-700">
-                            {durationHm(data.now - s.start)}
-                          </span>
-                          {s.tickets[0] && (
+                  <>
+                    {/* Desktop Table */}
+                    <div className="mt-3 hidden overflow-x-auto rounded-xl border border-[#E2E8F0] md:block">
+                      <table className="min-w-full border-collapse text-left text-[12.5px]">
+                        <thead className="border-b border-[#E2E8F0] bg-[#EEF2F6]">
+                          <tr>
+                            {(
+                              [
+                                ['machine', tr('Mesin', 'Machine Name'), 'left'],
+                                ['availabilityPct', 'Availability %', 'right'],
+                                ['downMs', tr('Total Downtime', 'Total Downtime'), 'right'],
+                                ['breakdownCount', tr('Breakdown', 'Breakdown'), 'right'],
+                                ['mttrMs', 'MTTR', 'right'],
+                                ['mtbfMs', 'MTBF', 'right'],
+                              ] as const
+                            ).map(([k, label, align]) => (
+                              <th
+                                key={k}
+                                className={`whitespace-nowrap px-3.5 py-2.5 font-extrabold text-[#0F172A] ${
+                                  align === 'right' ? 'text-right' : 'text-left'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => togglePerfSort(k)}
+                                  className="inline-flex items-center gap-1 hover:text-[#0284C7]"
+                                >
+                                  <span>{label}</span>
+                                  <span className="text-[10px] text-slate-400">
+                                    {perfSortKey === k ? (perfSortDir === 'asc' ? '▲' : '▼') : '↕'}
+                                  </span>
+                                </button>
+                              </th>
+                            ))}
+                            <th className="whitespace-nowrap px-3 py-2.5 font-bold text-[#334155]">
+                              {tr('Status', 'Status')}
+                            </th>
+                            <th className="whitespace-nowrap px-3.5 py-2.5 text-right font-bold text-[#334155]">
+                              Detail
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                          {pagedPerf.map((row) => {
+                            const st = statusMeta(row.currentStatus, tr);
+                            return (
+                              <tr key={row.machine} className="hover:bg-slate-50/80">
+                                <td className="px-3.5 py-2.5">
+                                  <p className="font-extrabold text-[#0F172A]">{row.machine}</p>
+                                  <p className="text-[11px] font-medium text-[#64748B]">
+                                    {row.kode_equipment || '—'} · {row.grup_equipment || '—'}
+                                  </p>
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-extrabold tabular-nums text-[#0F172A]">
+                                  {formatPercent(row.availabilityPct, lang, 1, 'N/A')}
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-bold tabular-nums text-[#0F172A]">
+                                  {row.downMs > 0 ? formatDurationMs(row.downMs, lang, '0m') : '0m'}
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-bold tabular-nums text-[#0F172A]">
+                                  {formatLocaleNumber(row.breakdownCount, lang)}
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-semibold tabular-nums text-[#334155]">
+                                  {formatDurationMs(row.mttrMs, lang, 'N/A')}
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-semibold tabular-nums text-[#334155]">
+                                  {formatMtbfHours(row.mtbfMs, lang, 'N/A')}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5">
+                                  <StatusBadge label={st.label} tone={st.tone} dot />
+                                </td>
+                                <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDrawerMachine(row)}
+                                    className="rounded-lg border border-[#38BDF8] bg-white px-3 py-1 text-xs font-bold text-[#0284C7] hover:bg-sky-50"
+                                  >
+                                    {tr('Detail', 'Detail')}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Expandable Cards */}
+                    <div className="mt-3 space-y-2 md:hidden">
+                      {pagedPerf.map((row) => {
+                        const st = statusMeta(row.currentStatus, tr);
+                        const isOpen = expandedPerfRow === row.machine;
+                        return (
+                          <div
+                            key={`mc-${row.machine}`}
+                            className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white"
+                          >
                             <button
                               type="button"
-                              onClick={() => onOpenSpkDetail(String(s.tickets[0]), s.machine)}
-                              className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                              onClick={() =>
+                                setExpandedPerfRow((prevRow) =>
+                                  prevRow === row.machine ? null : row.machine
+                                )
+                              }
+                              className="flex min-h-[56px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
                             >
-                              Detail SPK
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-extrabold text-[#0F172A]">
+                                  {row.machine}
+                                </p>
+                                <div className="mt-1 flex items-center gap-2">
+                                  <StatusBadge label={st.label} tone={st.tone} dot />
+                                  <span className="text-xs font-bold text-[#475569]">
+                                    {row.downMs > 0 ? formatDurationMs(row.downMs, lang, '0m') : '0m'}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span className="text-sm font-extrabold tabular-nums text-[#0F172A]">
+                                  {formatPercent(row.availabilityPct, lang, 1, 'N/A')}
+                                </span>
+                                <span className="text-slate-400">{isOpen ? '▴' : '▾'}</span>
+                              </div>
                             </button>
-                          )}
+
+                            {isOpen && (
+                              <div className="space-y-2.5 border-t border-[#E2E8F0] bg-[#F5F7FA] px-3.5 py-3 text-xs">
+                                <div className="grid grid-cols-3 gap-2">
+                                  <div>
+                                    <p className="text-[11px] font-semibold text-[#64748B]">Breakdown</p>
+                                    <p className="font-extrabold text-[#0F172A]">
+                                      {row.breakdownCount}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[11px] font-semibold text-[#64748B]">MTTR</p>
+                                    <p className="font-extrabold text-[#0F172A]">
+                                      {formatDurationMs(row.mttrMs, lang, 'N/A')}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[11px] font-semibold text-[#64748B]">MTBF</p>
+                                    <p className="font-extrabold text-[#0F172A]">
+                                      {formatMtbfHours(row.mtbfMs, lang, 'N/A')}
+                                    </p>
+                                  </div>
+                                </div>
+                                <ActionButton
+                                  fullWidth
+                                  size="md"
+                                  variant="secondary"
+                                  onClick={() => setDrawerMachine(row)}
+                                >
+                                  {tr('Buka Riwayat Downtime Mesin', 'Open Machine Downtime History')}
+                                </ActionButton>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Pagination */}
+                    {totalPerfPages > 1 && (
+                      <div className="mt-3 flex items-center justify-between gap-2 text-xs text-[#475569]">
+                        <span>
+                          {tr('Halaman', 'Page')} <strong>{safePerfPage}</strong> / {totalPerfPages}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <ActionButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={safePerfPage <= 1}
+                            onClick={() => setPerfPage((p) => Math.max(1, p - 1))}
+                          >
+                            {tr('Sebelumnya', 'Prev')}
+                          </ActionButton>
+                          <ActionButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={safePerfPage >= totalPerfPages}
+                            onClick={() => setPerfPage((p) => Math.min(totalPerfPages, p + 1))}
+                          >
+                            {tr('Berikutnya', 'Next')}
+                          </ActionButton>
                         </div>
                       </div>
-                    ))}
-                  </div>
+                    )}
+                  </>
                 )}
               </div>
             </>
           )}
         </>
       )}
+
+      {/* MOBILE FILTER BOTTOM SHEET */}
+      <BottomSheet
+        open={mobileFilterOpen}
+        onClose={() => setMobileFilterOpen(false)}
+        title={tr('Filter Analisis Availability', 'Availability Analytics Filters')}
+      >
+        <div className="space-y-3 pb-2">
+          <label className="block space-y-1">
+            <span className="text-xs font-bold text-[#475569]">{tr('Periode', 'Period')}</span>
+            <select
+              value={period}
+              onChange={(e) => {
+                setPeriod(e.target.value as PeriodPreset);
+                setPerfPage(1);
+              }}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm font-bold text-[#0F172A]"
+            >
+              {periodOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {period === 'custom' && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-bold text-[#475569]">{tr('Dari', 'From')}</span>
+                <input
+                  type="date"
+                  value={customFrom}
+                  max={customTo || todayProdYmd()}
+                  onChange={(e) => {
+                    setCustomFrom(e.target.value);
+                    setPerfPage(1);
+                  }}
+                  className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-sm font-semibold text-[#0F172A]"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-bold text-[#475569]">{tr('Sampai', 'To')}</span>
+                <input
+                  type="date"
+                  value={customTo}
+                  min={customFrom}
+                  max={todayProdYmd()}
+                  onChange={(e) => {
+                    setCustomTo(e.target.value);
+                    setPerfPage(1);
+                  }}
+                  className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-sm font-semibold text-[#0F172A]"
+                />
+              </label>
+            </div>
+          )}
+
+          <label className="block space-y-1">
+            <span className="text-xs font-bold text-[#475569]">{tr('Cakupan Aset', 'Asset Scope')}</span>
+            <select
+              value={scope}
+              onChange={(e) => {
+                setScope(e.target.value as ScopeKey);
+                setMachine('');
+                setPerfPage(1);
+              }}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm font-bold text-[#0F172A]"
+            >
+              <option value="ALL">{tr('Semua Aset', 'All Assets')}</option>
+              <option value="PRODUCTION">{tr('Produksi', 'Production')}</option>
+              <option value="UTILITY">{tr('Utility & Kelistrikan', 'Utility & Electrical')}</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-bold text-[#475569]">{tr('Mesin', 'Machine')}</span>
+            <select
+              value={machine}
+              onChange={(e) => {
+                setMachine(e.target.value);
+                setPerfPage(1);
+              }}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm font-bold text-[#0F172A]"
+            >
+              <option value="">{tr('Semua Mesin', 'All Machines')}</option>
+              {choices.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-bold text-[#475569]">Shift</span>
+            <select
+              value={shift}
+              onChange={(e) => {
+                setShift(e.target.value);
+                setPerfPage(1);
+              }}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm font-bold text-[#0F172A]"
+            >
+              <option value="0">{tr('Semua Shift', 'All Shifts')}</option>
+              <option value="1">Shift 1 (08–16)</option>
+              <option value="2">Shift 2 (16–00)</option>
+              <option value="3">Shift 3 (00–08)</option>
+            </select>
+          </label>
+
+          <label className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] px-3.5 text-sm font-bold text-[#0F172A]">
+            <span>{tr('Sertakan Commissioning', 'Include Commissioning')}</span>
+            <input
+              type="checkbox"
+              checked={includeCommissioning}
+              onChange={(e) => {
+                setIncludeCommissioning(e.target.checked);
+                setPerfPage(1);
+              }}
+              className="h-4 w-4 rounded border-slate-300 text-[#0284C7]"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <ActionButton
+              variant="secondary"
+              size="lg"
+              onClick={() => {
+                resetFilters();
+                setMobileFilterOpen(false);
+              }}
+            >
+              {tr('Reset', 'Reset')}
+            </ActionButton>
+            <ActionButton size="lg" onClick={() => setMobileFilterOpen(false)}>
+              {tr('Terapkan', 'Apply')}
+            </ActionButton>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* MACHINE DOWNTIME HISTORY DRAWER */}
+      <ModalDrawer
+        open={Boolean(drawerMachine)}
+        onClose={() => setDrawerMachine(null)}
+        mode="drawer"
+        title={drawerMachine?.machine || ''}
+        subtitle={
+          drawerMachine
+            ? `${drawerMachine.kode_equipment || '—'} · ${drawerMachine.grup_equipment || '—'}`
+            : undefined
+        }
+      >
+        {drawerMachine && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] p-3">
+                <p className="text-[11px] font-semibold text-[#64748B]">Availability</p>
+                <p className="mt-0.5 text-xl font-extrabold text-[#15803D]">
+                  {formatPercent(drawerMachine.availabilityPct, lang, 1, 'N/A')}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] p-3">
+                <p className="text-[11px] font-semibold text-[#64748B]">Total Downtime</p>
+                <p className="mt-0.5 text-xl font-extrabold text-[#D97706]">
+                  {formatDurationMs(drawerMachine.downMs, lang, '0m')}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] p-3">
+                <p className="text-[11px] font-semibold text-[#64748B]">MTTR</p>
+                <p className="mt-0.5 text-base font-extrabold text-[#0F172A]">
+                  {formatDurationMs(drawerMachine.mttrMs, lang, 'N/A')}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] p-3">
+                <p className="text-[11px] font-semibold text-[#64748B]">MTBF</p>
+                <p className="mt-0.5 text-base font-extrabold text-[#0F172A]">
+                  {formatMtbfHours(drawerMachine.mtbfMs, lang, 'N/A')}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#475569]">
+                {tr('Riwayat SPK & Downtime Terbaru', 'Recent SPK & Downtime History')}
+              </h3>
+              {drawerMachine.kode_equipment &&
+              drawerLoadedCode !== drawerMachine.kode_equipment ? (
+                <div className="mt-2">
+                  <LoadingSkeleton variant="row" count={4} />
+                </div>
+              ) : !drawerDetail?.spkHistory?.length ? (
+                <p className="mt-2 rounded-xl border border-dashed border-[#CBD5E1] p-4 text-center text-xs text-[#64748B]">
+                  {tr('Belum ada riwayat SPK untuk mesin ini.', 'No SPK history found for this machine.')}
+                </p>
+              ) : (
+                <div className="mt-2 divide-y divide-[#E2E8F0] rounded-xl border border-[#E2E8F0]">
+                  {drawerDetail.spkHistory.slice(0, 15).map((spk) => {
+                    const downMin =
+                      spk.stop_at && spk.ready_at
+                        ? Math.max(
+                            0,
+                            Math.round(
+                              (new Date(spk.ready_at).getTime() -
+                                new Date(spk.stop_at).getTime()) /
+                                60000
+                            )
+                          )
+                        : spk.stop_at
+                          ? Math.max(
+                              0,
+                              Math.round((effectiveNow - new Date(spk.stop_at).getTime()) / 60000)
+                            )
+                          : null;
+
+                    return (
+                      <div key={spk.id_spk} className="space-y-1 p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDrawerMachine(null);
+                              onOpenSpkDetail(String(spk.no_spk), drawerMachine.machine);
+                            }}
+                            className="font-extrabold text-[#0284C7] hover:underline"
+                          >
+                            SPK #{spk.no_spk}
+                          </button>
+                          <StatusBadge
+                            label={spk.status || 'OPEN'}
+                            tone={resolveOperationalTone(spk.status)}
+                          />
+                        </div>
+                        <p className="font-medium text-[#0F172A]">{spk.masalah || '—'}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
+                          <span>PIC: {spk.teknisi || tr('Belum ada', 'Unassigned')}</span>
+                          {downMin !== null && (
+                            <span className="font-bold text-[#D97706]">
+                              Downtime: {formatDurationMinutes(downMin, lang, { compact: true })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </ModalDrawer>
     </section>
   );
 }

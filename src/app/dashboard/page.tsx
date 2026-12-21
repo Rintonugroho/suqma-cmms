@@ -1,13 +1,16 @@
 'use client';
+import { usePmDialog } from '@/components/usePmDialog';
+import SpkAssignModal from '@/components/SpkAssignModal';
+import type { QrResolvePayload } from '@/app/api/qr/resolve/route';
 import { fetchMasterCached, invalidateMasterCache } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
-import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart, canAccessSparepartSubTab } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
-import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem } from '@/components/AppShell';
+import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem, type MesinSubTab } from '@/components/AppShell';
 import { type SparepartSubTab } from '@/components/SparepartModule';
 import AdminUsersPanel from '@/components/AdminUsersPanel';
 import SpkSparepartPicker from '@/components/SpkSparepartPicker';
@@ -15,7 +18,7 @@ import { AnalisisPmTab, AnalisisSpkTab } from '@/components/AnalisisSpkPm';
 import BerandaView from '@/components/BerandaView';
 import NativePushBridge, { clearSpkDevice, type SpkBadge } from '@/components/NativePushBridge';
 import PmNumericInput from '@/components/PmNumericInput';
-import { evaluatePdmValue } from '@/lib/pdm';
+import { evaluatePdmValue, formatEvalLabel, type PmMeasurementDraft, type PmMeasurementPoint, type PmMeasurementRecord } from '@/lib/pdm';
 import LiveClock from '@/components/LiveClock';
 import { getMachineConditionVisual, getPmDayInfo, getTodayWib } from '@/lib/pmStatus';
 import PmExcelImporter from '@/components/PmExcelImporter';
@@ -28,6 +31,9 @@ const DynamicModuleLoader = () => (
 const SparepartModule = dynamic(() => import('@/components/SparepartModule'), { loading: DynamicModuleLoader });
 const AnalisisMaintenance = dynamic(() => import('@/components/AnalisisMaintenance'), { loading: DynamicModuleLoader });
 const DataMesinView = dynamic(() => import('@/components/DataMesinView'), { loading: DynamicModuleLoader });
+const EquipmentDetailTabs = dynamic(() => import('@/components/EquipmentDetailTabs'), { loading: DynamicModuleLoader });
+const QrLabelManagerView = dynamic(() => import('@/components/QrLabelManagerView'), { loading: DynamicModuleLoader });
+const UniversalQrScannerModal = dynamic(() => import('@/components/UniversalQrScannerModal'), { ssr: false });
 const MasterDataView = dynamic(() => import('@/components/MasterDataView'), { loading: DynamicModuleLoader });
 const ShiftScheduleView = dynamic(() => import('@/components/ShiftScheduleView'), { loading: DynamicModuleLoader });
 const SpkWorkspaceView = dynamic(() => import('@/components/SpkWorkspaceView'), { loading: DynamicModuleLoader });
@@ -86,6 +92,13 @@ interface DashboardBadge extends SpkBadge {
   mineOpen?: number;
   breakdownUnassignedOpen?: number;
   allOpen?: number;
+  shift?: {
+    waitingMgr: number;
+    waitingPm: number;
+    approvedPm: number;
+    revision: number;
+    firstWeek: Partial<Record<'waitingMgr' | 'waitingPm' | 'approvedPm' | 'revision', string>>;
+  };
   procurement?: {
     prWaitingMgr: number;
     prWaitingPm: number;
@@ -115,6 +128,9 @@ interface SpkItem {
   masalah: string;
   teknisi: string | null;
   action: string | null;
+  failure_category?: string | null;
+  root_cause?: string | null;
+  closed_at?: string | null;
   sparepart_dipakai: string | null;
   status: string;
   jenis_spk?: string;
@@ -138,6 +154,8 @@ interface PmItem {
   metode_pemeriksaan: string | null;
   kriteria_standar: string | null;
   is_predictive?: boolean;
+  measurement_points?: PmMeasurementPoint[];
+  measurements?: PmMeasurementRecord[];
   parameter_ukur?: string | null;
   satuan_ukur?: string | null;
   batas_min?: number | string | null;
@@ -153,6 +171,7 @@ interface PmItem {
 export default function DashboardPage() {
   const [authLoading, setAuthLoading] = useState(true);
   const [pmNumericValues, setPmNumericValues] = useState<Record<string, string>>({});
+  const [pmMeasurementDrafts, setPmMeasurementDrafts] = useState<Record<string, Record<string, PmMeasurementDraft>>>({});
   const [trendKodeTask, setTrendKodeTask] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [hasAdmin, setHasAdmin] = useState(true);
@@ -184,6 +203,9 @@ export default function DashboardPage() {
   const [activeSection, setActiveSection] = useState<NavSectionKey>('beranda');
   const [analisisSubTab, setAnalisisSubTab] = useState<AnalisisSubTab>('AVAILABILITY');
   const [sparepartSubTab, setSparepartSubTab] = useState<SparepartSubTab>('KATALOG');
+  const [mesinSubTab, setMesinSubTab] = useState<MesinSubTab>('ASSETS');
+  const [selectedEquipmentKode, setSelectedEquipmentKode] = useState<string>('');
+  const [globalQrOpen, setGlobalQrOpen] = useState(false);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -199,6 +221,7 @@ export default function DashboardPage() {
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
   const [spkList, setSpkList] = useState<SpkItem[]>([]);
   const [badge, setBadge] = useState<DashboardBadge | null>(null);
+  const [shiftRequest, setShiftRequest] = useState<{ week: string } | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [spkScope, setSpkScope] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('MINE');
   const [spkFromDate, setSpkFromDate] = useState('');
@@ -215,6 +238,8 @@ export default function DashboardPage() {
   const [deletingSpk, setDeletingSpk] = useState<SpkItem | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [formAction, setFormAction] = useState('');
+  const [formFailureCategory, setFormFailureCategory] = useState('');
+  const [formRootCause, setFormRootCause] = useState('');
   const [formPart, setFormPart] = useState('');
   const [stopWib,setStopWib]=useState('');
   const [readyWib,setReadyWib]=useState('');
@@ -333,7 +358,7 @@ export default function DashboardPage() {
       try {
         const res = await fetch('/api/spk/badge', { cache: 'no-store', signal: abort.signal });
         if (!res.ok) return;
-        const { badge: next } = await res.json() as { badge: SpkBadge | null };
+        const { badge: next } = await res.json() as { badge: DashboardBadge | null };
         if (!abort.signal.aborted && next && next.userId === currentUser?.id_teknisi) {
           setBadge(prev => prev?.userId === next.userId && Number(prev.revision) >= Number(next.revision) ? prev : next);
         }
@@ -343,27 +368,53 @@ export default function DashboardPage() {
     }
     void refresh();
     const interval = window.setInterval(refresh, 60000);
+    window.addEventListener('suqma:refresh-badge', refresh);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       abort.abort();
       clearInterval(interval);
+      window.removeEventListener('suqma:refresh-badge', refresh);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [currentUser, spkList]);
 
+  const { ask: askPm, modal: pmModal } = usePmDialog();
+  const pmLoad = useRef<AbortController | null>(null);
+  const pmBusy = useRef(false);
+  const [pmSaving, setPmSaving] = useState(false);
+  const [pmError, setPmError] = useState('');
   const loadPm = useCallback(async () => {
+    pmLoad.current?.abort();
     if (!pmDate) return;
+    const controller = new AbortController();
+    pmLoad.current = controller;
+    setPmError('');
     setLoadingData(true);
-    const res = await fetch(
-      `/api/pm?date=${pmDate}&days=${pmDays}&pic=${encodeURIComponent(pmPic)}&freq=${pmFreq}`
-    );
-    const d = await res.json();
-    setPmList(d.data || []);
+    try {
+      const params = new URLSearchParams({date:pmDate, days:String(pmDays), pic:pmPic, freq:pmFreq});
+      const res = await fetch('/api/pm?' + params, { signal: controller.signal });
+      const d = await res.json();
+      if (controller.signal.aborted) return;
+      if (!res.ok || !Array.isArray(d.data)) throw new Error(d.error || 'Gagal memuat jadwal PM.');
+      setPmList(d.data);
       setPmNearestDate(typeof d.nearestDate === 'string' ? d.nearestDate : null);
-    setLoadingData(false);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setPmList([]);
+      setPmNearestDate(null);
+      setPmError(error instanceof Error ? error.message : 'Gagal memuat jadwal PM.');
+    } finally {
+      if (!controller.signal.aborted) setLoadingData(false);
+    }
   }, [pmDate, pmDays, pmPic, pmFreq]);
+
+  const latestLoadPm = useRef(loadPm);
+  useEffect(() => {
+    latestLoadPm.current = loadPm;
+    return () => pmLoad.current?.abort();
+  }, [loadPm]);
 
   const loadAdminUsers = useCallback(async () => {
     const res = await fetch('/api/admin/users');
@@ -516,7 +567,69 @@ export default function DashboardPage() {
     }
   }
 
+  function handleUniversalQrAction(payload: QrResolvePayload, actionId: string) {
+    const d = payload.data || {};
+    if (actionId === 'OPEN_EQUIPMENT') {
+      const kode = String(d.kode_equipment || payload.parsed.code || '');
+      if (kode) setSelectedEquipmentKode(kode);
+      setMesinSubTab('HISTORY');
+      handleSelectSection('mesin');
+      return;
+    }
+    if (actionId === 'CREATE_SPK_EQ') {
+      const kode = String(d.kode_equipment || payload.parsed.code || '');
+      window.location.href = kode ? `/spk?eq=${encodeURIComponent(kode)}` : '/spk';
+      return;
+    }
+    if (actionId === 'OPEN_SPK') {
+      const noSpk = String(d.no_spk || payload.parsed.code || '');
+      const eq = String(d.equipment || '');
+      if (noSpk) void handleOpenSpkByNo(noSpk, eq);
+      else handleSelectSection('spk');
+      return;
+    }
+    if (actionId === 'OPEN_PM_EQ' || actionId === 'OPEN_PM_POINT') {
+      handleSelectSection('pm');
+      return;
+    }
+    if (actionId === 'PART_ISSUE' || actionId === 'PART_RECEIVE') {
+      setSparepartSubTab('TRANSAKSI');
+      handleSelectSection('sparepart');
+      return;
+    }
+    if (actionId === 'PART_OPNAME' || actionId === 'OPEN_OPNAME') {
+      if (canAccessSparepartSubTab('OPNAME', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab('OPNAME');
+        handleSelectSection('sparepart');
+      }
+      return;
+    }
+    if (actionId === 'PART_CREATE_PP' || actionId === 'OPEN_PR_DOC') {
+      if (canAccessSparepartSubTab('PR', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab('PR');
+        handleSelectSection('sparepart');
+      }
+      return;
+    }
+    if (actionId === 'OPEN_PO_MONITORING') {
+      if (canAccessSparepartSubTab('PO', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab('PO');
+        handleSelectSection('sparepart');
+      }
+      return;
+    }
+    if (actionId === 'OPEN_PO_DOC') {
+      if (canAccessSparepartSubTab('PO_DOC', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab('PO_DOC');
+        handleSelectSection('sparepart');
+      }
+      return;
+    }
+    setSparepartSubTab('KATALOG');
+    handleSelectSection('sparepart');
+  }
   function handleSelectSection(section: NavSectionKey, subTab?: AnalisisSubTab) {
+    if (section !== 'shift') setShiftRequest(null);
     setActiveSection(section);
     if (section === 'analisis') {
       if (subTab) setAnalisisSubTab(subTab);
@@ -567,14 +680,21 @@ export default function DashboardPage() {
   }
 
   async function handleLogout() {
-    await clearSpkDevice();
+    try {
+      await clearSpkDevice();
+    } catch {
+      // Abaikan error bridge perangkat saat logout
+    }
     setBadge(null);
-    await fetch('/api/auth/logout', { method: 'POST' });
-    setCurrentUser(null);
-    setTab('SPK');
-    setAuthMode('LOGIN');
-    setAuthMsg(null);
-    checkAuth();
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } finally {
+      setCurrentUser(null);
+      setTab('SPK');
+      setAuthMode('LOGIN');
+      setAuthMsg(null);
+      checkAuth();
+    }
   }
 
   function openAssignSpk(item: SpkItem) {
@@ -670,6 +790,8 @@ export default function DashboardPage() {
     setFormTeknisiList(existingTeknisi);
     setFormStatus(item.status);
     setFormAction(item.action || '');
+    setFormFailureCategory(item.failure_category || '');
+    setFormRootCause(item.root_cause || '');
     setFormPart(item.sparepart_dipakai || '');
     setFormStart(item.start_perbaikan ? wibInput(item.start_perbaikan) : '');
     setFormEnd(item.selesai_perbaikan ? wibInput(item.selesai_perbaikan) : '');
@@ -696,6 +818,8 @@ export default function DashboardPage() {
         teknisi: formTeknisiList.join(', '),
         status: formStatus,
         action: formAction,
+        failure_category: formFailureCategory.trim() || null,
+        root_cause: formRootCause.trim() || null,
         sparepart_dipakai: formPart,
         version: editingSpk.version,
         alasan_koreksi: correctTimes ? reason : undefined,
@@ -716,22 +840,83 @@ export default function DashboardPage() {
     }
   }
 
+  async function runPmAction(action: () => Promise<void>) {
+    if (pmBusy.current) return;
+    pmBusy.current = true;
+    setPmSaving(true);
+    try {
+      await action();
+    } catch {
+      setBanner('Koneksi terputus. Periksa hasil dan daftar SPK sebelum mencoba kembali.');
+    } finally {
+      setReassignBusy(false);
+      setPmSaving(false);
+      pmBusy.current = false;
+    }
+  }
+
   async function handlePmCheck(item: PmItem, hasil: 'OK' | 'NG') {
-    const dayInfo = getPmDayInfo(item.date, pmDate);
+    const dayInfo = getPmDayInfo(item.date, new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date()));
     if (dayInfo.isUpcoming) {
-      const lanjutAwal = confirm(
-        `Task ${item.kode_task} dijadwalkan untuk ${dayInfo.dayLabel} (${dayInfo.formattedDate}). Yakin ingin dikerjakan sekarang?`
-      );
+      const lanjutAwal = await askPm({
+        title: 'Kerjakan lebih awal?', action: 'Lanjutkan',
+        description: item.kode_task + ' dijadwalkan ' + dayInfo.formattedDate + '. Hasil akan dicatat sekarang.',
+      });
       if (!lanjutAwal) return;
     }
     let finalHasil: 'OK' | 'NG' = hasil;
     let numericVal: number | undefined = undefined;
+    let measurementsPayload: Array<{ point_key: string; nilai_aktual: number | null; is_na: boolean; na_reason: string | null }> | undefined = undefined;
+    const pointDefs = Array.isArray(item.measurement_points) ? item.measurement_points : [];
 
-    if (item.is_predictive) {
+    if (pointDefs.length > 0) {
+      const taskDrafts = pmMeasurementDrafts[String(item.id_jadwal)] || {};
+      const list: Array<{ point_key: string; nilai_aktual: number | null; is_na: boolean; na_reason: string | null }> = [];
+      for (const pt of pointDefs) {
+        const d = taskDrafts[pt.point_key] || { value: '', is_na: false, na_reason: '' };
+        if (d.is_na) {
+          if (!pt.allow_na) {
+            setBanner('Titik ukur "' + pt.point_label + '" wajib diisi angka (tidak boleh N/A).');
+            return;
+          }
+          if (!d.na_reason.trim()) {
+            setBanner('Isi alasan N/A untuk titik ukur "' + pt.point_label + '" sebelum menyimpan.');
+            return;
+          }
+          list.push({ point_key: pt.point_key, nilai_aktual: null, is_na: true, na_reason: d.na_reason.trim() });
+          continue;
+        }
+        const rawVal = d.value.trim();
+        if (rawVal === '') {
+          if (pt.is_required) {
+            setBanner('Isi dulu angka untuk "' + pt.point_label + '" (' + pt.unit + ') atau tandai N/A beserta alasannya.');
+            return;
+          }
+          continue;
+        }
+        const parsed = Number(rawVal.replace(',', '.'));
+        if (!Number.isFinite(parsed)) {
+          setBanner('Nilai untuk "' + pt.point_label + '" harus berupa angka valid.');
+          return;
+        }
+        const ptEval = evaluatePdmValue(parsed, {
+          aturan_eval: pt.aturan_eval,
+          batas_min: pt.batas_min,
+          batas_warning: pt.batas_warning,
+          batas_max: pt.batas_max,
+          satuan_ukur: pt.unit,
+        });
+        if (ptEval === 'NG' && hasil === 'OK') {
+          finalHasil = 'NG';
+        }
+        list.push({ point_key: pt.point_key, nilai_aktual: parsed, is_na: false, na_reason: null });
+      }
+      measurementsPayload = list;
+    } else if (item.is_predictive) {
       const rawVal = (pmNumericValues[String(item.id_jadwal)] ?? '').trim();
-      const parsed = rawVal !== '' ? Number(rawVal) : NaN;
+      const parsed = rawVal !== '' ? Number(rawVal.replace(',', '.')) : NaN;
       if (!Number.isFinite(parsed)) {
-        alert(
+        setBanner(
           'Isi dulu Nilai Ukur Aktual (' + (item.parameter_ukur || 'Angka') + (item.satuan_ukur ? ' dalam ' + item.satuan_ukur : '') + ') pada kotak input sebelum menyimpan.'
         );
         return;
@@ -739,24 +924,19 @@ export default function DashboardPage() {
       numericVal = parsed;
       const autoEval = evaluatePdmValue(parsed, item);
       if (autoEval === 'NG' && hasil === 'OK') {
-        const lanjutNg = confirm(
-          'Nilai ' + parsed + (item.satuan_ukur ? ' ' + item.satuan_ukur : '') + ' melewati ambang batas standar (Status Otomatis: NG).\nSimpan sebagai temuan NG?'
-        );
-        if (!lanjutNg) return;
+        // The finding form below confirms escalation before submitting.
         finalHasil = 'NG';
       }
     }
 
-    const catatan =
-      finalHasil === 'NG'
-        ? prompt('Temuan NG pada ' + item.equipment + ' (' + item.kode_task + '):', 'Abnormal / perlu perbaikan')
-        : 'Normal / OK';
-    if (finalHasil === 'NG' && !catatan) return;
-
-    const buatSpk =
-      finalHasil === 'NG'
-        ? confirm('Terbitkan SPK Corrective tindak lanjut otomatis dari temuan NG ini?')
-        : false;
+    const finding = finalHasil === 'NG' ? await askPm({
+      title: 'Temuan NG · ' + item.equipment,
+      description: item.kode_task + (hasil === 'OK' ? ' · Nilai di luar batas. Hasil akan disimpan sebagai NG.' : ''),
+      action: 'Simpan NG', kind: 'finding',
+    }) : null;
+    if (finalHasil === 'NG' && !finding) return;
+    const catatan = finding?.comment ?? 'Normal / OK';
+    const buatSpk = finding?.escalate ?? false;
 
     const res = await fetch('/api/pm', {
       method: 'PATCH',
@@ -767,6 +947,7 @@ export default function DashboardPage() {
         comment: catatan,
         create_spk_ng: buatSpk,
         ...(numericVal !== undefined ? { nilai_aktual: numericVal } : {}),
+        ...(measurementsPayload !== undefined ? { measurements: measurementsPayload } : {}),
       }),
     });
     const d = await res.json();
@@ -776,25 +957,31 @@ export default function DashboardPage() {
         delete next[String(item.id_jadwal)];
         return next;
       });
-      const evalInfo = d.evalStatus ? ' [' + d.evalStatus + ']' : '';
+      setPmMeasurementDrafts((prev) => {
+        const next = { ...prev };
+        delete next[String(item.id_jadwal)];
+        return next;
+      });
+      const evalInfo = d.evalStatus ? ' [' + formatEvalLabel(d.evalStatus) + ']' : '';
       setBanner(
         d.escalatedNoSpk
           ? 'PM ' + item.kode_task + ' ditandai NG' + evalInfo + ' & SPK #' + d.escalatedNoSpk + ' otomatis terbit!'
           : 'Checklist ' + item.kode_task + ' disimpan (' + finalHasil + evalInfo + ').'
       );
-      loadPm();
+      await latestLoadPm.current();
       if (d.escalatedNoSpk) loadSpk();
     } else {
-      alert(d.error || 'Gagal menyimpan checklist PM');
+      setBanner(d.error || 'Gagal menyimpan checklist PM');
     }
   }
 
   async function handleReassignSinglePm(item: PmItem) {
-    const listNama = teknisiList.map((t) => t.nama_panggilan).join(', ');
-    const targetPic = prompt(
-      `Ganti PIC untuk ${item.equipment} (${item.kode_task}).\nPilihan teknisi: ${listNama}`,
-      item.responsible_party
-    );
+    const answer = await askPm({
+      title: 'Ganti PIC', description: item.equipment + ' · ' + item.kode_task, action: 'Simpan',
+      kind: 'pic', current: item.responsible_party || '',
+      people: teknisiList.map(t => t.nama_panggilan),
+    });
+    const targetPic = answer?.comment;
     if (!targetPic || targetPic === item.responsible_party) return;
 
     const valid = teknisiList.find((t) => t.nama_panggilan.toLowerCase() === targetPic.trim().toLowerCase());
@@ -817,20 +1004,17 @@ export default function DashboardPage() {
       setBanner(d.message);
       loadPm();
     } else {
-      alert(d.error || 'Gagal mengubah PIC');
+      setBanner(d.error || 'Gagal mengubah PIC');
     }
   }
 
   async function handleReassignEquipmentPm(e: React.FormEvent) {
     e.preventDefault();
     if (!reassignEquip || !reassignPic) return;
-    if (
-      !confirm(
-        `Ubah PIC seluruh tugas PM Open untuk mesin ${reassignEquip} (Master Task List & Jadwal PM) ke ${reassignPic}?`
-      )
-    ) {
-      return;
-    }
+    if (!(await askPm({
+      title: 'Ubah alokasi PIC?', action: 'Ubah PIC',
+      description: 'Master Task List dan semua jadwal terbuka untuk ' + reassignEquip + ' akan dialihkan ke ' + reassignPic + '.',
+    }))) return;
 
     setReassignBusy(true);
     const res = await fetch('/api/pm', {
@@ -849,7 +1033,7 @@ export default function DashboardPage() {
       setBanner(d.message);
       loadPm();
     } else {
-      alert(d.error || 'Gagal memperbarui PIC mesin');
+      setBanner(d.error || 'Gagal memperbarui PIC mesin');
     }
   }
 
@@ -860,7 +1044,7 @@ export default function DashboardPage() {
       setBanner(`Generator PM H-3 selesai: ${d.spk_pm_terbit} paket SPK PM diterbitkan untuk jadwal ${pmDate}.`);
       loadSpk();
     } else {
-      alert(d.error || 'Gagal generate SPK PM');
+      setBanner(d.error || 'Gagal generate SPK PM');
     }
   }
 
@@ -1495,6 +1679,60 @@ export default function DashboardPage() {
       if (proc.prRejected > 0) sparepartSubBadges.PR = proc.prRejected;
     }
   }
+  const shiftMetrics = activeBadge?.shift;
+  function openShiftNotification(week?: string) {
+    if (week) setShiftRequest({ week });
+    handleSelectSection('shift');
+  }
+  let shiftActionBadge = 0;
+  if (shiftMetrics && userRoleNorm !== 'TEKNISI' && userRoleNorm !== 'PURCHASING' && userRoleNorm !== 'VIEWER') {
+    if ((userRoleNorm === 'MGR_MAINTENANCE' || userRoleNorm === 'ADMIN') && shiftMetrics.waitingMgr > 0) {
+      shiftActionBadge += shiftMetrics.waitingMgr;
+      notificationItems.push({
+        id: 'shift-check-mgr',
+        title: 'Jadwal shift menunggu pemeriksaan Manager',
+        subtitle: 'Perlu diperiksa sebelum diteruskan ke Plant Manager',
+        count: shiftMetrics.waitingMgr,
+        tone: 'danger',
+        onClick: () => openShiftNotification(shiftMetrics.firstWeek.waitingMgr),
+      });
+    }
+    if (userRoleNorm === 'PLANT_MANAGER' && shiftMetrics.waitingPm > 0) {
+      shiftActionBadge += shiftMetrics.waitingPm;
+      notificationItems.push({
+        id: 'shift-approve-pm',
+        title: 'Jadwal shift menunggu persetujuan Plant Manager',
+        subtitle: 'Perlu persetujuan akhir jadwal mingguan',
+        count: shiftMetrics.waitingPm,
+        tone: 'danger',
+        onClick: () => openShiftNotification(shiftMetrics.firstWeek.waitingPm),
+      });
+    }
+    if (userRoleNorm === 'STAFF_SUPERVISOR') {
+      if (shiftMetrics.revision > 0) {
+        shiftActionBadge += shiftMetrics.revision;
+        notificationItems.push({
+          id: 'shift-revision',
+          title: 'Jadwal Shift perlu revisi',
+          subtitle: 'Periksa perubahan dan ajukan kembali jadwal',
+          count: shiftMetrics.revision,
+          tone: 'warn',
+          onClick: () => openShiftNotification(shiftMetrics.firstWeek.revision),
+        });
+      }
+      if (shiftMetrics.approvedPm > 0) {
+        shiftActionBadge += shiftMetrics.approvedPm;
+        notificationItems.push({
+          id: 'shift-ready-hrd',
+          title: 'Jadwal Shift siap diserahkan ke HRD',
+          subtitle: 'Sudah disetujui Plant Manager',
+          count: shiftMetrics.approvedPm,
+          tone: 'info',
+          onClick: () => openShiftNotification(shiftMetrics.firstWeek.approvedPm),
+        });
+      }
+    }
+  }
   const nativeBadge: SpkBadge | null = activeBadge
     ? {
         userId: activeBadge.userId,
@@ -1511,6 +1749,11 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <PmTrendModal kodeTask={trendKodeTask} onClose={() => setTrendKodeTask(null)} />
+      <UniversalQrScannerModal
+        open={globalQrOpen}
+        onClose={() => setGlobalQrOpen(false)}
+        onResolvedAction={handleUniversalQrAction}
+      />
       <NativePushBridge
         userId={currentUser.id_teknisi}
         badge={nativeBadge}
@@ -1525,13 +1768,18 @@ export default function DashboardPage() {
         activeSection={activeSection}
         analisisSubTab={analisisSubTab}
         sparepartSubTab={sparepartSubTab}
-        onSelectSparepartSubTab={(sub) => setSparepartSubTab(sub)}
+        mesinSubTab={mesinSubTab}
+        onSelectMesinSubTab={(sub) => setMesinSubTab(sub)}
+        onOpenQrScanner={() => setGlobalQrOpen(true)}
+        onQrAction={handleUniversalQrAction}
+        onSelectSparepartSubTab={(sub) => { if (canAccessSparepartSubTab(sub, currentUser.role_akses, Boolean(currentUser.is_system_admin))) setSparepartSubTab(sub); }}
         onSelectSection={handleSelectSection}
         userName={currentUser.nama_panggilan}
         userRole={currentUser.role_akses}
         userAvatarUrl={currentUser.avatar_url}
         badgeCount={spkActionBadge}
         sparepartBadgeCount={sparepartActionBadge}
+        shiftBadgeCount={shiftActionBadge}
         sparepartSubBadges={sparepartSubBadges}
         notifications={notificationItems}
         notifToast={null}
@@ -1556,12 +1804,29 @@ export default function DashboardPage() {
         {activeSection === 'beranda' && (
           <BerandaView
             userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
+            userNickname={currentUser.nama_panggilan}
             userRole={currentUser.role_akses}
+            isSystemAdmin={Boolean(currentUser.is_system_admin)}
             onNavigate={handleSelectSection}
             onJumpPmDate={(d) => {
               setPmDate(d);
               handleSelectSection('pm');
             }}
+            onNavigateSparepart={(sub) => {
+              if (canAccessSparepartSubTab(sub, currentUser.role_akses, Boolean(currentUser.is_system_admin))) {
+                setSparepartSubTab(sub);
+                handleSelectSection('sparepart');
+              }
+            }}
+            onOpenSpkFilter={(opts) => {
+              if (opts.scope) setSpkScope(opts.scope);
+              if (opts.status) setStatusFilter(opts.status);
+              handleSelectSection('spk');
+            }}
+            onOpenSpk={handleOpenSpkByNo}
+            onOpenQrScanner={() => setGlobalQrOpen(true)}
+            procurementCounts={proc || null}
+            shiftCounts={shiftMetrics || null}
           />
         )}
 
@@ -1585,7 +1850,7 @@ export default function DashboardPage() {
         )}
 
         {activeSection === 'shift' && (
-          <ShiftScheduleView currentUser={currentUser} />
+          <ShiftScheduleView currentUser={currentUser} notificationRequest={shiftRequest} />
         )}
 
         {activeSection === 'sparepart' && (
@@ -1599,7 +1864,24 @@ export default function DashboardPage() {
         )}
 
         {activeSection === 'mesin' && (
-          <DataMesinView onOpenSpk={handleOpenSpkByNo} canEditLifecycle={canAssignSpk} />
+          mesinSubTab === 'QR_LABELS' ? (
+            <QrLabelManagerView
+              userRole={currentUser.role_akses}
+              isSystemAdmin={Boolean(currentUser.is_system_admin)}
+            />
+          ) : mesinSubTab === 'HISTORY' ? (
+            <EquipmentDetailTabs
+              initialKode={selectedEquipmentKode}
+              userRole={currentUser.role_akses}
+              isSystemAdmin={Boolean(currentUser.is_system_admin)}
+              onOpenSpk={handleOpenSpkByNo}
+              onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
+              onOpenQrLabel={() => setMesinSubTab('QR_LABELS')}
+              onOpenQrScanner={() => setGlobalQrOpen(true)}
+            />
+          ) : (
+            <DataMesinView onOpenSpk={handleOpenSpkByNo} canEditLifecycle={canAssignSpk} />
+          )
         )}
 
         {activeSection === 'master' && (
@@ -1647,6 +1929,10 @@ export default function DashboardPage() {
             onAssignSpk={openAssignSpk}
             onEditSpk={openEditSpk}
             onDeleteSpk={(s) => setDeletingSpk(s)}
+            onOpenPurchasingTab={(sub) => {
+              setSparepartSubTab(sub);
+              handleSelectSection('sparepart');
+            }}
             spkNow={spkNow}
             formatWib={labelWib}
             getSpanMinutes={spanMinutes}
@@ -1661,7 +1947,11 @@ export default function DashboardPage() {
           />
         )}
         {activeSection === 'pm' && (
+          <>
+          {pmModal}
+          {pmError && <div role="alert" className="p-3 text-red-600">{pmError} <button type="button" onClick={() => void loadPm()}>Coba lagi</button></div>}
           <PmWorkspaceView
+            saving={pmSaving}
             pmDate={pmDate}
             onChangeDate={setPmDate}
             pmPic={pmPic}
@@ -1675,44 +1965,27 @@ export default function DashboardPage() {
             canExecute={canExecSpk}
             userNickname={currentUser.nama_panggilan}
             teknisiList={teknisiList}
-            onCheckPm={handlePmCheck}
-            onReassignSingle={handleReassignSinglePm}
-            onGeneratePmH3={triggerGeneratePmH3}
+            onCheckPm={(item, hasil) => runPmAction(() => handlePmCheck(item, hasil))}
+            onReassignSingle={item => runPmAction(() => handleReassignSinglePm(item))}
+            onGeneratePmH3={() => runPmAction(async () => {
+              if (await askPm({title:'Generate PM H-3?',description:'Terbitkan paket SPK PM untuk tanggal ' + pmDate + '?',action:'Terbitkan'})) await triggerGeneratePmH3();
+            })}
             getConditionVisual={getMachineConditionVisual}
             getDayInfo={getPmDayInfo}
             renderPredictive={(pm) => (
               <div className="mt-1.5 space-y-2">
-                {String(pm.status || '').toLowerCase() === 'open' ? (
-                  <PmNumericInput
-                    task={pm}
-                    value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
-                    onChange={(val) =>
-                      setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
-                    }
-                  />
-                ) : (
-                  pm.nilai_aktual !== null &&
-                  pm.nilai_aktual !== undefined && (
-                    <div className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                      <span>
-                        Aktual: {pm.nilai_aktual} {pm.satuan_aktual || pm.satuan_ukur || ''}
-                      </span>
-                      {pm.hasil_eval && (
-                        <span
-                          className={
-                            pm.hasil_eval === 'NG'
-                              ? 'text-red-600'
-                              : pm.hasil_eval === 'WARNING'
-                                ? 'text-amber-600'
-                                : 'text-emerald-600'
-                          }
-                        >
-                          ({pm.hasil_eval})
-                        </span>
-                      )}
-                    </div>
-                  )
-                )}
+                <PmNumericInput
+                  task={pm}
+                  readOnly={String(pm.status || '').toLowerCase() !== 'open'}
+                  value={pmNumericValues[String(pm.id_jadwal)] ?? ''}
+                  onChange={(val) =>
+                    setPmNumericValues((prev) => ({ ...prev, [String(pm.id_jadwal)]: val }))
+                  }
+                  drafts={pmMeasurementDrafts[String(pm.id_jadwal)]}
+                  onChangeDrafts={(nextDrafts) =>
+                    setPmMeasurementDrafts((prev) => ({ ...prev, [String(pm.id_jadwal)]: nextDrafts }))
+                  }
+                />
                 <div>
                   <button
                     type="button"
@@ -1728,7 +2001,7 @@ export default function DashboardPage() {
               isCmmsAdmin(currentUser.role_akses) ? (
                 <>
                   <form
-                    onSubmit={handleReassignEquipmentPm}
+                    onSubmit={e => { e.preventDefault(); void runPmAction(() => handleReassignEquipmentPm(e)); }}
                     className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5"
                   >
                     <p className="text-xs font-bold text-indigo-900">
@@ -1779,8 +2052,8 @@ export default function DashboardPage() {
 
                   <PmExcelImporter
                     onImported={(firstDate) => {
-                      if (firstDate) setPmDate(firstDate);
-                      loadPm();
+                      if (firstDate && firstDate !== pmDate) setPmDate(firstDate);
+                      else void loadPm();
                     }}
                     onBanner={(msg) => setBanner(msg)}
                   />
@@ -1788,6 +2061,7 @@ export default function DashboardPage() {
               ) : undefined
             }
           />
+          </>
         )}
 
         {activeSection === 'pengaturan' && (
@@ -1813,77 +2087,16 @@ export default function DashboardPage() {
         )}
       </AppShell>
 
-      {assigningSpk && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form
-            onSubmit={saveAssignSpk}
-            className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
-          >
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                {assigningSpk.teknisi ? 'Ubah Teknisi' : 'Tugaskan Teknisi'} — SPK #{assigningSpk.no_spk}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-600">
-                {assigningSpk.equipment} → {assigningSpk.sub_equipment}
-              </p>
-            </div>
-
-            <p className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
-              {assigningSpk.masalah}
-            </p>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-800">
-                Pilih Teknisi Pelaksana{' '}
-                <span className="font-normal text-slate-500">
-                  ({assignTeknisiList.length} dipilih — bisa lebih dari satu)
-                </span>
-              </label>
-              <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                {teknisiList.map((t) => {
-                  const selected = assignTeknisiList.includes(t.nama_panggilan);
-                  return (
-                    <button
-                      key={`asg-${t.nama_panggilan}`}
-                      type="button"
-                      onClick={() => toggleAssignTeknisi(t.nama_panggilan)}
-                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                        selected
-                          ? 'border-indigo-700 bg-indigo-600 text-white shadow-sm'
-                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {selected ? '✓ ' : '+ '}
-                      {t.nama_panggilan}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Status SPK tetap <strong>{assigningSpk.status}</strong> &amp; jam mulai perbaikan belum dicatat hingga teknisi mengeksekusi. Notifikasi HP langsung dikirim ke teknisi terpilih.
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={assignBusy}
-                onClick={() => setAssigningSpk(null)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={assignBusy}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {assignBusy ? 'Menyimpan...' : 'Simpan Penugasan'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <SpkAssignModal
+        open={Boolean(assigningSpk)}
+        spk={assigningSpk}
+        fallbackTeknisiList={teknisiList}
+        selectedNames={assignTeknisiList}
+        busy={assignBusy}
+        onToggleName={toggleAssignTeknisi}
+        onClose={() => setAssigningSpk(null)}
+        onSubmit={saveAssignSpk}
+      />
 
       {deletingSpk && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -2015,6 +2228,54 @@ export default function DashboardPage() {
                 className="mt-1 w-full rounded-lg border p-2 text-xs"
               />
             </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold">Kategori Kegagalan (Opsional)</label>
+                  <select
+                    value={formFailureCategory}
+                    onChange={(e) => setFormFailureCategory(e.target.value)}
+                    className="mt-1 w-full rounded-lg border bg-white p-2 text-xs"
+                  >
+                    <option value="">-- Pilih Kategori (Opsional) --</option>
+                    <option value="Mechanical / Bearing / Wear">Mechanical / Bearing / Wear</option>
+                    <option value="Electrical / Panel / Sensor">Electrical / Panel / Sensor</option>
+                    <option value="Control / PLC / HMI / Drive">Control / PLC / HMI / Drive</option>
+                    <option value="Pneumatic / Hydraulic">Pneumatic / Hydraulic</option>
+                    <option value="Heating / Cooling / Temperature">Heating / Cooling / Temperature</option>
+                    <option value="Lubrication / Leakage">Lubrication / Leakage</option>
+                    <option value="Alignment / Calibration / Tension">Alignment / Calibration / Tension</option>
+                    <option value="Utility / Power Supply">Utility / Power Supply</option>
+                    <option value="Operator / Process Setup">Operator / Process Setup</option>
+                    <option value="Lainnya">Lainnya</option>
+                    {formFailureCategory &&
+                      ![
+                        'Mechanical / Bearing / Wear',
+                        'Electrical / Panel / Sensor',
+                        'Control / PLC / HMI / Drive',
+                        'Pneumatic / Hydraulic',
+                        'Heating / Cooling / Temperature',
+                        'Lubrication / Leakage',
+                        'Alignment / Calibration / Tension',
+                        'Utility / Power Supply',
+                        'Operator / Process Setup',
+                        'Lainnya',
+                      ].includes(formFailureCategory) && (
+                        <option value={formFailureCategory}>{formFailureCategory}</option>
+                      )}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Root Cause Terstruktur (Opsional)</label>
+                  <input
+                    type="text"
+                    value={formRootCause}
+                    onChange={(e) => setFormRootCause(e.target.value)}
+                    placeholder="Contoh: Bearing aus karena pelumasan kurang"
+                    className="mt-1 w-full rounded-lg border p-2 text-xs"
+                  />
+                </div>
+              </div>
 
             <div>
               <label className="block text-xs font-semibold">Sparepart Diganti (Opsional)</label>

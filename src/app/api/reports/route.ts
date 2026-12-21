@@ -1,3 +1,5 @@
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
+import { isIncludedInAvailability } from '@/lib/assetLifecycle';
 import { downtimeMinutes } from '@/lib/spk-time';
 import { canViewAllCmms } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
@@ -38,6 +40,7 @@ export async function GET(req: NextRequest) {
     const today = getTodayWib();
 
     if (type === 'overview') {
+      await ensureAssetLifecycleColumns();
       const nowMs = Date.now();
       const from30Iso = new Date(productionDay(nowMs) - 29 * 86400000).toISOString();
 
@@ -58,6 +61,8 @@ export async function GET(req: NextRequest) {
             kode_equipment,
             MAX(UPPER(TRIM(equipment))) AS equipment_name,
             MAX(COALESCE(NULLIF(TRIM(grup_equipment), ''), 'LAINNYA')) AS grup_equipment,
+            MAX(COALESCE(NULLIF(TRIM(status_aset), ''), 'ACTIVE')) AS status_aset,
+            MAX(active_since)::text AS active_since,
             COUNT(*)::int AS sub_count
           FROM master_equipment_sub
           WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
@@ -206,10 +211,42 @@ export async function GET(req: NextRequest) {
           end: r.ready_at ? new Date(String(r.ready_at)).getTime() : null,
           active: Boolean(r.active),
         }));
-      const startedAtMs = trackingRows[0]?.started_at
-        ? new Date(String(trackingRows[0].started_at)).getTime()
+      const eligibleAvailRows = assetRows.filter((r) => isIncludedInAvailability(r.status_aset, false));
+      const eligibleAvailMachines = eligibleAvailRows
+        .map((r) => String(r.equipment_name || '').trim().toUpperCase())
+        .filter(Boolean);
+      const eligibleAvailSet = new Set(eligibleAvailMachines);
+      const overviewMachineSince: Record<string, number> = {};
+      for (const r of eligibleAvailRows) {
+        if (r.active_since) {
+          const ymd = String(r.active_since).slice(0, 10);
+          const ms = Date.parse(`${ymd}T08:00:00+07:00`);
+          if (Number.isFinite(ms)) {
+            overviewMachineSince[String(r.equipment_name || '').trim().toUpperCase()] = ms;
+          }
+        }
+      }
+      const overviewAvailEvents: Stop[] = availEventRows
+        .filter((r) => eligibleAvailSet.has(String(r.machine || '').trim().toUpperCase()))
+        .map((r) => ({
+          machine: String(r.machine || '').trim().toUpperCase(),
+          ticket: String(r.no_spk),
+          start: new Date(r.stop_at).getTime(),
+          end: r.ready_at ? new Date(r.ready_at).getTime() : null,
+          active: Boolean(r.active),
+        }));
+      const overviewStartedAtMs = trackingRows[0]?.started_at
+        ? new Date(trackingRows[0].started_at).getTime()
         : nowMs;
-      const availSummary = report(allMachineNames, availEvents, 30, nowMs, startedAtMs, 0);
+      const availSummary = report(
+        eligibleAvailMachines,
+        overviewAvailEvents,
+        30,
+        nowMs,
+        overviewStartedAtMs,
+        0,
+        overviewMachineSince
+      );
       const availabilityPct =
         typeof availSummary.percent === 'number' && Number.isFinite(availSummary.percent)
           ? Number(availSummary.percent.toFixed(1))
@@ -278,8 +315,12 @@ export async function GET(req: NextRequest) {
           },
           metrics: {
             availabilityPct,
-            mttrMinutes:
-              mttrRows[0]?.avg_mttr_min != null ? Number(mttrRows[0].avg_mttr_min) : null,
+            mttrMinutes: availSummary.mttrMs !== null ? Math.round(availSummary.mttrMs / 60000) : null,
+            mttrMs: availSummary.mttrMs,
+            mtbfMs: availSummary.mtbfMs,
+            mtbfHours: availSummary.mtbfMs !== null ? Number((availSummary.mtbfMs / 3600000).toFixed(1)) : null,
+            failureCount: availSummary.failureCount,
+            downMs: availSummary.down,
             closedSpk30d: Number(mttrRows[0]?.closed_count || 0),
           },
           spk: {
@@ -484,7 +525,7 @@ export async function GET(req: NextRequest) {
         `,
         sql`
           SELECT
-            j.id_jadwal, j.date, j.week_no, j.kode_equipment, j.equipment,
+            j.id_jadwal, j.date::text AS date, j.week_no, j.kode_equipment, j.equipment,
             j.sub_equipment, j.kode_task, j.maintenance_task, j.frequency,
             j.responsible_party, j.status, j.executed_at, j.executed_by,
             j.nilai_aktual, j.satuan_aktual, j.hasil_eval, j.durasi_menit,
@@ -511,7 +552,7 @@ export async function GET(req: NextRequest) {
         `,
         sql`
           SELECT
-            j.date, j.equipment, j.kode_task, j.nilai_aktual,
+            j.date::text AS date, j.equipment, j.kode_task, j.nilai_aktual,
             COALESCE(j.satuan_aktual, t.satuan_ukur, '') AS satuan,
             j.hasil_eval, t.parameter_ukur
           FROM jadwal_pm j

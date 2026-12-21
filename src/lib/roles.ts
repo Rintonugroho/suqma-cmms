@@ -137,7 +137,6 @@ export function canCreatePp(role?: string | null): boolean {
     r === 'PLANT_MANAGER' ||
     r === 'MGR_MAINTENANCE' ||
     r === 'STAFF_SUPERVISOR' ||
-    r === 'TEKNISI' ||
     r === 'ADMIN'
   );
 }
@@ -181,4 +180,42 @@ export function canRejectPurchaseOrder(role?: string | null, isSystemAdmin?: boo
   if (isSystemAdmin) return true;
   const r = normalizeRole(role);
   return r === 'PLANT_MANAGER' || r === 'ADMIN';
+}
+
+/** Akses melihat & mengakses Purchase Request (PP): semua peran kecuali Teknisi */
+export function canAccessPurchaseRequest(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (isSystemAdmin) return true;
+  return normalizeRole(role) !== 'TEKNISI';
+}
+
+/** Akses melihat & mengakses Proses Purchasing (Monitoring PO): semua peran kecuali Teknisi */
+export function canAccessPurchasingProcess(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (isSystemAdmin) return true;
+  return normalizeRole(role) !== 'TEKNISI';
+}
+
+/** Akses melihat & mengakses Stock Opname: semua peran kecuali Teknisi */
+export function canAccessStockOpname(role?: string | null, isSystemAdmin?: boolean): boolean {
+  if (isSystemAdmin) return true;
+  return normalizeRole(role) !== 'TEKNISI';
+}
+
+/** Akses per sub-tab pada modul Sparepart & Procurement */
+export function canAccessSparepartSubTab(
+  subTab: 'KATALOG' | 'TRANSAKSI' | 'PR' | 'PO' | 'PO_DOC' | 'OPNAME',
+  role?: string | null,
+  isSystemAdmin?: boolean
+): boolean {
+  switch (subTab) {
+    case 'PR':
+      return canAccessPurchaseRequest(role, isSystemAdmin);
+    case 'PO':
+      return canAccessPurchasingProcess(role, isSystemAdmin);
+    case 'PO_DOC':
+      return canAccessPurchaseOrder(role, isSystemAdmin);
+    case 'OPNAME':
+      return canAccessStockOpname(role, isSystemAdmin);
+    default:
+      return true;
+  }
 }

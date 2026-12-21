@@ -428,3 +428,58 @@ nav.fixed {
   cursor: grabbing !important;
 }
 /* === END SUQMA DRAGGABLE FAB DOCK === */
+
+
+/* SUQMA ENTERPRISE REDESIGN TOKENS */
+:root {
+  --suqma-bg: #f5f7fa;
+  --suqma-navy: #0f172a;
+  --suqma-brand: #0369a1;
+  --suqma-brand-hover: #075985;
+  --suqma-sidebar-active: #0284c7;
+}
+
+html[data-theme="dark"] .bg-\[\#F5F7FA\] {
+  background-color: #0b1220;
+}
+
+html[data-theme="dark"] .border-\[\#E2E8F0\] {
+  border-color: #25334a;
+}
+
+html[data-theme="dark"] .text-\[\#0F172A\] {
+  color: #f1f5f9;
+}
+
+html[data-theme="dark"] .text-\[\#475569\] {
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .text-\[\#64748B\] {
+  color: #94a3b8;
+}
+
+/* Pertahankan warna navy solid untuk sidebar & header mobile di light maupun dark mode */
+html[data-theme="dark"] .suqma-navy-surface {
+  background-color: #0f172a !important;
+  color: #f8fafc;
+}
+
+
+/* SUQMA BOLD & COMPACT TYPOGRAPHY TUNING */
+html,
+body {
+  letter-spacing: -0.012em;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: auto;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.025em;
+}
+
+.suqma-kpi-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}

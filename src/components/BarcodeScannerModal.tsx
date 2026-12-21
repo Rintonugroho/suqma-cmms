@@ -1,4 +1,5 @@
 'use client';
+import { armMediaPlayAbortGuard } from '@/lib/suppressMediaAbort';
 
 import { useLayoutEffect, useId, useRef, useState } from 'react';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
@@ -197,6 +198,10 @@ function ScanSession({
           Html5QrcodeSupportedFormats.CODABAR,
         ];
 
+        const hostEl = document.getElementById(regionId);
+        if (!hostEl || !hostEl.isConnected) return;
+        armMediaPlayAbortGuard(5000);
+
         const scanner = new Html5Qrcode(regionId, {
           formatsToSupport,
           verbose: false,
@@ -229,7 +234,11 @@ function ScanSession({
 
         running = true;
 
-        if (dead || done) return;
+        if (dead || done) {
+          armMediaPlayAbortGuard(3000);
+          await release();
+          return;
+        }
 
         scannerRef.current = scanner;
 
@@ -267,6 +276,7 @@ function ScanSession({
 
       } catch (err) {
 
+        armMediaPlayAbortGuard(3000);
         await release();
 
         if (dead || done) return;

@@ -93,7 +93,7 @@ export async function GET(
           `,
       sql`
         SELECT
-          j.id_jadwal, j.date, j.sub_equipment, j.kode_task, j.maintenance_task,
+          j.id_jadwal, j.date::text AS date, j.sub_equipment, j.kode_task, j.maintenance_task,
           j.frequency, j.responsible_party, j.status, j.executed_at, j.executed_by,
           j.nilai_aktual, j.satuan_aktual, j.hasil_eval
         FROM jadwal_pm j
@@ -106,7 +106,7 @@ export async function GET(
       isEligibleForPm(statusAset)
         ? sql`
             SELECT
-              id_jadwal, date, sub_equipment, kode_task, maintenance_task,
+              id_jadwal, date::text AS date, sub_equipment, kode_task, maintenance_task,
               frequency, responsible_party, kondisi_mesin, durasi_menit, status
             FROM jadwal_pm
             WHERE UPPER(TRIM(kode_equipment)) = ${kodeNorm}
