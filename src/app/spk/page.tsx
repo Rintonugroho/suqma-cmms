@@ -1,7 +1,7 @@
 'use client';
 
 import { shiftWib, wibInput, labelWib } from '@/lib/spk-time';
-import { useEffect, useMemo, useState, Suspense } from 'react';
+import { useEffect, useMemo, useState, Suspense , useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 
@@ -87,18 +87,32 @@ function SpkFormContent() {
     [equipRows, kodeEquip]
   );
 
+  const submittingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setResultMsg(null);
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `spk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const idempotencyKey = idempotencyKeyRef.current;
 
     const eqObj = uniqueEquipments.find((x) => x.kode === kodeEquip);
     const subObj = subEquipments.find((x) => x.kode_sub_equipment === kodeSub);
 
-    const res = await fetch('/api/spk', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const res = await fetch('/api/spk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          idempotency_key: idempotencyKey,
         departemen,
         shift,
         tanggal,
@@ -113,10 +127,9 @@ function SpkFormContent() {
       }),
     });
 
-    const data = await res.json();
-    setSubmitting(false);
-
-    if (res.ok && data.success) {
+      const data = await res.json();
+      if (res.ok && data.success) {
+        idempotencyKeyRef.current = null;
       const saved = data.spk || {};
       setResultMsg({
         type: 'ok',
@@ -138,6 +151,12 @@ function SpkFormContent() {
       setKodeSub('');
     } else {
       setResultMsg({ type: 'err', text: data.error || 'Gagal mengirim SPK.' });
+    }
+    } catch {
+      setResultMsg({ type: 'err', text: 'Koneksi bermasalah. Silakan coba kirim ulang.' });
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
   }
 

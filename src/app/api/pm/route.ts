@@ -551,7 +551,7 @@ export async function PATCH(req: NextRequest) {
                 UPDATE spk_corrective
                 SET masalah = ${masalahText}
                 WHERE ref_pm_key = ${refKey}
-                RETURNING no_spk, tanggal, jam_kejadian, FALSE AS is_new
+                RETURNING no_spk, tanggal, jam_kejadian, shift, FALSE AS is_new
               ),
               inserted_spk AS (
                 INSERT INTO spk_corrective (
@@ -560,7 +560,14 @@ export async function PATCH(req: NextRequest) {
                   kondisi_mesin_saat_lapor, masalah, teknisi, status, jenis_spk, ref_pm_key
                 )
                 SELECT
-                  nextval('spk_corrective_no_spk_seq')::int, NOW(), '6. Maintenance', '1', CURRENT_DATE, LOCALTIME(0),
+                  nextval('spk_corrective_no_spk_seq')::int, NOW(), '6. Maintenance',
+                  CASE
+                    WHEN EXTRACT(HOUR FROM (NOW() AT TIME ZONE 'Asia/Jakarta')) >= 8 AND EXTRACT(HOUR FROM (NOW() AT TIME ZONE 'Asia/Jakarta')) < 16 THEN '1'
+                    WHEN EXTRACT(HOUR FROM (NOW() AT TIME ZONE 'Asia/Jakarta')) >= 16 THEN '2'
+                    ELSE '3'
+                  END,
+                  (NOW() AT TIME ZONE 'Asia/Jakarta')::date,
+                  (NOW() AT TIME ZONE 'Asia/Jakarta')::time(0),
                   ${requesterText},
                   ${existing.grup_equipment}, ${existing.equipment}, ${existing.sub_equipment},
                   ${existing.kode_sub_equipment}, 'RUNNING ABNORMAL / MASIH JALAN',
@@ -568,7 +575,7 @@ export async function PATCH(req: NextRequest) {
                   ${user.nama_panggilan}, 'OPEN', 'CORRECTIVE', ${refKey}
                 WHERE NOT EXISTS (SELECT 1 FROM existing_spk)
                 ON CONFLICT (ref_pm_key) DO UPDATE SET masalah = EXCLUDED.masalah
-                RETURNING no_spk, tanggal, jam_kejadian, (xmax = 0) AS is_new
+                RETURNING no_spk, tanggal, jam_kejadian, shift, (xmax = 0) AS is_new
               )
               SELECT * FROM existing_spk
               UNION ALL
@@ -592,7 +599,7 @@ export async function PATCH(req: NextRequest) {
           tanggal: spkRow.tanggal,
           jam_kejadian: spkRow.jam_kejadian,
           departemen: '6. Maintenance',
-          shift: '1',
+          shift: String(spkRow.shift || '1'),
           requester: requesterText,
           equipment: pmRow?.equipment ?? existing.equipment,
           sub_equipment: pmRow?.sub_equipment ?? existing.sub_equipment,

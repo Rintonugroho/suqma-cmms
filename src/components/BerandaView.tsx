@@ -71,6 +71,7 @@ interface OverviewData {
     stopped: number;
     abnormal: number;
     total: number;
+    excluded?: number;
   };
   metrics?: {
     availabilityPct: number | null;
@@ -89,17 +90,26 @@ interface OverviewData {
     inProgress: number;
     pendingPart: number;
     unassignedOpen: number;
+    unassignedActive?: number;
+    myActive?: number;
     stoppedNow: number;
   };
   pm: {
     todayTotal: number;
     todayDone: number;
+    todayOnTime?: number;
     monthTotal?: number;
     monthDone?: number;
+    monthDue?: number;
+    monthOnTimeDue?: number;
+    completionRatePct?: number | null;
+    compliancePct?: number | null;
     nearestDate: string | null;
     agendaDate?: string | null;
   };
   activeIssues?: ActiveIssueRow[];
+  myActiveIssues?: ActiveIssueRow[];
+  unassignedActiveIssues?: ActiveIssueRow[];
   agendaPm?: AgendaPmRow[];
 }
 
@@ -361,15 +371,22 @@ export default function BerandaView({
     });
   }, [activeIssues]);
 
+  const serverMyActiveIssues = data?.myActiveIssues;
+  const serverUnassignedActiveIssues = data?.unassignedActiveIssues;
+  const pmData = data?.pm;
+
   const myTechTasks = useMemo(
-    () => prioritizedSpks.filter((s) => isAssignedToUser(s.teknisi, userName, userNickname)),
-    [prioritizedSpks, userName, userNickname]
+    () => (serverMyActiveIssues ? serverMyActiveIssues : prioritizedSpks.filter((s) => isAssignedToUser(s.teknisi, userName, userNickname))),
+    [serverMyActiveIssues, prioritizedSpks, userName, userNickname]
   );
 
   const unassignedTasks = useMemo(
-    () => prioritizedSpks.filter((s) => !String(s.teknisi || '').trim()),
-    [prioritizedSpks]
+    () => (serverUnassignedActiveIssues ? serverUnassignedActiveIssues : prioritizedSpks.filter((s) => !String(s.teknisi || '').trim())),
+    [serverUnassignedActiveIssues, prioritizedSpks]
   );
+
+  const myTechCount = data?.spk?.myActive ?? myTechTasks.length;
+  const unassignedCount = data?.spk?.unassignedActive ?? data?.spk?.unassignedOpen ?? unassignedTasks.length;
 
   const topStoppedIssue = useMemo(
     () =>
@@ -392,22 +409,29 @@ export default function BerandaView({
     (data?.spk?.open ?? 0) + (data?.spk?.inProgress ?? 0) + (data?.spk?.pendingPart ?? 0);
 
   const pmComplianceText = useMemo(() => {
-    const monthTotal = data?.pm?.monthTotal ?? 0;
-    const monthDone = data?.pm?.monthDone ?? 0;
+    if (typeof pmData?.compliancePct === "number") return formatPercent(pmData.compliancePct, lang, 1);
+    if (pmData && "compliancePct" in pmData) return "—";
+    const monthTotal = pmData?.monthTotal ?? 0;
+    const monthDone = pmData?.monthDone ?? 0;
     if (monthTotal > 0) return safeRatioPercent(monthDone, monthTotal, lang, 1, '—');
-    const todayTotal = data?.pm?.todayTotal ?? 0;
-    const todayDone = data?.pm?.todayDone ?? 0;
+    const todayTotal = pmData?.todayTotal ?? 0;
+    const todayDone = pmData?.todayDone ?? 0;
     if (todayTotal > 0) return safeRatioPercent(todayDone, todayTotal, lang, 1, '—');
     return '—';
-  }, [data?.pm, lang]);
+  }, [pmData, lang]);
 
   const pmSubtitle = useMemo(() => {
-    const agendaDate = data?.pm?.agendaDate || data?.pm?.nearestDate;
-    if (agendaDate) {
-      return `${tr('Jadwal berikutnya', 'Next schedule')} ${formatLocaleDate(agendaDate, lang)}`;
+    const compPct = pmData?.completionRatePct;
+    const dueCount = pmData?.monthDue ?? 0;
+    const agendaDate = pmData?.agendaDate || pmData?.nearestDate;
+    if (typeof compPct === "number") {
+      const compLabel = `${tr('Realisasi', 'Completion')} ${formatPercent(compPct, lang, 1)}`;
+      if (dueCount === 0) return `${compLabel} · ${tr('Belum jatuh tempo', 'No due tasks yet')}`;
+      return agendaDate ? `${compLabel} · ${tr('Jadwal', 'Next')} ${formatLocaleDate(agendaDate, lang)}` : compLabel;
     }
+    if (agendaDate) return `${tr('Jadwal berikutnya', 'Next schedule')} ${formatLocaleDate(agendaDate, lang)}`;
     return tr('Belum ada jadwal PM terdekat', 'No upcoming PM schedule');
-  }, [data?.pm, lang, tr]);
+  }, [pmData, lang, tr]);
 
   const agendaPmList = useMemo(() => (data?.agendaPm || []).slice(0, 5), [data?.agendaPm]);
 
@@ -559,7 +583,7 @@ export default function BerandaView({
                     : 'text-[#475569] hover:bg-slate-50'
                 }`}
               >
-                {tr('Tugas saya', 'My Tasks')} ({myTechTasks.length})
+                {tr('Tugas saya', 'My Tasks')} ({myTechCount})
               </button>
               <button
                 type="button"
@@ -570,7 +594,7 @@ export default function BerandaView({
                     : 'text-[#475569] hover:bg-slate-50'
                 }`}
               >
-                {tr('Tanpa PIC', 'Unassigned')} ({unassignedTasks.length})
+                {tr('Tanpa PIC', 'Unassigned')} ({unassignedCount})
               </button>
             </div>
 
@@ -594,7 +618,7 @@ export default function BerandaView({
               }
               return (
                 <div className="space-y-3">
-                  {list.slice(0, 8).map((wo) => {
+                  {list.slice(0, 6).map((wo) => {
                     const cond = normalizeConditionLabel(wo, tr);
                     const isPendingPart = wo.status.toUpperCase() === 'PENDING PART';
                     const isInProgress = wo.status.toUpperCase() === 'IN PROGRESS';

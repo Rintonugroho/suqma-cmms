@@ -58,8 +58,12 @@ interface ExcludedAssetRow {
 interface AvailabilityPayload {
   percent: number | null;
   down: number;
+  resolvedDownMs?: number;
+  activeDownMs?: number;
   availableMs: number;
   failureCount: number;
+  resolvedFailureCount?: number;
+  activeFailureCount?: number;
   mttrMs: number | null;
   mtbfMs: number | null;
   trend: TrendPoint[];
@@ -77,7 +81,10 @@ interface AvailabilityPayload {
     comparable: boolean;
     percent: number | null;
     down: number | null;
+    resolvedDownMs?: number | null;
+    activeDownMs?: number | null;
     failureCount: number | null;
+    resolvedFailureCount?: number | null;
     mttrMs: number | null;
     mtbfMs: number | null;
   };
@@ -1195,9 +1202,14 @@ export default function AnalisisMaintenance({
                     <p className="suqma-kpi-num mt-0.5 truncate text-[24px] font-black leading-tight text-[#0F172A] sm:text-[29px]">
                       {data ? formatDurationMs(data.down, lang, '0m') : '—'}
                     </p>
-                    <p className="text-[11.5px] font-medium text-[#64748B]">
+                    <p className="truncate text-[11.5px] font-medium text-[#64748B]">
                       {formatLocaleNumber(data?.failureCount ?? 0, lang)}{' '}
-                      {tr('kejadian', 'events')}
+                      {tr('kejadian fisik', 'physical events')}
+                      {(data?.activeDownMs ?? 0) > 0 && (
+                        <span className="ml-1 font-semibold text-amber-700">
+                          · {tr('Aktif', 'Active')} {formatDurationMs(data?.activeDownMs, lang, '0m')}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -1205,8 +1217,8 @@ export default function AnalisisMaintenance({
                 {/* CARD 3 — MTTR */}
                 <div
                   title={tr(
-                    'Mean Time To Repair = Total Downtime ÷ Jumlah Kejadian Breakdown pada periode terpilih.',
-                    'Mean Time To Repair = Total Downtime ÷ Breakdown Count.'
+                    'Mean Time To Repair = Downtime Kejadian Pulih ÷ Jumlah Kejadian Pulih (Active Downtime dipisahkan).',
+                    'Mean Time To Repair = Recovered Downtime ÷ Recovered Failures (Active Downtime excluded).'
                   )}
                   className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
                 >
@@ -1228,6 +1240,13 @@ export default function AnalisisMaintenance({
                     </div>
                     <p className="suqma-kpi-num mt-0.5 truncate text-[24px] font-black leading-tight text-[#0F172A] sm:text-[29px]">
                       {formatDurationMs(data?.mttrMs, lang, '—')}
+                    </p>
+                    <p className="truncate text-[11.5px] font-medium text-[#64748B]">
+                      {(data?.resolvedFailureCount ?? 0) > 0
+                        ? `${formatLocaleNumber(data?.resolvedFailureCount ?? 0, lang)} ${tr('kejadian pulih', 'recovered')}`
+                        : (data?.activeFailureCount ?? 0) > 0
+                          ? tr('Active downtime dipisahkan', 'Active downtime excluded')
+                          : tr('Hanya kejadian pulih', 'Recovered events only')}
                     </p>
                   </div>
                 </div>

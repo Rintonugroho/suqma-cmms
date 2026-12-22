@@ -3,6 +3,8 @@ import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { canViewAllCmms } from '@/lib/roles';
 import {
+  calculatePmCompliancePct,
+  calculatePmCompletionPct,
   diffDaysCalendar,
   getTodayWibYmd,
   isValidYmd,
@@ -121,6 +123,8 @@ export function parsePmAnalyticsFilters(q: URLSearchParams): PmAnalyticsFilterIn
     pdmEquipment: (q.get('pdmEquipment') || '').trim(),
     pdmSubEquipment: (q.get('pdmSubEquipment') || '').trim(),
     pdmPeriod,
+    pdmPage: Math.max(1, Number(q.get('pdmPage') || 1) || 1),
+    pdmPageSize: Math.min(500, Math.max(20, Number(q.get('pdmPageSize') || 100) || 100)),
   };
 }
 
@@ -297,6 +301,9 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
   const orderDir = f.sortDir === 'desc' ? 'DESC' : 'ASC';
 
   const pdmFromYmd = resolvePdmDateStart(f.pdmPeriod, toDate, fromDate);
+  const pdmPage = Math.max(1, f.pdmPage ?? 1);
+  const pdmPageSize = Math.min(500, Math.max(20, f.pdmPageSize ?? 100));
+  const pdmOffset = (pdmPage - 1) * pdmPageSize;
 
   const [
     summaryRes,
@@ -312,6 +319,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
     ngSpkRefsRes,
     pdmMetaRes,
     pdmReadingsRes,
+    pdmStatsRes,
     filterOptEquipRes,
     filterOptFreqRes,
     filterOptPicRes,
@@ -622,8 +630,56 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         AND (${f.pdmEquipment} = '' OR UPPER(TRIM(j.equipment)) = UPPER(${f.pdmEquipment}))
         AND (${f.pdmSubEquipment} = '' OR UPPER(TRIM(j.sub_equipment)) = UPPER(${f.pdmSubEquipment}))
         AND (${f.pdmParameter} = '' OR LOWER(TRIM(COALESCE(t.parameter_ukur, ''))) = LOWER(${f.pdmParameter}))
-      ORDER BY j.date ASC, j.executed_at ASC NULLS LAST, j.id_jadwal ASC
-      LIMIT 500
+      ORDER BY j.date DESC, j.executed_at DESC NULLS LAST, j.id_jadwal DESC
+      LIMIT ${pdmPageSize} OFFSET ${pdmOffset}
+    `,
+
+    // 13b. Full-period PdM summary KPIs & latest/previous values (untruncated)
+    sql`
+      WITH pdm_base AS (
+        SELECT
+          j.id_jadwal,
+          j.date::text AS date,
+          j.executed_at,
+          j.nilai_aktual::float AS nilai_aktual,
+          COALESCE(NULLIF(TRIM(j.satuan_aktual), ''), NULLIF(TRIM(t.satuan_ukur), ''), '') AS satuan,
+          UPPER(COALESCE(j.hasil_eval, 'NO_STANDARD')) AS eval_status,
+          t.batas_min::float AS batas_min,
+          t.batas_warning::float AS batas_warning,
+          t.batas_max::float AS batas_max,
+          COALESCE(t.aturan_eval, 'MAX_ONLY') AS aturan_eval
+        FROM jadwal_pm j
+        LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
+        WHERE j.nilai_aktual IS NOT NULL
+          AND j.date >= ${pdmFromYmd}::date
+          AND j.date <= ${toDate}::date
+          AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+          AND (${f.pdmEquipment} = '' OR UPPER(TRIM(j.equipment)) = UPPER(${f.pdmEquipment}))
+          AND (${f.pdmSubEquipment} = '' OR UPPER(TRIM(j.sub_equipment)) = UPPER(${f.pdmSubEquipment}))
+          AND (${f.pdmParameter} = '' OR LOWER(TRIM(COALESCE(t.parameter_ukur, ''))) = LOWER(${f.pdmParameter}))
+      ),
+      ranked AS (
+        SELECT *, ROW_NUMBER() OVER (ORDER BY date DESC, executed_at DESC NULLS LAST, id_jadwal DESC) AS rn
+        FROM pdm_base
+      ),
+      agg AS (
+        SELECT
+          COUNT(*)::int AS total_count,
+          AVG(nilai_aktual) AS avg_value,
+          MIN(nilai_aktual) AS min_value,
+          MAX(nilai_aktual) AS max_value,
+          COUNT(*) FILTER (WHERE eval_status IN ('NG', 'WARNING'))::int AS out_of_spec_count
+        FROM pdm_base
+      )
+      SELECT
+        a.total_count, a.avg_value, a.min_value, a.max_value, a.out_of_spec_count,
+        r1.nilai_aktual AS latest_value, r2.nilai_aktual AS prev_value,
+        r1.satuan AS latest_unit, r1.date AS latest_date,
+        r1.batas_min AS latest_batas_min, r1.batas_warning AS latest_batas_warning,
+        r1.batas_max AS latest_batas_max, r1.aturan_eval AS latest_aturan_eval
+      FROM agg a
+      LEFT JOIN ranked r1 ON r1.rn = 1
+      LEFT JOIN ranked r2 ON r2.rn = 2
     `,
 
     // 14-17. Filter option lists from master tables (fast, constant size)
@@ -670,13 +726,12 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
   const okCount = Number(sumRow.ok_count || 0);
   const unassignedOpen = Number(sumRow.unassigned_open || 0);
 
-  const completionRatePct = scheduled > 0 ? Number(((completed / scheduled) * 100).toFixed(1)) : null;
-  const compliancePct = dueCount > 0 ? Number(((completedOnTimeDue / dueCount) * 100).toFixed(1)) : null;
+  const completionRatePct = calculatePmCompletionPct(completed, scheduled);
+  const compliancePct = calculatePmCompliancePct(completedOnTimeDue, dueCount);
 
   const prevDueCount = Number(prevRow.due_count || 0);
   const prevCompletedOnTimeDue = Number(prevRow.completed_on_time_due || 0);
-  const prevCompliancePct =
-    prevDueCount > 0 ? Number(((prevCompletedOnTimeDue / prevDueCount) * 100).toFixed(1)) : null;
+  const prevCompliancePct = calculatePmCompliancePct(prevCompletedOnTimeDue, prevDueCount);
 
   // Nearest available schedule date when current filter range has 0 rows
   let nearestDate: string | null = null;
@@ -788,7 +843,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       ngCount: Number(r.ng_count || 0),
       pdmCount: Number(r.pdm_count || 0),
       estimatedManHours: Number(r.est_man_hours || 0),
-      compliancePct: due > 0 ? Number(((onTime / due) * 100).toFixed(1)) : null,
+      compliancePct: calculatePmCompliancePct(onTime, due),
     };
   });
 
@@ -804,7 +859,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       completedOnTime: onTime,
       overdue: Number(r.overdue || 0),
       estimatedManHours: Number(r.est_man_hours || 0),
-      compliancePct: due > 0 ? Number(((onTime / due) * 100).toFixed(1)) : null,
+      compliancePct: calculatePmCompliancePct(onTime, due),
     };
   });
 
@@ -898,7 +953,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
   });
 
   // Predictive KPI stats for current PdM filter
-  const pdmList = pdmReadingsRes.map((r) => ({
+  const pdmList = [...pdmReadingsRes].reverse().map((r) => ({
     id_jadwal: Number(r.id_jadwal),
     date: String(r.date || '').slice(0, 10),
     executed_at: r.executed_at ? new Date(r.executed_at).toISOString() : null,
@@ -919,26 +974,30 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
     comment: r.comment ? String(r.comment) : null,
   }));
 
-  const pdmValues = pdmList.map((x) => x.value).filter((v) => Number.isFinite(v));
-  const latestPdm = pdmList.length > 0 ? pdmList[pdmList.length - 1] : null;
-  const prevPdm = pdmList.length > 1 ? pdmList[pdmList.length - 2] : null;
+  const pdmStatsRow = pdmStatsRes[0] || {};
+  const toNumOrNull = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const pdmTotalCount = Number(pdmStatsRow.total_count || 0);
+  const latestPdmVal = toNumOrNull(pdmStatsRow.latest_value);
+  const prevPdmVal = toNumOrNull(pdmStatsRow.prev_value);
+  const avgPdmVal = toNumOrNull(pdmStatsRow.avg_value);
   const pdmSummary = {
-    count: pdmList.length,
-    latestValue: latestPdm ? latestPdm.value : null,
-    previousValue: prevPdm ? prevPdm.value : null,
-    delta: latestPdm && prevPdm ? Number((latestPdm.value - prevPdm.value).toFixed(2)) : null,
-    avgValue:
-      pdmValues.length > 0
-        ? Number((pdmValues.reduce((a, b) => a + b, 0) / pdmValues.length).toFixed(2))
-        : null,
-    minValue: pdmValues.length > 0 ? Math.min(...pdmValues) : null,
-    maxValue: pdmValues.length > 0 ? Math.max(...pdmValues) : null,
-    unit: latestPdm?.unit || '',
-    lastDate: latestPdm?.date || null,
-    batas_min: latestPdm?.batas_min ?? null,
-    batas_warning: latestPdm?.batas_warning ?? null,
-    batas_max: latestPdm?.batas_max ?? null,
-    aturan_eval: latestPdm?.aturan_eval ?? null,
+    count: pdmTotalCount,
+    latestValue: latestPdmVal,
+    previousValue: prevPdmVal,
+    delta: latestPdmVal !== null && prevPdmVal !== null ? Number((latestPdmVal - prevPdmVal).toFixed(2)) : null,
+    avgValue: avgPdmVal !== null ? Number(avgPdmVal.toFixed(2)) : null,
+    minValue: toNumOrNull(pdmStatsRow.min_value),
+    maxValue: toNumOrNull(pdmStatsRow.max_value),
+    unit: String(pdmStatsRow.latest_unit || ''),
+    lastDate: pdmStatsRow.latest_date ? String(pdmStatsRow.latest_date).slice(0, 10) : null,
+    batas_min: toNumOrNull(pdmStatsRow.latest_batas_min),
+    batas_warning: toNumOrNull(pdmStatsRow.latest_batas_warning),
+    batas_max: toNumOrNull(pdmStatsRow.latest_batas_max),
+    aturan_eval: pdmStatsRow.latest_aturan_eval ? String(pdmStatsRow.latest_aturan_eval) : null,
   };
 
   // Dynamic deterministic Maintenance Insights (max 5)
@@ -969,7 +1028,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       action: 'NG',
     });
   }
-  const outOfSpecPdm = pdmList.filter((p) => p.evalStatus === 'NG' || p.evalStatus === 'WARNING').length;
+  const outOfSpecPdm = Number(pdmStatsRow.out_of_spec_count || 0);
   if (outOfSpecPdm > 0) {
     insights.push({
       id: 'pdm-alert',
@@ -1099,6 +1158,12 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         })),
         summary: pdmSummary,
         readings: pdmList,
+        pagination: {
+          page: pdmPage,
+          pageSize: pdmPageSize,
+          totalRows: pdmTotalCount,
+          totalPages: Math.max(1, Math.ceil(pdmTotalCount / pdmPageSize)),
+        },
       },
       insights: insights.slice(0, 5),
       nearestDate,
@@ -1115,7 +1180,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             completed: Number(g.completed_tasks || 0),
             outstanding: Number(g.outstanding_tasks || 0),
             overdue: Number(g.overdue_tasks || 0),
-            compliancePct: due > 0 ? Number(((onTime / due) * 100).toFixed(1)) : null,
+            compliancePct: calculatePmCompliancePct(onTime, due),
           };
         }),
         rows: detailRows.map((r) => ({
