@@ -530,6 +530,10 @@ export default function SparepartModule({
   const [prSpkDropdownOpen, setPrSpkDropdownOpen] = useState(false);
   const [selectedPrSpkInfo, setSelectedPrSpkInfo] = useState<SpkOption | null>(null);
 
+  const [txMonthFilter, setTxMonthFilter] = useState('ALL');
+  const [txMachineFilter, setTxMachineFilter] = useState('ALL');
+  const [txMonthOptions, setTxMonthOptions] = useState<string[]>([]);
+
   // 3. PR state
   const [prList, setPrList] = useState<PrRow[]>([]);
   const [prCounts, setPrCounts] = useState<Record<string, number>>({});
@@ -547,6 +551,9 @@ export default function SparepartModule({
   const debouncedPrQuery = useDebouncedValue(prQuery, 300);
   const [prPage, setPrPage] = useState(1);
   const [prTotalPages, setPrTotalPages] = useState(1);
+  const [prMonthFilter, setPrMonthFilter] = useState('ALL');
+  const [prPriorityFilter, setPrPriorityFilter] = useState('ALL');
+  const [prMonthOptions, setPrMonthOptions] = useState<string[]>([]);
   const [showNewPr, setShowNewPr] = useState(false);
   const [prHeader, setPrHeader] = useState({
     no_spk: '',
@@ -573,6 +580,7 @@ export default function SparepartModule({
   const debouncedPoQuery = useDebouncedValue(poQuery, 300);
   const [poPage, setPoPage] = useState(1);
   const [poTotalPages, setPoTotalPages] = useState(1);
+  const [poPriorityFilter, setPoPriorityFilter] = useState('ALL');
   const [poExporting, setPoExporting] = useState(false);
 
   async function handleExportPoExcel() {
@@ -583,6 +591,7 @@ export default function SparepartModule({
       const qs = new URLSearchParams({
         status: effectiveStatus || 'ALL',
         ...(poQuery.trim() ? { q: poQuery.trim() } : {}),
+        ...(poPriorityFilter !== 'ALL' ? { urgency: poPriorityFilter } : {}),
       });
       const res = await fetch(`/api/sparepart/po/export?${qs.toString()}`, { cache: 'no-store' });
       if (!res.ok) {
@@ -654,6 +663,9 @@ export default function SparepartModule({
     remark: '',
   });
 
+  const [poEtaException, setPoEtaException] = useState(false);
+  const [poEtaExceptionReason, setPoEtaExceptionReason] = useState('');
+
   const loadParts = useCallback(async (withMeta = false) => {
     setPartsLoading(true);
     try {
@@ -703,17 +715,20 @@ export default function SparepartModule({
         limit: '30',
         type: txFilterType,
         ...(debouncedTxQuery.trim() ? { q: debouncedTxQuery.trim() } : {}),
+        ...(txMonthFilter !== 'ALL' ? { month: txMonthFilter } : {}),
+        ...(txMachineFilter !== 'ALL' ? { equipment: txMachineFilter } : {}),
       });
       const res = await fetch(`/api/sparepart/transactions?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
       if (res.ok) {
         setTxList(d.data || []);
         setTxTotalPages(d.pagination?.totalPages ?? 1);
+        if (Array.isArray(d.months)) setTxMonthOptions(d.months);
       }
     } finally {
       setTxLoading(false);
     }
-  }, [txPage, txFilterType, debouncedTxQuery]);
+  }, [txPage, txFilterType, debouncedTxQuery, txMonthFilter, txMachineFilter]);
 
   const loadPr = useCallback(async () => {
     setPrLoading(true);
@@ -723,6 +738,8 @@ export default function SparepartModule({
         limit: '40',
         status: prFilterStatus,
         ...(debouncedPrQuery.trim() ? { q: debouncedPrQuery.trim() } : {}),
+        ...(prMonthFilter !== 'ALL' ? { month: prMonthFilter } : {}),
+        ...(prPriorityFilter !== 'ALL' ? { urgency: prPriorityFilter } : {}),
       });
       const res = await fetch(`/api/sparepart/pr?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -730,11 +747,12 @@ export default function SparepartModule({
         setPrList(d.data || []);
         setPrCounts(d.counts || {});
         setPrTotalPages(d.pagination?.totalPages ?? 1);
+        if (Array.isArray(d.months)) setPrMonthOptions(d.months);
       }
     } finally {
       setPrLoading(false);
     }
-  }, [prPage, prFilterStatus, debouncedPrQuery]);
+  }, [prPage, prFilterStatus, debouncedPrQuery, prMonthFilter, prPriorityFilter]);
 
   const loadPo = useCallback(async () => {
     setPoLoading(true);
@@ -744,6 +762,7 @@ export default function SparepartModule({
         limit: '40',
         status: poFilterStatus,
         ...(debouncedPoQuery.trim() ? { q: debouncedPoQuery.trim() } : {}),
+        ...(poPriorityFilter !== 'ALL' ? { urgency: poPriorityFilter } : {}),
       });
       const res = await fetch(`/api/sparepart/po?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -755,7 +774,7 @@ export default function SparepartModule({
     } finally {
       setPoLoading(false);
     }
-  }, [poPage, poFilterStatus, debouncedPoQuery]);
+  }, [poPage, poFilterStatus, debouncedPoQuery, poPriorityFilter]);
 
   const loadOpname = useCallback(async () => {
     setOpLoading(true);
@@ -1982,6 +2001,10 @@ export default function SparepartModule({
     txSubmittingRef.current = true;
     setBusy(true);
     setNotice(null);
+    let savedMsg = '';
+    let prevPoKey = '';
+    let prevPpKey = '';
+    let hadMonitoring = false;
     try {
       const res = await fetch('/api/sparepart/transactions', {
         method: 'POST',
@@ -2005,21 +2028,18 @@ export default function SparepartModule({
         setNotice({ type: 'err', text: d.error || 'Gagal menyimpan transaksi.' });
         return;
       }
+      // Transaksi sudah pasti tersimpan di server: segera kunci agar tidak dikirim ulang
       txRequestIdRef.current = null;
       txDraftKeyRef.current = '';
-      setNotice({ type: 'ok', text: d.message || 'Transaksi berhasil dicatat.' });
-      const prevPoKey = txLinkedPo?.po_no?.trim() || txForm.po_no.trim() || '';
-      const prevPpKey = txLinkedPo?.pp_no?.trim() || txForm.pp_no.trim() || '';
-      const hadMonitoring = Boolean(txForm.id_monitoring);
+      savedMsg = String(d.message || 'Transaksi berhasil dicatat.');
+      prevPoKey = txLinkedPo?.po_no?.trim() || txForm.po_no.trim() || '';
+      prevPpKey = txLinkedPo?.pp_no?.trim() || txForm.pp_no.trim() || '';
+      hadMonitoring = Boolean(txForm.id_monitoring);
+      setNotice({ type: 'ok', text: savedMsg });
       setTxLinkedPo(null);
       setTxPoLookupNote('');
       setTxPoCandidates([]);
       resetNonPo();
-      if (hadMonitoring && (prevPoKey || prevPpKey)) {
-        void refreshPoGroupItems(prevPoKey, prevPpKey);
-      } else {
-        setTxPoGroupItems([]);
-      }
       setTxForm((prev) => ({
         ...prev,
         item_id: '',
@@ -2039,16 +2059,35 @@ export default function SparepartModule({
       }));
       setSelectedTxPartStock(null);
       setTxPartUsages([]);
-      await Promise.all([
-        loadTransactions(),
-        loadParts(false),
-        ...(hadMonitoring ? [loadPo()] : []),
-      ]);
     } catch {
       setNotice({
         type: 'err',
         text: 'Koneksi terputus sebelum konfirmasi diterima. Tekan Simpan lagi untuk mengulang dengan aman (ID transaksi tetap sama agar tidak dobel).',
       });
+      txSubmittingRef.current = false;
+      setBusy(false);
+      return;
+    }
+
+    // Fase refresh dipisahkan dari fase simpan agar kegagalan refresh tidak memicu pesan gagal / kirim ulang
+    try {
+      const refreshTasks: Array<Promise<unknown>> = [
+        loadTransactions(),
+        loadParts(false),
+        ...(hadMonitoring ? [loadPo()] : []),
+      ];
+      if (hadMonitoring && (prevPoKey || prevPpKey)) {
+        refreshTasks.push(refreshPoGroupItems(prevPoKey, prevPpKey));
+      } else {
+        setTxPoGroupItems([]);
+      }
+      const results = await Promise.allSettled(refreshTasks);
+      if (results.some((r) => r.status === 'rejected') && savedMsg) {
+        setNotice({
+          type: 'ok',
+          text: `${savedMsg} (Catatan: gagal memuat ulang daftar terbaru — jangan kirim ulang transaksi, cukup segarkan tampilan.)`,
+        });
+      }
     } finally {
       txSubmittingRef.current = false;
       setBusy(false);
@@ -2128,6 +2167,8 @@ export default function SparepartModule({
 
   function openEditPo(po: PoRow) {
     setEditingPo(po);
+    setPoEtaException(false);
+    setPoEtaExceptionReason('');
     setPoEditForm({
       supplier: po.supplier || '',
       po_no: po.po_no || '',
@@ -2142,6 +2183,14 @@ export default function SparepartModule({
   async function handleSavePo(e: React.FormEvent) {
     e.preventDefault();
     if (!editingPo) return;
+    const etaBeforePo = Boolean(poEditForm.po_date && poEditForm.eta_date && poEditForm.eta_date < poEditForm.po_date);
+    if (etaBeforePo && (!poEtaException || poEtaExceptionReason.trim().length < 5)) {
+      setNotice({
+        type: 'err',
+        text: 'ETA kedatangan tidak boleh mendahului Tanggal PO. Centang pengecualian dan isi alasan minimal 5 karakter jika diperlukan.',
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -2152,6 +2201,8 @@ export default function SparepartModule({
           id_monitoring: editingPo.id_monitoring,
           version: editingPo.version,
           ...poEditForm,
+          allow_earlier_eta: etaBeforePo ? poEtaException : false,
+          earlier_eta_reason: etaBeforePo ? poEtaExceptionReason.trim() : '',
         }),
       });
       const d = await res.json();
@@ -2431,6 +2482,17 @@ export default function SparepartModule({
             setTxFilterType(t);
             setTxPage(1);
           }}
+          txMonthFilter={txMonthFilter}
+          onChangeMonthFilter={(m) => {
+            setTxMonthFilter(m);
+            setTxPage(1);
+          }}
+          txMachineFilter={txMachineFilter}
+          onChangeMachineFilter={(eq) => {
+            setTxMachineFilter(eq);
+            setTxPage(1);
+          }}
+          txMonthOptions={txMonthOptions}
           page={txPage}
           totalPages={txTotalPages}
           onPageChange={setTxPage}
@@ -2495,6 +2557,17 @@ export default function SparepartModule({
             setPrFilterStatus(st);
             setPrPage(1);
           }}
+          prMonthFilter={prMonthFilter}
+          onChangeMonthFilter={(m) => {
+            setPrMonthFilter(m);
+            setPrPage(1);
+          }}
+          prPriorityFilter={prPriorityFilter}
+          onChangePriorityFilter={(p) => {
+            setPrPriorityFilter(p);
+            setPrPage(1);
+          }}
+          prMonthOptions={prMonthOptions}
           page={prPage}
           totalPages={prTotalPages}
           onPageChange={setPrPage}
@@ -2530,6 +2603,11 @@ export default function SparepartModule({
           poFilterStatus={poFilterStatus}
           onChangeFilterStatus={(st) => {
             setPoFilterStatus(st);
+            setPoPage(1);
+          }}
+          poPriorityFilter={poPriorityFilter}
+          onChangePriorityFilter={(p) => {
+            setPoPriorityFilter(p);
             setPoPage(1);
           }}
           page={poPage}
@@ -4503,6 +4581,28 @@ export default function SparepartModule({
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                 />
               </div>
+              {poEditForm.po_date && poEditForm.eta_date && poEditForm.eta_date < poEditForm.po_date && (
+                <div className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                  <p className="font-bold">ETA lebih awal dari Tanggal PO.</p>
+                  <label className="mt-1.5 flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={poEtaException}
+                      onChange={(e) => setPoEtaException(e.target.checked)}
+                      className="rounded border-amber-400"
+                    />
+                    <span>Gunakan pengecualian terdokumentasi (alasan wajib dicatat)</span>
+                  </label>
+                  {poEtaException && (
+                    <input
+                      value={poEtaExceptionReason}
+                      onChange={(e) => setPoEtaExceptionReason(e.target.value)}
+                      placeholder="Contoh: Barang dikirim darurat mendahului terbitnya nomor PO"
+                      className="mt-1.5 w-full rounded border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                    />
+                  )}
+                </div>
+              )}
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700">PIC Purchasing</label>
                 <input

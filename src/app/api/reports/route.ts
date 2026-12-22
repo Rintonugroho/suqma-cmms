@@ -511,7 +511,7 @@ export async function GET(req: NextRequest) {
             COUNT(*) FILTER (WHERE j.date <= ${today}::date)::int AS due_count,
             COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND j.date <= ${today}::date AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date))::int AS completed_on_time_due,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) = 'open')::int AS open_count,
-            COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) = 'NG' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG')::int AS ng_count,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) LIKE '%NG%' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG')::int AS ng_count,
             COUNT(*) FILTER (WHERE j.nilai_aktual IS NOT NULL)::int AS predictive_filled,
             COUNT(*) FILTER (WHERE UPPER(COALESCE(j.hasil_eval, '')) = 'NORMAL')::int AS eval_normal,
             COUNT(*) FILTER (WHERE UPPER(COALESCE(j.hasil_eval, '')) = 'WARNING')::int AS eval_warning,
@@ -530,6 +530,7 @@ export async function GET(req: NextRequest) {
               ${status} = 'ALL'
               OR (${status} = 'OPEN' AND LOWER(COALESCE(j.status, 'open')) = 'open')
               OR (${status} = 'DONE' AND LOWER(COALESCE(j.status, 'open')) <> 'open')
+              OR (${status} = 'NG' AND (UPPER(COALESCE(j.status, '')) LIKE '%NG%' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG'))
               OR UPPER(COALESCE(j.status, '')) = ${status}
             )
         `,
@@ -555,6 +556,7 @@ export async function GET(req: NextRequest) {
               ${status} = 'ALL'
               OR (${status} = 'OPEN' AND LOWER(COALESCE(j.status, 'open')) = 'open')
               OR (${status} = 'DONE' AND LOWER(COALESCE(j.status, 'open')) <> 'open')
+              OR (${status} = 'NG' AND (UPPER(COALESCE(j.status, '')) LIKE '%NG%' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG'))
               OR UPPER(COALESCE(j.status, '')) = ${status}
             )
           ORDER BY j.date ASC, j.kode_equipment ASC, j.kode_task ASC

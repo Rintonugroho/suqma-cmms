@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
           COUNT(*)::int AS total,
           COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) <> 'open')::int AS done,
           COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) = 'open')::int AS open_count,
-          COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) LIKE 'NG%')::int AS ng_count,
+          COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) LIKE '%NG%' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG')::int AS ng_count,
           ARRAY_AGG(DISTINCT COALESCE(NULLIF(TRIM(j.kode_equipment), ''), LEFT(COALESCE(j.equipment, 'PM'), 12))) AS equip_codes
         FROM jadwal_pm j
         WHERE j.date >= ${monthStart}::date

@@ -96,8 +96,11 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 60)));
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
+    const rawMonth = (searchParams.get('month') || 'ALL').trim();
+    const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
+    const urgency = (searchParams.get('urgency') || 'ALL').trim().toUpperCase();
 
-    const [rows, countRows, statusCounts] = await Promise.all([
+    const [rows, countRows, statusCounts, monthRows] = await Promise.all([
       sql`
         SELECT
           pr.id_pp, pr.pp_no, pr.line_no, pr.pp_date, pr.no_spk,
@@ -118,6 +121,8 @@ export async function GET(req: NextRequest) {
         LEFT JOIN purchase_orders_monitoring m ON m.pp_id = pr.id_pp
         WHERE (${effectiveStatus} = 'ALL' OR pr.approval_status = ${effectiveStatus})
           AND (${noSpk}::int IS NULL OR pr.no_spk = ${noSpk})
+          AND (${month}::text IS NULL OR TO_CHAR(pr.pp_date, 'YYYY-MM') = ${month}::text)
+          AND (${urgency} = 'ALL' OR UPPER(COALESCE(pr.urgency, 'Normal')) = ${urgency})
           AND (
             ${qPattern}::text IS NULL
             OR pr.pp_no ILIKE ${qPattern}
@@ -145,6 +150,8 @@ export async function GET(req: NextRequest) {
         FROM purchase_requests pr
         WHERE (${effectiveStatus} = 'ALL' OR pr.approval_status = ${effectiveStatus})
           AND (${noSpk}::int IS NULL OR pr.no_spk = ${noSpk})
+          AND (${month}::text IS NULL OR TO_CHAR(pr.pp_date, 'YYYY-MM') = ${month}::text)
+          AND (${urgency} = 'ALL' OR UPPER(COALESCE(pr.urgency, 'Normal')) = ${urgency})
           AND (
             ${qPattern}::text IS NULL
             OR pr.pp_no ILIKE ${qPattern}
@@ -164,12 +171,20 @@ export async function GET(req: NextRequest) {
           COUNT(*) FILTER (WHERE approval_status = 'REJECTED')::int AS rejected
         FROM purchase_requests
       `,
+      sql`
+        SELECT DISTINCT TO_CHAR(pp_date, 'YYYY-MM') AS ym
+        FROM purchase_requests
+        WHERE pp_date IS NOT NULL
+        ORDER BY ym DESC
+        LIMIT 36
+      `,
     ]);
 
     const total = Number(countRows[0]?.total ?? 0);
     return NextResponse.json({
       data: rows,
       counts: statusCounts[0] || {},
+      months: monthRows.map((r) => String(r.ym)).filter(Boolean),
       pagination: {
         page,
         limit,

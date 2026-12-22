@@ -28,6 +28,11 @@ export interface PurchaseRequestViewProps {
   onChangeQuery: (q: string) => void;
   prFilterStatus: string;
   onChangeFilterStatus: (st: string) => void;
+  prMonthFilter?: string;
+  onChangeMonthFilter?: (m: string) => void;
+  prPriorityFilter?: string;
+  onChangePriorityFilter?: (p: string) => void;
+  prMonthOptions?: string[];
   page: number;
   totalPages: number;
   onPageChange: (p: number) => void;
@@ -170,6 +175,11 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
     onChangeQuery,
     prFilterStatus,
     onChangeFilterStatus,
+    prMonthFilter,
+    onChangeMonthFilter,
+    prPriorityFilter,
+    onChangePriorityFilter,
+    prMonthOptions,
     page,
     totalPages,
     onPageChange,
@@ -182,8 +192,12 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
     onExecutePrAction,
   } = props;
 
-  const [monthFilter, setMonthFilter] = useState('ALL');
-  const [priorityFilter, setPriorityFilter] = useState('ALL');
+  const [localMonthFilter, setLocalMonthFilter] = useState('ALL');
+  const [localPriorityFilter, setLocalPriorityFilter] = useState('ALL');
+  const monthFilter = prMonthFilter ?? localMonthFilter;
+  const setMonthFilter = onChangeMonthFilter ?? setLocalMonthFilter;
+  const priorityFilter = prPriorityFilter ?? localPriorityFilter;
+  const setPriorityFilter = onChangePriorityFilter ?? setLocalPriorityFilter;
   const [collapsedDocs, setCollapsedDocs] = useState<Record<string, boolean>>({});
   const [mobileDetailPpNo, setMobileDetailPpNo] = useState<string | null>(null);
   const [expandedMobileItemId, setExpandedMobileItemId] = useState<number | null>(null);
@@ -249,13 +263,13 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
   const [rejectReason, setRejectReason] = useState('');
 
   const monthOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of prList) {
-      const ym = String(r.pp_date || '').slice(0, 7);
+    const set = new Set<string>(prMonthOptions || []);
+    for (const row of prList) {
+      const ym = String(row.pp_date || '').slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [prList]);
+  }, [prList, prMonthOptions]);
 
   const prGroups = useMemo(() => {
     const map = new Map<string, PrRow[]>();

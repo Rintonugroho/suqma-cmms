@@ -224,6 +224,7 @@ export async function GET(req: NextRequest) {
             ${status} = 'ALL'
             OR (${status} = 'OPEN' AND LOWER(COALESCE(status, 'open')) = 'open')
             OR (${status} = 'DONE' AND LOWER(COALESCE(status, 'open')) <> 'open')
+            OR (${status} = 'NG' AND (UPPER(COALESCE(status, '')) LIKE '%NG%' OR UPPER(COALESCE(hasil_eval, '')) = 'NG'))
             OR UPPER(COALESCE(status, '')) = ${status}
           )
         ORDER BY date ASC, kode_equipment ASC, kode_task ASC
@@ -247,10 +248,19 @@ export async function GET(req: NextRequest) {
         { header: 'Nilai Aktual', key: 'nilai_aktual', width: 14 },
         { header: 'Satuan', key: 'satuan_aktual', width: 12 },
         { header: 'Evaluasi', key: 'hasil_eval', width: 14 },
+        { header: 'Klasifikasi', key: 'klasifikasi', width: 14 },
       ];
-      rows.forEach((r) =>
-        ws.addRow({ ...r, date: fmtDate(r.date), executed_at: fmtDateTimeWib(r.executed_at) })
-      );
+      rows.forEach((r) => {
+        const stUpper = String(r.status || 'Open').trim().toUpperCase();
+        const evUpper = String(r.hasil_eval || '').trim().toUpperCase();
+        const klasifikasi = stUpper.includes('NG') || evUpper === 'NG' ? 'NG' : stUpper === 'OPEN' ? 'Open' : 'OK';
+        ws.addRow({
+          ...r,
+          date: fmtDate(r.date),
+          executed_at: fmtDateTimeWib(r.executed_at),
+          klasifikasi,
+        });
+      });
     } else if (type === 'availability') {
       const days = [1, 7, 30].includes(Number(q.get('days'))) ? Number(q.get('days')) : 7;
       const shift = [0, 1, 2, 3].includes(Number(q.get('shift'))) ? Number(q.get('shift')) : 0;
