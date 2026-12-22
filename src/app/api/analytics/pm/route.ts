@@ -3,6 +3,8 @@ import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { canViewAllCmms } from '@/lib/roles';
 import {
+  calculatePmCompliancePct,
+  calculatePmCompletionPct,
   diffDaysCalendar,
   getTodayWibYmd,
   isValidYmd,
@@ -670,13 +672,12 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
   const okCount = Number(sumRow.ok_count || 0);
   const unassignedOpen = Number(sumRow.unassigned_open || 0);
 
-  const completionRatePct = scheduled > 0 ? Number(((completed / scheduled) * 100).toFixed(1)) : null;
-  const compliancePct = dueCount > 0 ? Number(((completedOnTimeDue / dueCount) * 100).toFixed(1)) : null;
+  const completionRatePct = calculatePmCompletionPct(completed, scheduled);
+  const compliancePct = calculatePmCompliancePct(completedOnTimeDue, dueCount);
 
   const prevDueCount = Number(prevRow.due_count || 0);
   const prevCompletedOnTimeDue = Number(prevRow.completed_on_time_due || 0);
-  const prevCompliancePct =
-    prevDueCount > 0 ? Number(((prevCompletedOnTimeDue / prevDueCount) * 100).toFixed(1)) : null;
+  const prevCompliancePct = calculatePmCompliancePct(prevCompletedOnTimeDue, prevDueCount);
 
   // Nearest available schedule date when current filter range has 0 rows
   let nearestDate: string | null = null;
@@ -788,7 +789,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       ngCount: Number(r.ng_count || 0),
       pdmCount: Number(r.pdm_count || 0),
       estimatedManHours: Number(r.est_man_hours || 0),
-      compliancePct: due > 0 ? Number(((onTime / due) * 100).toFixed(1)) : null,
+      compliancePct: calculatePmCompliancePct(onTime, due),
     };
   });
 
@@ -804,7 +805,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       completedOnTime: onTime,
       overdue: Number(r.overdue || 0),
       estimatedManHours: Number(r.est_man_hours || 0),
-      compliancePct: due > 0 ? Number(((onTime / due) * 100).toFixed(1)) : null,
+      compliancePct: calculatePmCompliancePct(onTime, due),
     };
   });
 
@@ -1115,7 +1116,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             completed: Number(g.completed_tasks || 0),
             outstanding: Number(g.outstanding_tasks || 0),
             overdue: Number(g.overdue_tasks || 0),
-            compliancePct: due > 0 ? Number(((onTime / due) * 100).toFixed(1)) : null,
+            compliancePct: calculatePmCompliancePct(onTime, due),
           };
         }),
         rows: detailRows.map((r) => ({

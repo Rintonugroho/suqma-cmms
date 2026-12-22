@@ -158,3 +158,29 @@ export function safeExcelText(val: unknown): string {
   if (/^[=+\-@\t\r]/.test(s)) return `'${s}`;
   return s;
 }
+
+/** PM Completion (%) = tugas selesai / total tugas terjadwal × 100 */
+export function calculatePmCompletionPct(completed: number, scheduled: number): number | null {
+  if (!Number.isFinite(scheduled) || scheduled <= 0) return null;
+  const safeDone = Number.isFinite(completed) ? Math.max(0, completed) : 0;
+  return Number(((safeDone / scheduled) * 100).toFixed(1));
+}
+
+/** PM Compliance (%) = tugas jatuh tempo yang selesai tepat waktu / total tugas jatuh tempo × 100 */
+export function calculatePmCompliancePct(completedOnTimeDue: number, dueCount: number): number | null {
+  if (!Number.isFinite(dueCount) || dueCount <= 0) return null;
+  const safeOnTime = Number.isFinite(completedOnTimeDue) ? Math.max(0, completedOnTimeDue) : 0;
+  return Number(((safeOnTime / dueCount) * 100).toFixed(1));
+}
+
+export function computePmKpiRates(input: {
+  scheduled: number;
+  completed: number;
+  dueCount: number;
+  completedOnTimeDue: number;
+}): { completionRatePct: number | null; compliancePct: number | null } {
+  return {
+    completionRatePct: calculatePmCompletionPct(input.completed, input.scheduled),
+    compliancePct: calculatePmCompliancePct(input.completedOnTimeDue, input.dueCount),
+  };
+}
