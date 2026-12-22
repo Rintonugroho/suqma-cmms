@@ -117,18 +117,21 @@ export async function GET(
           : Promise.resolve([]),
         sql`
           SELECT
-            id_spk, no_spk, sub_equipment, kondisi, masalah, status,
-            stop_at, ready_at,
-            CASE
-              WHEN stop_at IS NOT NULL AND ready_at IS NOT NULL AND ready_at >= stop_at
-                THEN EXTRACT(EPOCH FROM (ready_at - stop_at)) / 60.0
-              ELSE NULL
-            END AS downtime_min
+            id_spk, no_spk, sub_equipment,
+            kondisi_mesin_saat_lapor AS kondisi,
+            masalah, status, stop_at, ready_at
           FROM spk_corrective
           WHERE UPPER(TRIM(equipment)) = UPPER(${eqName})
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
-          ORDER BY id_spk DESC
-          LIMIT 200
+            AND (
+              (stop_at IS NOT NULL AND stop_at <= NOW() AND (ready_at IS NULL OR ready_at >= NOW() - INTERVAL '90 days'))
+              OR (
+                stop_at IS NULL
+                AND COALESCE(timestamp_input, (tanggal::timestamp AT TIME ZONE 'Asia/Jakarta')) >= NOW() - INTERVAL '90 days'
+                AND COALESCE(timestamp_input, (tanggal::timestamp AT TIME ZONE 'Asia/Jakarta')) <= NOW()
+              )
+            )
+          ORDER BY COALESCE(stop_at, timestamp_input) DESC NULLS LAST, id_spk DESC
         `.catch(() => []),
         sql`
           SELECT
@@ -153,28 +156,59 @@ export async function GET(
         ),
       ]);
 
-    const closedWithDowntime = spkMetricRows.filter(
-      (r) => typeof r.downtime_min === 'number' && Number.isFinite(r.downtime_min) && r.downtime_min >= 0
-    );
-    const totalDowntimeMin = closedWithDowntime.reduce(
-      (sum, r) => sum + Number(r.downtime_min || 0),
-      0
-    );
-    const breakdownRows = spkMetricRows.filter((r) => {
-      const kd = String(r.kondisi || '').toUpperCase();
-      return kd.includes('STOP') || kd.includes('BREAKDOWN') || r.stop_at != null;
-    });
-    const breakdownFrequency = breakdownRows.length;
-    const mttrMinutes =
-      closedWithDowntime.length > 0 ? totalDowntimeMin / closedWithDowntime.length : null;
+    // Periode observasi konsisten 90 hari (24 jam/hari), potong & gabungkan interval tumpang tindih
+    const observationDays = 90;
+    const nowMs = Date.now();
+    const windowStartMs = nowMs - observationDays * 24 * 60 * 60 * 1000;
+    const observationHours = observationDays * 24;
 
-    // MTBF & Availability berbasis periode observasi 90 hari (24 jam/hari) jika ada data breakdown
-    const observationHours = 90 * 24;
+    const rawIntervals: Array<{ start: number; end: number; recovered: boolean }> = [];
+    let breakdownWithoutStopCount = 0;
+    for (const r of spkMetricRows) {
+      const startMs = r.stop_at ? Date.parse(String(r.stop_at)) : Number.NaN;
+      if (Number.isFinite(startMs)) {
+        if (startMs > nowMs) continue;
+        const rawEndMs = r.ready_at ? Date.parse(String(r.ready_at)) : Number.NaN;
+        const ongoing = !Number.isFinite(rawEndMs) || rawEndMs > nowMs;
+        const endMs = ongoing ? nowMs : rawEndMs;
+        if (endMs <= startMs) continue;
+        const clampedStart = Math.max(startMs, windowStartMs);
+        const clampedEnd = Math.min(endMs, nowMs);
+        if (clampedEnd > clampedStart) {
+          rawIntervals.push({ start: clampedStart, end: clampedEnd, recovered: !ongoing });
+        }
+      } else {
+        const kd = String(r.kondisi || '').toUpperCase();
+        if (kd.includes('STOP') || kd.includes('BREAKDOWN')) breakdownWithoutStopCount += 1;
+      }
+    }
+
+    rawIntervals.sort((a, b) => a.start - b.start);
+    const mergedEpisodes: Array<{ start: number; end: number; recovered: boolean }> = [];
+    for (const iv of rawIntervals) {
+      const prev = mergedEpisodes[mergedEpisodes.length - 1];
+      if (!prev || iv.start > prev.end) {
+        mergedEpisodes.push({ ...iv });
+      } else {
+        if (iv.end > prev.end) prev.end = iv.end;
+        if (!iv.recovered) prev.recovered = false;
+      }
+    }
+
+    const totalDowntimeMs = mergedEpisodes.reduce((sum, ep) => sum + (ep.end - ep.start), 0);
+    const resolvedEpisodes = mergedEpisodes.filter((ep) => ep.recovered);
+    const resolvedDowntimeMs = resolvedEpisodes.reduce((sum, ep) => sum + (ep.end - ep.start), 0);
+    const activeDowntimeMs = Math.max(0, totalDowntimeMs - resolvedDowntimeMs);
+
+    const totalDowntimeMin = totalDowntimeMs / 60000;
+    const breakdownFrequency = mergedEpisodes.length + breakdownWithoutStopCount;
+    const mttrMinutes =
+      resolvedEpisodes.length > 0 ? resolvedDowntimeMs / 60000 / resolvedEpisodes.length : null;
     const downtimeHours = totalDowntimeMin / 60;
-    const availabilityPct =
-      spkMetricRows.length > 0
-        ? Math.max(0, Math.min(100, ((observationHours - downtimeHours) / observationHours) * 100))
-        : null;
+    const availabilityPct = Math.max(
+      0,
+      Math.min(100, ((observationHours - downtimeHours) / observationHours) * 100)
+    );
     const mtbfHours =
       breakdownFrequency > 0
         ? Math.max(0, (observationHours - downtimeHours) / breakdownFrequency)
@@ -203,10 +237,16 @@ export async function GET(
         analytics: {
           totalSpk: spkMetricRows.length,
           breakdownFrequency,
+          observationDays,
+          observationWindow: {
+            from: new Date(windowStartMs).toISOString(),
+            to: new Date(nowMs).toISOString(),
+          },
           totalDowntimeMin: Math.round(totalDowntimeMin),
+          activeDowntimeMin: Math.round(activeDowntimeMs / 60000),
           mttrMinutes: mttrMinutes !== null ? Math.round(mttrMinutes) : null,
           mtbfHours: mtbfHours !== null ? Number(mtbfHours.toFixed(1)) : null,
-          availabilityPct: availabilityPct !== null ? Number(availabilityPct.toFixed(1)) : null,
+          availabilityPct: Number(availabilityPct.toFixed(1)),
           repeatedFailures,
           maintenanceCostAvailable: false,
         },

@@ -372,61 +372,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let scheduleId: number;
-
-    if (!existing) {
-      const ins = await sql`
-        INSERT INTO shift_schedules (
-          doc_no, week_start, week_end, status, notes,
-          created_by, updated_by,
-          submitted_by, submitted_at,
-          checked_by, checked_at,
-          approved_by, approved_at
-        )
-        VALUES (
-          ${docNo}, ${weekStart}::date, ${weekEnd}::date, ${nextStatus}, ${notes},
-          ${actorName}, ${actorName},
-          ${submittedBy}, ${setSubmittedNow ? new Date().toISOString() : null}::timestamptz,
-          ${checkedBy}, ${setCheckedNow ? new Date().toISOString() : null}::timestamptz,
-          ${approvedBy}, ${setApprovedNow ? new Date().toISOString() : null}::timestamptz
-        )
-        RETURNING id
-      `;
-      scheduleId = Number(ins[0].id);
-    } else {
-      scheduleId = Number(existing.id);
-      if (mode === 'SUBMIT') {
-        await sql`
-          UPDATE shift_schedules
-          SET
-            status = ${nextStatus},
-            notes = ${notes},
-            updated_by = ${actorName},
-            updated_at = NOW(),
-            submitted_by = ${submittedBy},
-            submitted_at = NOW(),
-            checked_by = ${setCheckedNow ? checkedBy : null},
-            checked_at = ${setCheckedNow ? new Date().toISOString() : null}::timestamptz,
-            approved_by = ${setApprovedNow ? approvedBy : null},
-            approved_at = ${setApprovedNow ? new Date().toISOString() : null}::timestamptz,
-            rejected_by = NULL,
-            rejected_at = NULL,
-            rejection_note = NULL
-          WHERE id = ${scheduleId}
-        `;
-      } else {
-        await sql`
-          UPDATE shift_schedules
-          SET
-            notes = ${notes},
-            updated_by = ${actorName},
-            updated_at = NOW()
-          WHERE id = ${scheduleId}
-        `;
-      }
-    }
-
-    // Simpan seluruh sel dengan batch UNNEST (atomic upsert)
+    // Satu transaksi atomik (CTE tunggal): simpan header jadwal, status persetujuan, dan seluruh detail roster sekaligus
     const idArr = normalizedItems.map((i) => i.id_teknisi);
     const dateArr = normalizedItems.map((i) => i.work_date);
     const codeArr = normalizedItems.map((i) => i.shift_code);
@@ -435,40 +381,187 @@ export async function POST(req: NextRequest) {
     const otEndArr = normalizedItems.map((i) => i.ot_end);
     const otReasonArr = normalizedItems.map((i) => i.ot_reason);
     const noteArr = normalizedItems.map((i) => i.note);
+    const submittedAtIso = setSubmittedNow ? new Date().toISOString() : null;
+    const checkedAtIso = setCheckedNow ? new Date().toISOString() : null;
+    const approvedAtIso = setApprovedNow ? new Date().toISOString() : null;
 
-    await sql`
-      INSERT INTO shift_schedule_items (
-        schedule_id, id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note
-      )
-      SELECT
-        ${scheduleId},
-        v.id_teknisi,
-        v.work_date::date,
-        v.shift_code,
-        v.ot_hours,
-        v.ot_start,
-        v.ot_end,
-        v.ot_reason,
-        v.note
-      FROM unnest(
-        ${idArr}::int[],
-        ${dateArr}::text[],
-        ${codeArr}::text[],
-        ${otHrsArr}::numeric[],
-        ${otStartArr}::text[],
-        ${otEndArr}::text[],
-        ${otReasonArr}::text[],
-        ${noteArr}::text[]
-      ) AS v(id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note)
-      ON CONFLICT (schedule_id, id_teknisi, work_date)
-      DO UPDATE SET
-        shift_code = EXCLUDED.shift_code,
-        ot_hours = EXCLUDED.ot_hours,
-        ot_start = EXCLUDED.ot_start,
-        ot_end = EXCLUDED.ot_end,
-        ot_reason = EXCLUDED.ot_reason,
-        note = EXCLUDED.note
-    `;
+    const savedRows = !existing
+      ? await sql`
+          WITH hdr AS (
+            INSERT INTO shift_schedules (
+              doc_no, week_start, week_end, status, notes,
+              created_by, updated_by,
+              submitted_by, submitted_at,
+              checked_by, checked_at,
+              approved_by, approved_at
+            )
+            VALUES (
+              ${docNo}, ${weekStart}::date, ${weekEnd}::date, ${nextStatus}, ${notes},
+              ${actorName}, ${actorName},
+              ${submittedBy}, ${submittedAtIso}::timestamptz,
+              ${checkedBy}, ${checkedAtIso}::timestamptz,
+              ${approvedBy}, ${approvedAtIso}::timestamptz
+            )
+            RETURNING id, doc_no, status
+          ),
+          upserted_items AS (
+            INSERT INTO shift_schedule_items (
+              schedule_id, id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note
+            )
+            SELECT
+              hdr.id,
+              v.id_teknisi,
+              v.work_date::date,
+              v.shift_code,
+              v.ot_hours,
+              v.ot_start,
+              v.ot_end,
+              v.ot_reason,
+              v.note
+            FROM hdr
+            CROSS JOIN unnest(
+              ${idArr}::int[],
+              ${dateArr}::text[],
+              ${codeArr}::text[],
+              ${otHrsArr}::numeric[],
+              ${otStartArr}::text[],
+              ${otEndArr}::text[],
+              ${otReasonArr}::text[],
+              ${noteArr}::text[]
+            ) AS v(id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note)
+            ON CONFLICT (schedule_id, id_teknisi, work_date)
+            DO UPDATE SET
+              shift_code = EXCLUDED.shift_code,
+              ot_hours = EXCLUDED.ot_hours,
+              ot_start = EXCLUDED.ot_start,
+              ot_end = EXCLUDED.ot_end,
+              ot_reason = EXCLUDED.ot_reason,
+              note = EXCLUDED.note
+            RETURNING 1
+          )
+          SELECT hdr.id, hdr.doc_no, hdr.status, (SELECT COUNT(*)::int FROM upserted_items) AS item_count
+          FROM hdr
+        `
+      : mode === 'SUBMIT'
+        ? await sql`
+            WITH hdr AS (
+              UPDATE shift_schedules
+              SET
+                status = ${nextStatus},
+                notes = ${notes},
+                updated_by = ${actorName},
+                updated_at = NOW(),
+                submitted_by = ${submittedBy},
+                submitted_at = NOW(),
+                checked_by = ${setCheckedNow ? checkedBy : null},
+                checked_at = ${checkedAtIso}::timestamptz,
+                approved_by = ${setApprovedNow ? approvedBy : null},
+                approved_at = ${approvedAtIso}::timestamptz,
+                rejected_by = NULL,
+                rejected_at = NULL,
+                rejection_note = NULL
+              WHERE id = ${Number(existing.id)}
+                AND status NOT IN ('APPROVED_PLANT_MGR', 'SUBMITTED_HRD')
+              RETURNING id, doc_no, status
+            ),
+            upserted_items AS (
+              INSERT INTO shift_schedule_items (
+                schedule_id, id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note
+              )
+              SELECT
+                hdr.id,
+                v.id_teknisi,
+                v.work_date::date,
+                v.shift_code,
+                v.ot_hours,
+                v.ot_start,
+                v.ot_end,
+                v.ot_reason,
+                v.note
+              FROM hdr
+              CROSS JOIN unnest(
+                ${idArr}::int[],
+                ${dateArr}::text[],
+                ${codeArr}::text[],
+                ${otHrsArr}::numeric[],
+                ${otStartArr}::text[],
+                ${otEndArr}::text[],
+                ${otReasonArr}::text[],
+                ${noteArr}::text[]
+              ) AS v(id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note)
+              ON CONFLICT (schedule_id, id_teknisi, work_date)
+              DO UPDATE SET
+                shift_code = EXCLUDED.shift_code,
+                ot_hours = EXCLUDED.ot_hours,
+                ot_start = EXCLUDED.ot_start,
+                ot_end = EXCLUDED.ot_end,
+                ot_reason = EXCLUDED.ot_reason,
+                note = EXCLUDED.note
+              RETURNING 1
+            )
+            SELECT hdr.id, hdr.doc_no, hdr.status, (SELECT COUNT(*)::int FROM upserted_items) AS item_count
+            FROM hdr
+          `
+        : await sql`
+            WITH hdr AS (
+              UPDATE shift_schedules
+              SET
+                notes = ${notes},
+                updated_by = ${actorName},
+                updated_at = NOW()
+              WHERE id = ${Number(existing.id)}
+                AND status NOT IN ('APPROVED_PLANT_MGR', 'SUBMITTED_HRD')
+              RETURNING id, doc_no, status
+            ),
+            upserted_items AS (
+              INSERT INTO shift_schedule_items (
+                schedule_id, id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note
+              )
+              SELECT
+                hdr.id,
+                v.id_teknisi,
+                v.work_date::date,
+                v.shift_code,
+                v.ot_hours,
+                v.ot_start,
+                v.ot_end,
+                v.ot_reason,
+                v.note
+              FROM hdr
+              CROSS JOIN unnest(
+                ${idArr}::int[],
+                ${dateArr}::text[],
+                ${codeArr}::text[],
+                ${otHrsArr}::numeric[],
+                ${otStartArr}::text[],
+                ${otEndArr}::text[],
+                ${otReasonArr}::text[],
+                ${noteArr}::text[]
+              ) AS v(id_teknisi, work_date, shift_code, ot_hours, ot_start, ot_end, ot_reason, note)
+              ON CONFLICT (schedule_id, id_teknisi, work_date)
+              DO UPDATE SET
+                shift_code = EXCLUDED.shift_code,
+                ot_hours = EXCLUDED.ot_hours,
+                ot_start = EXCLUDED.ot_start,
+                ot_end = EXCLUDED.ot_end,
+                ot_reason = EXCLUDED.ot_reason,
+                note = EXCLUDED.note
+              RETURNING 1
+            )
+            SELECT hdr.id, hdr.doc_no, hdr.status, (SELECT COUNT(*)::int FROM upserted_items) AS item_count
+            FROM hdr
+          `;
+
+    if (!savedRows[0]) {
+      return NextResponse.json(
+        {
+          error:
+            'Jadwal minggu ini sudah berubah status menjadi Disetujui / Diserahkan HRD saat Anda menyimpan. Muat ulang halaman sebelum melakukan perubahan.',
+        },
+        { status: 409 }
+      );
+    }
+    const scheduleId = Number(savedRows[0].id);
 
     const msg =
       mode === 'SUBMIT'
@@ -481,6 +574,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, schedule_id: scheduleId, doc_no: docNo, status: nextStatus, message: msg });
   } catch (error: unknown) {
+    const pgCode = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
+    if (pgCode === '23505') {
+      return NextResponse.json(
+        { error: 'Jadwal untuk minggu ini baru saja dibuat oleh pengguna lain. Muat ulang halaman lalu coba lagi.' },
+        { status: 409 }
+      );
+    }
     const message = error instanceof Error ? error.message : 'Gagal menyimpan jadwal shift';
     return NextResponse.json({ error: message }, { status: 500 });
   }
@@ -521,7 +621,7 @@ export async function PATCH(req: NextRequest) {
       if (cur.status !== 'MENUNGGU_CHECK_MGR') {
         return NextResponse.json({ error: 'Status jadwal tidak berada di tahap pemeriksaan Manager.' }, { status: 409 });
       }
-      await sql`
+      const upd = await sql`
         UPDATE shift_schedules
         SET status = 'MENUNGGU_APPROVE_PM',
             checked_by = ${actor},
@@ -529,7 +629,12 @@ export async function PATCH(req: NextRequest) {
             updated_by = ${actor},
             updated_at = NOW()
         WHERE id = ${id}
+          AND status = 'MENUNGGU_CHECK_MGR'
+        RETURNING id
       `;
+      if (!upd[0]) {
+        return NextResponse.json({ error: 'Status jadwal telah berubah oleh pengguna lain. Muat ulang halaman.' }, { status: 409 });
+      }
       return NextResponse.json({
         success: true,
         message: `Jadwal ${cur.doc_no} telah diperiksa (Checked by Manager Maintenance) dan diteruskan ke Plant Manager.`,
@@ -543,7 +648,7 @@ export async function PATCH(req: NextRequest) {
       if (cur.status !== 'MENUNGGU_APPROVE_PM' && cur.status !== 'MENUNGGU_CHECK_MGR') {
         return NextResponse.json({ error: 'Status jadwal belum diajukan untuk persetujuan.' }, { status: 409 });
       }
-      await sql`
+      const upd = await sql`
         UPDATE shift_schedules
         SET status = 'APPROVED_PLANT_MGR',
             checked_by = COALESCE(checked_by, ${actor}),
@@ -553,7 +658,12 @@ export async function PATCH(req: NextRequest) {
             updated_by = ${actor},
             updated_at = NOW()
         WHERE id = ${id}
+          AND status IN ('MENUNGGU_APPROVE_PM', 'MENUNGGU_CHECK_MGR')
+        RETURNING id
       `;
+      if (!upd[0]) {
+        return NextResponse.json({ error: 'Status jadwal telah berubah oleh pengguna lain. Muat ulang halaman.' }, { status: 409 });
+      }
       return NextResponse.json({
         success: true,
         message: `Jadwal ${cur.doc_no} disetujui Plant Manager. Silakan cetak / ekspor untuk diserahkan ke HRD.`,
@@ -597,7 +707,7 @@ export async function PATCH(req: NextRequest) {
       }
       const receiver = cleanStr(body.hrd_receiver_name, 120) || 'HRD';
       const hrdNote = cleanStr(body.hrd_note, 300) || null;
-      await sql`
+      const upd = await sql`
         UPDATE shift_schedules
         SET status = 'SUBMITTED_HRD',
             hrd_submitted_by = ${actor},
@@ -607,7 +717,12 @@ export async function PATCH(req: NextRequest) {
             updated_by = ${actor},
             updated_at = NOW()
         WHERE id = ${id}
+          AND status <> 'DRAFT'
+        RETURNING id
       `;
+      if (!upd[0]) {
+        return NextResponse.json({ error: 'Status jadwal telah berubah menjadi Draft. Muat ulang halaman.' }, { status: 409 });
+      }
       return NextResponse.json({
         success: true,
         message: `Jadwal ${cur.doc_no} ditandai sudah diserahkan ke HRD (${receiver}).`,
@@ -618,11 +733,10 @@ export async function PATCH(req: NextRequest) {
       if (!isCmmsAdmin(user.role_akses)) {
         return NextResponse.json({ error: 'Hanya Staff/Supervisor, Manager, atau Plant Manager yang dapat membuka revisi.' }, { status: 403 });
       }
-      const nextRev = Number(cur.revision_no || 0) + 1;
-      await sql`
+      const upd = await sql`
         UPDATE shift_schedules
         SET status = 'DRAFT',
-            revision_no = ${nextRev},
+            revision_no = COALESCE(revision_no, 0) + 1,
             checked_by = NULL,
             checked_at = NULL,
             approved_by = NULL,
@@ -632,7 +746,9 @@ export async function PATCH(req: NextRequest) {
             updated_by = ${actor},
             updated_at = NOW()
         WHERE id = ${id}
+        RETURNING revision_no
       `;
+      const nextRev = Number(upd[0]?.revision_no || Number(cur.revision_no || 0) + 1);
       return NextResponse.json({
         success: true,
         message: `Jadwal ${cur.doc_no} dibuka kembali sebagai Revisi #${nextRev}. Silakan ubah lalu submit ulang.`,
