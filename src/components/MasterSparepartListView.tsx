@@ -487,8 +487,8 @@ export default function MasterSparepartListView({
               {isSystemAdmin && <th className="w-20 px-3 py-2 text-center">Aksi</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {loading ? (
+          <tbody className={`divide-y divide-slate-100 transition-opacity duration-150 ${loading && rows.length > 0 ? 'opacity-60 pointer-events-none' : ''}`}>
+            {loading && rows.length === 0 ? (
               <tr>
                 <td colSpan={isSystemAdmin ? 6 : 5} className="px-3 py-8 text-center text-slate-500">
                   Memuat daftar Master Sparepart...

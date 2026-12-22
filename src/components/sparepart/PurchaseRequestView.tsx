@@ -440,7 +440,7 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
       </div>
 
       {/* CONTENT */}
-      {loading ? (
+      {loading && prGroups.length === 0 ? (
         <LoadingSkeleton variant="card" count={3} />
       ) : prGroups.length === 0 ? (
         <EmptyState
@@ -453,7 +453,7 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
       ) : (
         <>
           {/* DESKTOP EXPANDABLE DOCUMENT CARDS */}
-          <div className="hidden space-y-4 md:block">
+          <div className={`hidden space-y-4 transition-opacity duration-150 md:block ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             {prGroups.map(([ppNo, items]) => {
               const head = items[0];
               const isCollapsed = Boolean(collapsedDocs[ppNo]);

@@ -5,7 +5,7 @@ import { useAppPreferences } from '@/components/AppPreferencesProvider';
 
 export default function LiveClock() {
   const { lang } = useAppPreferences();
-  const [timeText, setTimeText] = useState('--:--');
+  const [timeText, setTimeText] = useState('--:--:-- WIB');
   const [dateText, setDateText] = useState('');
 
   useEffect(() => {
@@ -37,11 +37,13 @@ export default function LiveClock() {
   }, [lang]);
 
   return (
-    <div className="flex flex-col items-end leading-tight select-none">
-      <span className="text-xs font-bold tracking-wide text-sky-700 tabular-nums">
+    <div className="flex min-w-[96px] flex-col items-end leading-tight select-none">
+      <span className="whitespace-nowrap text-xs font-bold tracking-wide text-sky-700 tabular-nums">
         {timeText}
       </span>
-      {dateText && <span className="text-[10px] font-medium text-slate-500">{dateText}</span>}
+      <span className="min-h-[14px] whitespace-nowrap text-[10px] font-medium tabular-nums text-slate-500">
+        {dateText || '\u00A0'}
+      </span>
     </div>
   );
 }

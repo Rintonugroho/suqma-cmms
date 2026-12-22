@@ -309,7 +309,7 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
           </div>
         </div>
 
-        {loading ? (
+        {loading && visibleTx.length === 0 ? (
           <div className="p-4">
             <LoadingSkeleton variant="row" count={6} />
           </div>
@@ -324,7 +324,7 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className={`overflow-x-auto transition-opacity duration-150 ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             <table className="w-full min-w-[780px] border-collapse text-left">
               <thead>
                 <tr className={`border-b border-[#E2E8F0] bg-[#F8FAFC] ${SP_TYPO.tableHead}`}>
@@ -797,7 +797,7 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
               </select>
             </div>
 
-            {loading ? (
+            {loading && visibleTx.length === 0 ? (
               <LoadingSkeleton variant="card" count={4} />
             ) : visibleTx.length === 0 ? (
               <EmptyState title={tr('Belum ada riwayat transaksi', 'No transactions found')} />

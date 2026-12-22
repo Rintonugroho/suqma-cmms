@@ -887,7 +887,7 @@ export default function StokOpnameView(props: StokOpnameViewProps) {
             )}
           </div>
 
-          {loading ? (
+          {loading && (activeSubTab === 'DRAFT' ? draftItems : historyItems).length === 0 ? (
             <div className="p-4">
               <LoadingSkeleton variant="row" count={5} />
             </div>
@@ -902,7 +902,7 @@ export default function StokOpnameView(props: StokOpnameViewProps) {
               />
             </div>
           ) : (
-            <div className="divide-y divide-[#EEF2F6]">
+            <div className={`divide-y divide-[#EEF2F6] transition-opacity duration-150 ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
               {(activeSubTab === 'DRAFT' ? draftItems : historyItems).map((op) => {
                 const pendingMove = Number(op.pending_movement || 0);
                 const isDraftRow = op.process_status === 'DRAFT';

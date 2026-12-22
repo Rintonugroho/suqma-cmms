@@ -990,7 +990,7 @@ export default function PurchaseOrderPanel({
       </div>
 
       {/* DOCUMENT LIST */}
-      {loading ? (
+      {loading && visiblePoList.length === 0 ? (
         <LoadingSkeleton variant="card" count={3} />
       ) : visiblePoList.length === 0 ? (
         <EmptyState
@@ -1009,7 +1009,7 @@ export default function PurchaseOrderPanel({
       ) : (
         <>
           {/* DESKTOP EXPANDABLE DOCUMENT CARDS */}
-          <div ref={menuRef} className="hidden space-y-4 md:block">
+          <div ref={menuRef} className={`hidden space-y-4 transition-opacity duration-150 md:block ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             {visiblePoList.map((po) => {
               const st = poDocStatusMeta(po.po_status, tr);
               const stats = computePoReceivingStats(po);

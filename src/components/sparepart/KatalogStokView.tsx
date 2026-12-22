@@ -410,7 +410,7 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
           )}
         </div>
 
-        {loading ? (
+        {loading && parts.length === 0 ? (
           <div className="p-4">
             <LoadingSkeleton variant="row" count={6} />
           </div>
@@ -432,7 +432,7 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
             />
           </div>
         ) : (
-          <div ref={menuContainerRef} className="overflow-x-auto">
+          <div ref={menuContainerRef} className={`overflow-x-auto transition-opacity duration-150 ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             <table className="w-full min-w-[780px] border-collapse text-left">
               <thead>
                 <tr className={`border-b border-[#E2E8F0] bg-[#F8FAFC] ${SP_TYPO.tableHead}`}>
@@ -696,7 +696,7 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
           })}
         </div>
 
-        {loading ? (
+        {loading && parts.length === 0 ? (
           <LoadingSkeleton variant="card" count={4} />
         ) : parts.length === 0 ? (
           <EmptyState
@@ -710,7 +710,7 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
             }
           />
         ) : (
-          <div className="space-y-2.5">
+          <div className={`space-y-2.5 transition-opacity duration-150 ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             {parts.map((p) => {
               const st = getStockVisual(p, tr);
               const isInactive = p.aktif === false;

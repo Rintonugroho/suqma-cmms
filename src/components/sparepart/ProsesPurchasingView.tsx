@@ -311,7 +311,7 @@ export default function ProsesPurchasingView(props: ProsesPurchasingViewProps) {
           </div>
         </div>
 
-        {loading ? (
+        {loading && visiblePo.length === 0 ? (
           <div className="p-4">
             <LoadingSkeleton variant="row" count={6} />
           </div>
@@ -326,7 +326,7 @@ export default function ProsesPurchasingView(props: ProsesPurchasingViewProps) {
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className={`overflow-x-auto transition-opacity duration-150 ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             <table className="w-full min-w-[820px] border-collapse text-left">
               <thead>
                 <tr className={`border-b border-[#E2E8F0] bg-[#F8FAFC] ${SP_TYPO.tableHead}`}>
@@ -529,12 +529,12 @@ export default function ProsesPurchasingView(props: ProsesPurchasingViewProps) {
           </button>
         </div>
 
-        {loading ? (
+        {loading && visiblePo.length === 0 ? (
           <LoadingSkeleton variant="card" count={4} />
         ) : visiblePo.length === 0 ? (
           <EmptyState title={tr('Tidak ada data pengadaan', 'No procurement items found')} />
         ) : (
-          <div className="space-y-2.5">
+          <div className={`space-y-2.5 transition-opacity duration-150 ${loading ? 'opacity-60 pointer-events-none' : ''}`}>
             {visiblePo.map((po) => {
               const isOpen = activeExpandedMobile === po.id_monitoring;
               const isUrgent =

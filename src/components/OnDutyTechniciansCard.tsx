@@ -285,7 +285,7 @@ export default function OnDutyTechniciansCard({
 
       {/* Daftar Personel */}
       <div className="mt-3">
-        {loading ? (
+        {loading && !data ? (
           <div className="space-y-2 py-2">
             {[0, 1, 2].map((i) => (
               <div

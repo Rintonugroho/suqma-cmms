@@ -449,7 +449,7 @@ export default function DashboardPage() {
       window.removeEventListener('focus', onAutoRefresh);
       document.removeEventListener('visibilitychange', onAutoRefresh);
     };
-  }, [currentUser, spkList]);
+  }, [currentUser]);
 
   const { ask: askPm, modal: pmModal } = usePmDialog();
   const pmLoad = useRef<AbortController | null>(null);

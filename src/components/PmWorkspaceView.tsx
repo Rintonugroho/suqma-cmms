@@ -234,8 +234,6 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
     queueMicrotask(() => {
       if (controller.signal.aborted) return;
       setCalLoading(true);
-      setCalDays({});
-      setCalNearest(null);
     });
     const qs = new URLSearchParams({
       mode: 'calendar',
@@ -439,7 +437,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
               )}
             </div>
           )}
-          {loading ? <p role="status">Memuat…</p> : <>
+          {loading && pmList.length === 0 ? <div role="status" className="space-y-2 py-1"><div className="h-14 animate-pulse rounded-xl bg-slate-100" /><div className="h-14 animate-pulse rounded-xl bg-slate-100" /><div className="h-14 animate-pulse rounded-xl bg-slate-100" /></div> : <div className={loading ? 'space-y-3 opacity-60 transition-opacity duration-150 pointer-events-none' : 'space-y-3 transition-opacity duration-150'}>
             {current.length ? <progress aria-label="Progres tanggal aktif" className="block h-2 w-full accent-emerald-600" max={current.length} value={done}/> :
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm">
                 <div><strong>{tr('Tidak ada tugas sesuai tanggal dan filter.','No tasks for this date and filter.')}</strong>
@@ -547,7 +545,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
                 </div>
               </div>
             )}
-          </>}
+          </div>}
         </div>
       </div>
     </section>
