@@ -2084,7 +2084,7 @@ export default function SparepartModule({
 
   async function handlePrAction(
     action: 'CHECK_MGR' | 'APPROVE_PM' | 'REJECT' | 'RESUBMIT',
-    target: { id_pp?: number; pp_no?: string },
+    target: { id_pp?: number; pp_no?: string; expected_ids?: number[] },
     rejectionReason?: string
   ) {
     const rejection_reason = action === 'REJECT' ? String(rejectionReason || '').trim() : undefined;
@@ -2256,7 +2256,16 @@ export default function SparepartModule({
     }
   }
 
-  async function handleBulkOpnameAction(action: 'POST_ALL_DRAFT' | 'CANCEL_ALL_DRAFT', batchId?: string) {
+  async function handleBulkOpnameAction(
+    action: 'POST_SELECTED' | 'CANCEL_SELECTED',
+    auditIds: string[],
+    batchId?: string
+  ) {
+    const cleanIds = Array.from(new Set(auditIds.map((id) => String(id || "").trim()).filter(Boolean)));
+    if (!batchId && cleanIds.length === 0) {
+      setNotice({ type: 'err', text: 'Pilih minimal 1 draf Stock Opname terlebih dahulu.' });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -2264,7 +2273,8 @@ export default function SparepartModule({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: batchId ? (action === 'POST_ALL_DRAFT' ? 'POST_BATCH' : 'CANCEL_BATCH') : action,
+          action: batchId ? (action === 'POST_SELECTED' ? 'POST_BATCH' : 'CANCEL_BATCH') : action,
+          ...(cleanIds.length > 0 ? { audit_ids: cleanIds } : {}),
           ...(batchId ? { batch_id: batchId } : {}),
         }),
       });
