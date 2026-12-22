@@ -602,7 +602,45 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Barang Masuk (IN) non-PO (manual / stok awal / retur)
+    // Barang Masuk (IN) non-PO — P0 #8: cek PO aktif sebelum izinkan penerimaan non-PO
+    const nonPoConfirmed = Boolean(body.non_po_confirmed);
+    const nonPoReason = String(body.non_po_reason || '').trim();
+    const activePos = await sql`
+      SELECT
+        m.id_monitoring, m.po_no, m.pp_no, m.supplier,
+        m.qty_ordered::float8 AS qty_ordered,
+        COALESCE(m.qty_received, 0)::float8 AS qty_received,
+        GREATEST(0, m.qty_ordered - COALESCE(m.qty_received, 0))::float8 AS qty_remaining,
+        m.current_status
+      FROM purchase_orders_monitoring m
+      WHERE m.item_id = ${itemId}
+        AND m.current_status IN ('In Order', 'Partial Received')
+        AND GREATEST(0, m.qty_ordered - COALESCE(m.qty_received, 0)) > 0
+      ORDER BY m.id_monitoring ASC
+      LIMIT 20
+    `;
+    if (activePos.length > 0 && (!nonPoConfirmed || nonPoReason.length < 3)) {
+      return NextResponse.json(
+        {
+          error:
+            activePos.length === 1
+              ? `Item ${itemId} memiliki 1 PO aktif (${activePos[0].po_no || activePos[0].pp_no}, sisa ${activePos[0].qty_remaining}). Pilih PO tersebut atau tandai penerimaan Non-PO beserta alasannya (min. 3 karakter).`
+              : `Item ${itemId} memiliki ${activePos.length} PO aktif yang siap diterima. Pilih nomor PO tujuan atau tandai penerimaan Non-PO beserta alasannya (min. 3 karakter).`,
+          code: 'ACTIVE_PO_SELECTION_REQUIRED',
+          active_pos: activePos,
+        },
+        { status: 409 }
+      );
+    }
+
+    const rawNonPoRemark = body.remark ? String(body.remark).trim() : '';
+    const finalNonPoRemark =
+      nonPoConfirmed && nonPoReason
+        ? rawNonPoRemark
+          ? `[Non-PO: ${nonPoReason}] ${rawNonPoRemark}`
+          : `[Non-PO: ${nonPoReason}]`
+        : rawNonPoRemark || null;
+
     const result = await sql`
       WITH upd AS (
         UPDATE master_parts
@@ -651,7 +689,7 @@ export async function POST(req: NextRequest) {
           ${String(body.condition_status || 'Good').trim()},
           ${String(body.checked_by || user.nama_karyawan).trim()},
           COALESCE(${reqLocation}::text, u.location),
-          ${body.remark ? String(body.remark).trim() : null},
+          ${finalNonPoRemark},
           ${user.nama_karyawan}
         FROM upd u
         RETURNING *
