@@ -76,6 +76,14 @@ interface SpkWorkspaceViewProps {
     pendingPart: number;
     closed: number;
   };
+  serverSearch?: string;
+  onChangeServerSearch?: (q: string) => void;
+  serverPage?: number;
+  serverTotalPages?: number;
+  serverTotalRows?: number;
+  serverPageSize?: number;
+  onChangeServerPage?: (page: number) => void;
+  onChangeServerPageSize?: (size: number) => void;
 }
 
 const FILTER_STORAGE_KEY = 'suqma_spk_workspace_state_v2';
@@ -286,13 +294,28 @@ export default function SpkWorkspaceView({
   getSpanMinutes,
   getDowntimeMinutes,
   totalCounts,
+  serverSearch,
+  onChangeServerSearch,
+  serverPage,
+  serverTotalPages,
+  serverTotalRows,
+  serverPageSize,
+  onChangeServerPage,
+  onChangeServerPageSize,
 }: SpkWorkspaceViewProps) {
   const { lang, tr } = useAppPreferences();
 
   // Persisted workspace UI states
   const [viewMode, setViewMode] = useState<ViewMode>('KANBAN');
   const [mobileStage, setMobileStage] = useState<StageKey>('OPEN');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(serverSearch || '');
+  const lastSyncedSearchRef = useRef<string>(serverSearch || '');
+  useEffect(() => {
+    if (!onChangeServerSearch) return;
+    if (search === lastSyncedSearchRef.current) return;
+    lastSyncedSearchRef.current = search;
+    onChangeServerSearch(search);
+  }, [search, onChangeServerSearch]);
   const [sortMode, setSortMode] = useState<SortMode>('PRIORITY');
   const [equipFilter, setEquipFilter] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
@@ -541,14 +564,25 @@ export default function SpkWorkspaceView({
   const totalActiveCount = totalCounts.open + totalCounts.inProgress + totalCounts.pendingPart;
   const totalAllCount = totalActiveCount + totalCounts.closed;
 
-  // List pagination
+  // List & Server pagination
   const listSorted = useMemo(
     () => sortBucket(filteredList, 'OPEN'),
     [filteredList, sortBucket]
   );
-  const totalListPages = Math.max(1, Math.ceil(listSorted.length / listPageSize));
-  const safeListPage = Math.min(listPage, totalListPages);
-  const pagedList = listSorted.slice((safeListPage - 1) * listPageSize, safeListPage * listPageSize);
+  const isServerPaginated =
+    typeof serverPage === 'number' && typeof serverTotalPages === 'number' && Boolean(onChangeServerPage);
+  const activePageSize = isServerPaginated && serverPageSize ? serverPageSize : listPageSize;
+  const totalListPages = isServerPaginated
+    ? Math.max(1, serverTotalPages!)
+    : Math.max(1, Math.ceil(listSorted.length / activePageSize));
+  const safeListPage = isServerPaginated
+    ? Math.min(Math.max(1, serverPage!), totalListPages)
+    : Math.min(listPage, totalListPages);
+  const pagedList = isServerPaginated
+    ? listSorted
+    : listSorted.slice((safeListPage - 1) * activePageSize, safeListPage * activePageSize);
+  const totalDisplayCount =
+    isServerPaginated && typeof serverTotalRows === 'number' ? serverTotalRows : listSorted.length;
 
   // Calendar mapping
   const calCells = useMemo(() => buildMonthGrid(calMonth.y, calMonth.m), [calMonth]);
@@ -1473,21 +1507,58 @@ export default function SpkWorkspaceView({
                   </tbody>
                 </table>
               </div>
-              <div className="flex items-center justify-between border-t border-[#E2E8F0] px-4 py-2.5 text-xs text-[#475569]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] px-4 py-2.5 text-xs text-[#475569]">
                 <div className="flex items-center gap-2">
-                  <span>{tr('Halaman', 'Page')} <strong>{safeListPage}</strong> / {totalListPages} ({listSorted.length} SPK)</span>
+                  <span>
+                    {tr('Halaman', 'Page')} <strong>{safeListPage}</strong> / {totalListPages} ({totalDisplayCount} SPK
+                    {isServerPaginated && listSorted.length !== totalDisplayCount ? `, tampil ${listSorted.length}` : ''})
+                  </span>
                   <select
-                    value={listPageSize}
-                    onChange={(e) => { setListPageSize(Number(e.target.value)); setListPage(1); }}
+                    value={activePageSize}
+                    onChange={(e) => {
+                      const nextSize = Number(e.target.value);
+                      if (isServerPaginated && onChangeServerPageSize) {
+                        onChangeServerPageSize(nextSize);
+                      } else {
+                        setListPageSize(nextSize);
+                        setListPage(1);
+                      }
+                    }}
                     className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs font-bold"
                   >
-                    {[15, 25, 50, 100].map((n) => <option key={n} value={n}>{n} / hal</option>)}
+                    {[15, 25, 50, 100, 200].map((n) => <option key={n} value={n}>{n} / hal</option>)}
                   </select>
                 </div>
                 <div className="flex gap-1.5">
-                  <ActionButton variant="secondary" size="sm" disabled={safeListPage <= 1} onClick={() => setListPage((p) => p - 1)}>Prev</ActionButton>
-                  <ActionButton variant="secondary" size="sm" disabled={safeListPage >= totalListPages} onClick={() => setListPage((p) => p + 1)}>Next</ActionButton>
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={safeListPage <= 1 || loading}
+                    onClick={() => (isServerPaginated ? onChangeServerPage!(safeListPage - 1) : setListPage((p) => p - 1))}
+                  >
+                    Prev
+                  </ActionButton>
+                  <ActionButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={safeListPage >= totalListPages || loading}
+                    onClick={() => (isServerPaginated ? onChangeServerPage!(safeListPage + 1) : setListPage((p) => p + 1))}
+                  >
+                    Next
+                  </ActionButton>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {isServerPaginated && viewMode !== 'LIST' && totalListPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs text-[#475569] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <span>
+                {tr('Halaman', 'Page')} <strong>{safeListPage}</strong> / {totalListPages} ({totalDisplayCount} total SPK · {tr('tampil', 'showing')} {listSorted.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                <ActionButton variant="secondary" size="sm" disabled={safeListPage <= 1 || loading} onClick={() => onChangeServerPage!(safeListPage - 1)}>Prev</ActionButton>
+                <ActionButton variant="secondary" size="sm" disabled={safeListPage >= totalListPages || loading} onClick={() => onChangeServerPage!(safeListPage + 1)}>Next</ActionButton>
               </div>
             </div>
           )}

@@ -212,10 +212,13 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!currentUser) return;
     if (normalizeRole(currentUser.role_akses) === 'PURCHASING') {
-      setActiveSection('sparepart');
-      setSparepartSubTab('PO');
+      const timer = window.setTimeout(() => {
+        setActiveSection('sparepart');
+        setSparepartSubTab('PO');
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
-  }, [currentUser?.id_teknisi]);
+  }, [currentUser]);
   const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS' | 'AVAILABILITY'>('AVAILABILITY');
   const [pmNearestDate, setPmNearestDate] = useState<string | null>(null);
   const [showPmFilter, setShowPmFilter] = useState(false);
@@ -228,6 +231,13 @@ export default function DashboardPage() {
   const [spkScope, setSpkScope] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('MINE');
   const [spkFromDate, setSpkFromDate] = useState('');
   const [spkToDate, setSpkToDate] = useState('');
+  const [spkSearch, setSpkSearch] = useState('');
+  const [debouncedSpkSearch, setDebouncedSpkSearch] = useState('');
+  const [spkPage, setSpkPage] = useState(1);
+  const [spkPageSize, setSpkPageSize] = useState(50);
+  const [spkTotal, setSpkTotal] = useState(0);
+  const [spkTotalPages, setSpkTotalPages] = useState(1);
+  const spkLoadSeqRef = useRef(0);
   const [exportingSpk, setExportingSpk] = useState(false);
   const [editingSpk, setEditingSpk] = useState<SpkItem | null>(null);
 
@@ -250,18 +260,29 @@ export default function DashboardPage() {
   const [correctTimes, setCorrectTimes] = useState(false);
   const [eventWib, setEventWib] = useState('');
   const [reason, setReason] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSpkSearch(spkSearch.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [spkSearch]);
+
   const [spkNow, setSpkNow] = useState(0);
   useEffect(() => {
-    setSpkNow(Date.now());
+    const init = window.setTimeout(() => setSpkNow(Date.now()), 0);
     const timer = window.setInterval(() => setSpkNow(Date.now()), 30000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(init);
+      window.clearInterval(timer);
+    };
   }, []);
 
   // PM state
   const [pmDate, setPmDate] = useState('');
 
   useEffect(() => {
-    setPmDate(getTodayWib());
+    const timer = window.setTimeout(() => setPmDate(getTodayWib()), 0);
+    return () => window.clearTimeout(timer);
   }, []);
   const [pmDays, setPmDays] = useState<number>(3);
   const [pmPic, setPmPic] = useState('ALL');
@@ -338,19 +359,32 @@ export default function DashboardPage() {
   }, []);
 
   const loadSpk = useCallback(async () => {
+    const seq = ++spkLoadSeqRef.current;
     setLoadingData(true);
-    const params = new URLSearchParams({
-      status: statusFilter,
-      scope: spkScope,
-    });
-    if (spkFromDate) params.set('from', spkFromDate);
-    if (spkToDate) params.set('to', spkToDate);
+    try {
+      const params = new URLSearchParams({
+        status: statusFilter,
+        scope: spkScope,
+        page: String(spkPage),
+        limit: String(spkPageSize),
+      });
+      if (spkFromDate) params.set('from', spkFromDate);
+      if (spkToDate) params.set('to', spkToDate);
+      if (debouncedSpkSearch) params.set('q', debouncedSpkSearch);
 
-    const res = await fetch(`/api/spk?${params.toString()}`);
-    const d = await res.json();
-    setSpkList(d.data || []);
-    setLoadingData(false);
-  }, [statusFilter, spkScope, spkFromDate, spkToDate]);
+      const res = await fetch(`/api/spk?${params.toString()}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (seq !== spkLoadSeqRef.current) return;
+      if (res.ok) {
+        const rows = Array.isArray(d.data) ? d.data : [];
+        setSpkList(rows);
+        setSpkTotal(Number(d.pagination?.total ?? rows.length));
+        setSpkTotalPages(Math.max(1, Number(d.pagination?.totalPages ?? 1)));
+      }
+    } finally {
+      if (seq === spkLoadSeqRef.current) setLoadingData(false);
+    }
+  }, [statusFilter, spkScope, spkFromDate, spkToDate, debouncedSpkSearch, spkPage, spkPageSize]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -446,23 +480,37 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    checkAuth();
+    const timer = window.setTimeout(() => {
+      void checkAuth();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [checkAuth]);
 
   useEffect(() => {
-    if (currentUser) {
-      loadMaster();
-      loadSpk();
+    if (!currentUser) return;
+    const timer = window.setTimeout(() => {
+      void loadMaster();
       if (isCmmsAdmin(currentUser.role_akses)) {
-        loadAdminUsers();
+        void loadAdminUsers();
       }
-    }
-  }, [currentUser, loadMaster, loadSpk, loadAdminUsers]);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentUser, loadMaster, loadAdminUsers]);
 
   useEffect(() => {
-    if (currentUser && tab === 'PM') {
-      loadPm();
-    }
+    if (!currentUser) return;
+    const timer = window.setTimeout(() => {
+      void loadSpk();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentUser, loadSpk]);
+
+  useEffect(() => {
+    if (!currentUser || tab !== 'PM') return;
+    const timer = window.setTimeout(() => {
+      void loadPm();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [currentUser, tab, loadPm]);
 
   async function handleExportSpkExcel() {
@@ -651,7 +699,12 @@ export default function DashboardPage() {
   }
 
   async function handleOpenSpkByNo(ticketNo: string, machineName: string) {
-    const num = Number(ticketNo);
+    const cleanNo = String(ticketNo || '').trim().replace(/^#?(?:SPK-)?/i, '');
+    const num = Number(cleanNo);
+    if (!cleanNo || !Number.isSafeInteger(num) || num <= 0) {
+      setBanner(`Nomor SPK "${ticketNo}" tidak valid.`);
+      return;
+    }
     const localMatch = spkList.find((s) => Number(s.no_spk) === num);
     if (localMatch) {
       setActiveSection('spk');
@@ -660,25 +713,30 @@ export default function DashboardPage() {
       return;
     }
     try {
-      const scopes = currentUser?.role_akses === 'ADMIN' ? ['ALL'] : ['UNASSIGNED', 'MINE'];
-      for (const sc of scopes) {
-        const res = await fetch(`/api/spk?status=ALL&scope=${sc}`, { cache: 'no-store' });
-        if (!res.ok) continue;
-        const json = await res.json();
-        const found = (json.data || []).find((s: SpkItem) => Number(s.no_spk) === num);
-        if (found) {
-          setActiveSection('spk');
-          setTab('SPK');
-          openEditSpk(found);
-          return;
-        }
+      const lookupScope = isCmmsAdmin(currentUser?.role_akses) ? 'ALL' : 'ACCESSIBLE';
+      const res = await fetch(`/api/spk?no_spk=${encodeURIComponent(String(num))}&scope=${lookupScope}`, { cache: 'no-store' });
+      if (!res.ok) {
+        setBanner(`Gagal memuat SPK #${num}. Silakan coba kembali.`);
+        return;
       }
+      const json = (await res.json()) as { data?: SpkItem[]; lookup?: { status?: string } };
+      const found = (json.data || []).find((s: SpkItem) => Number(s.no_spk) === num);
+      if (found) {
+        setActiveSection('spk');
+        setTab('SPK');
+        openEditSpk(found);
+        return;
+      }
+      if (json.lookup?.status === 'RESTRICTED') {
+        setActiveSection('spk');
+        setTab('SPK');
+        setBanner(`Akses terbatas: SPK #${num}${machineName ? ` (${machineName})` : ''} berada di luar cakupan akses akun Anda.`);
+        return;
+      }
+      setBanner(`SPK #${num}${machineName ? ` (${machineName})` : ''} tidak ditemukan di sistem.`);
     } catch {
-      // lanjut buka menu SPK
+      setBanner(`Koneksi bermasalah saat mencari SPK #${num}. Silakan coba kembali.`);
     }
-    setActiveSection('spk');
-    setTab('SPK');
-    setBanner(`SPK #${ticketNo} (${machineName}) dibuka di Manajemen SPK sesuai cakupan akses akun Anda.`);
   }
 
   async function handleLogout() {
@@ -1924,13 +1982,39 @@ export default function DashboardPage() {
             spkList={spkList}
             loading={loadingData}
             spkScope={spkScope}
-            onChangeScope={setSpkScope}
+            onChangeScope={(sc) => {
+              setSpkScope(sc);
+              setSpkPage(1);
+            }}
             statusFilter={statusFilter}
-            onChangeStatusFilter={setStatusFilter}
+            onChangeStatusFilter={(st) => {
+              setStatusFilter(st);
+              setSpkPage(1);
+            }}
             fromDate={spkFromDate}
             toDate={spkToDate}
-            onChangeFromDate={setSpkFromDate}
-            onChangeToDate={setSpkToDate}
+            onChangeFromDate={(d) => {
+              setSpkFromDate(d);
+              setSpkPage(1);
+            }}
+            onChangeToDate={(d) => {
+              setSpkToDate(d);
+              setSpkPage(1);
+            }}
+            serverSearch={spkSearch}
+            onChangeServerSearch={(q) => {
+              setSpkSearch(q);
+              setSpkPage(1);
+            }}
+            serverPage={spkPage}
+            serverTotalPages={spkTotalPages}
+            serverTotalRows={spkTotal}
+            serverPageSize={spkPageSize}
+            onChangeServerPage={setSpkPage}
+            onChangeServerPageSize={(sz) => {
+              setSpkPageSize(sz);
+              setSpkPage(1);
+            }}
             exporting={exportingSpk}
             onExportExcel={handleExportSpkExcel}
             userNickname={currentUser.nama_panggilan}

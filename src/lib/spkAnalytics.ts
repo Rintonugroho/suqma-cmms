@@ -607,7 +607,7 @@ export function buildSpkAnalytics({
         : filter.granularity === 'weekly'
           ? weekKeyWib(ymd)
           : ymd;
-    const dayEnd = Math.min(dMs + DAY_MS, now);
+    const dayEnd = Math.min(dMs + DAY_MS - 1, now);
     const existing = bucketMap.get(key);
     if (!existing) {
       bucketMap.set(key, { incoming: 0, completed: 0, endMs: dayEnd });
