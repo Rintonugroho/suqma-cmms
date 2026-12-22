@@ -27,12 +27,22 @@ export type RunningStopItem = {
   pic: string | null;
 };
 
+export type MergedEpisode = {
+  start: number;
+  end: number;
+  recovered: boolean;
+  tickets: string[];
+};
+
 export type MachinePeriodMetric = {
   machine: string;
   availableMs: number;
   downMs: number;
+  resolvedDownMs: number;
+  activeDownMs: number;
   availabilityPct: number | null;
   breakdownCount: number;
+  resolvedBreakdownCount: number;
   mttrMs: number | null;
   mtbfMs: number | null;
 };
@@ -54,6 +64,37 @@ export function parseProdYmd(ymd: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
   const ms = Date.parse(`${ymd}T08:00:00+07:00`);
   return Number.isFinite(ms) ? ms : null;
+}
+
+/** Gabungkan interval stop tumpang tindih pada mesin yang sama menjadi episode gangguan fisik. */
+export function mergeMachineEpisodes(stops: Stop[], now: number): MergedEpisode[] {
+  const valid = [...stops]
+    .filter((st) => Number.isFinite(st.start) && st.start <= now && (st.end === null || st.end > st.start))
+    .sort((a, b) => a.start - b.start);
+  const episodes: MergedEpisode[] = [];
+  let cur: MergedEpisode | null = null;
+  for (const st of valid) {
+    const ongoing = st.end === null || st.end > now;
+    const sEnd = ongoing ? now : (st.end as number);
+    if (!cur) {
+      cur = { start: st.start, end: sEnd, recovered: !ongoing, tickets: [st.ticket] };
+      continue;
+    }
+    if (st.start <= cur.end) {
+      if (ongoing) {
+        cur.recovered = false;
+        cur.end = now;
+      } else if (sEnd > cur.end) {
+        cur.end = sEnd;
+      }
+      if (!cur.tickets.includes(st.ticket)) cur.tickets.push(st.ticket);
+    } else {
+      episodes.push(cur);
+      cur = { start: st.start, end: sEnd, recovered: !ongoing, tickets: [st.ticket] };
+    }
+  }
+  if (cur) episodes.push(cur);
+  return episodes.filter((ep) => ep.end > ep.start || !ep.recovered);
 }
 
 export function mergedDuration(stops: Stop[], from: number, to: number) {
@@ -108,14 +149,25 @@ export function reportRange({
     typeof trendStartDay === 'number' ? Math.min(trendStartDay, kpiStartDay) : kpiStartDay;
   const totalLoopDays = Math.max(1, Math.round((kpiEndDay - startLoopDay) / DAY_MS) + 1);
 
+  const machineEpisodes = new Map(
+    uniqueMachines.map((m) => [m, mergeMachineEpisodes(groups.get(m) || [], now)])
+  );
+
   const ranking = new Map(uniqueMachines.map((m) => [m, 0]));
+  const machineResolvedDown = new Map(uniqueMachines.map((m) => [m, 0]));
+  const machineActiveDown = new Map(uniqueMachines.map((m) => [m, 0]));
   const machineAvailable = new Map(uniqueMachines.map((m) => [m, 0]));
-  const machineTickets = new Map(uniqueMachines.map((m) => [m, new Set<string>()]));
-  const periodTickets = new Set<string>();
+  const machinePeriodEpisodes = new Map(uniqueMachines.map((m) => [m, new Set<number>()]));
+  const machineResolvedEpisodes = new Map(uniqueMachines.map((m) => [m, new Set<number>()]));
+  const periodEpisodes = new Set<string>();
+  const periodResolvedEpisodes = new Set<string>();
+  const periodActiveEpisodes = new Set<string>();
   const trend: TrendPoint[] = [];
 
   let available = 0;
   let down = 0;
+  let resolvedDownMs = 0;
+  let activeDownMs = 0;
 
   for (let idx = 0; idx < totalLoopDays; idx++) {
     const day = startLoopDay + idx * DAY_MS;
@@ -125,13 +177,15 @@ export function reportRange({
 
     let possible = 0;
     let loss = 0;
+    let dayResolvedLoss = 0;
+    let dayActiveLoss = 0;
     const dayMachines = new Set<string>();
-    const dayTickets = new Set<string>();
+    const dayEpisodes = new Set<string>();
 
     for (const [a, b] of ranges) {
       const rangeStart = day + a * HOUR_MS;
       const to = Math.min(day + b * HOUR_MS, now);
-      for (const [machine, stops] of groups) {
+      for (const machine of uniqueMachines) {
         const mSince = Math.max(since, machineSince?.[machine] ?? since);
         const from = Math.max(rangeStart, mSince);
         if (to <= from) continue;
@@ -140,25 +194,42 @@ export function reportRange({
         possible += span;
         dayMachines.add(machine);
 
-        const duration = mergedDuration(stops, from, to);
+        const episodes = machineEpisodes.get(machine) || [];
+        let mRangeResolved = 0;
+        let mRangeActive = 0;
+        for (let epIdx = 0; epIdx < episodes.length; epIdx++) {
+          const ep = episodes[epIdx];
+          const ovStart = Math.max(from, ep.start);
+          const ovEnd = Math.min(to, ep.end);
+          if (ovEnd > ovStart) {
+            const ov = ovEnd - ovStart;
+            const epKey = `${machine}#${epIdx}`;
+            dayEpisodes.add(epKey);
+            if (ep.recovered) mRangeResolved += ov;
+            else mRangeActive += ov;
+            if (inKpiWindow) {
+              periodEpisodes.add(epKey);
+              machinePeriodEpisodes.get(machine)?.add(epKey ? epIdx : epIdx);
+              if (ep.recovered) {
+                periodResolvedEpisodes.add(epKey);
+                machineResolvedEpisodes.get(machine)?.add(epIdx);
+              } else {
+                periodActiveEpisodes.add(epKey);
+              }
+            }
+          }
+        }
+
+        const duration = mRangeResolved + mRangeActive;
         loss += duration;
+        dayResolvedLoss += mRangeResolved;
+        dayActiveLoss += mRangeActive;
 
         if (inKpiWindow) {
           machineAvailable.set(machine, (machineAvailable.get(machine) || 0) + span);
           ranking.set(machine, (ranking.get(machine) || 0) + duration);
-        }
-
-        for (const stop of stops) {
-          const sStart = Math.max(from, stop.start);
-          const sEnd = Math.min(to, stop.end ?? to);
-          if (sEnd > sStart) {
-            const ticketKey = `${machine}|${stop.ticket}|${stop.start}`;
-            dayTickets.add(ticketKey);
-            if (inKpiWindow) {
-              periodTickets.add(ticketKey);
-              machineTickets.get(machine)?.add(ticketKey);
-            }
-          }
+          machineResolvedDown.set(machine, (machineResolvedDown.get(machine) || 0) + mRangeResolved);
+          machineActiveDown.set(machine, (machineActiveDown.get(machine) || 0) + mRangeActive);
         }
       }
     }
@@ -166,6 +237,8 @@ export function reportRange({
     if (inKpiWindow) {
       available += possible;
       down += loss;
+      resolvedDownMs += dayResolvedLoss;
+      activeDownMs += dayActiveLoss;
     }
 
     trend.push({
@@ -173,7 +246,7 @@ export function reportRange({
       value: possible ? 100 * (1 - loss / possible) : null,
       downMs: loss,
       availableMs: possible,
-      breakdownCount: dayTickets.size,
+      breakdownCount: dayEpisodes.size,
       machineCount: dayMachines.size,
     });
   }
@@ -183,41 +256,45 @@ export function reportRange({
     .flatMap(([machine, stops]) => {
       const mSince = Math.max(since, machineSince?.[machine] ?? since);
       if (now < mSince) return [];
-      const current = stops.filter(
-        (e) => (e.end === null || e.end > now) && e.start <= now
-      );
+      const current = stops.filter((e) => (e.end === null || e.end > now) && e.start <= now);
       if (!current.length) return [];
       const primary = current[0];
-      return [
-        {
-          machine,
-          start: primary.start,
-          tickets: current.map((e) => e.ticket),
-          description: primary.description ?? null,
-          subEquipment: primary.subEquipment ?? null,
-          pic: primary.pic ?? null,
-        },
-      ];
+      return [{
+        machine,
+        start: primary.start,
+        tickets: current.map((e) => e.ticket),
+        description: primary.description ?? null,
+        subEquipment: primary.subEquipment ?? null,
+        pic: primary.pic ?? null,
+      }];
     })
     .sort((a, b) => a.start - b.start);
 
-  const failureCount = periodTickets.size;
+  const failureCount = periodEpisodes.size;
+  const resolvedFailureCount = periodResolvedEpisodes.size;
+  const activeFailureCount = periodActiveEpisodes.size;
   const uptimeMs = Math.max(0, available - down);
-  const mttrMs = failureCount > 0 ? Math.round(down / failureCount) : null;
+  const mttrMs = resolvedFailureCount > 0 ? Math.round(resolvedDownMs / resolvedFailureCount) : null;
   const mtbfMs = failureCount > 0 ? Math.round(uptimeMs / failureCount) : null;
 
   const machineMetrics: MachinePeriodMetric[] = uniqueMachines.map((machine) => {
     const mAvail = machineAvailable.get(machine) || 0;
     const mDown = ranking.get(machine) || 0;
-    const mFailures = machineTickets.get(machine)?.size || 0;
+    const mResolvedDown = machineResolvedDown.get(machine) || 0;
+    const mActiveDown = machineActiveDown.get(machine) || 0;
+    const mFailures = machinePeriodEpisodes.get(machine)?.size || 0;
+    const mResolvedFailures = machineResolvedEpisodes.get(machine)?.size || 0;
     const mUptime = Math.max(0, mAvail - mDown);
     return {
       machine,
       availableMs: mAvail,
       downMs: mDown,
+      resolvedDownMs: mResolvedDown,
+      activeDownMs: mActiveDown,
       availabilityPct: mAvail > 0 ? 100 * (1 - mDown / mAvail) : null,
       breakdownCount: mFailures,
-      mttrMs: mFailures > 0 ? Math.round(mDown / mFailures) : null,
+      resolvedBreakdownCount: mResolvedFailures,
+      mttrMs: mResolvedFailures > 0 ? Math.round(mResolvedDown / mResolvedFailures) : null,
       mtbfMs: mFailures > 0 ? Math.round(mUptime / mFailures) : null,
     };
   });
@@ -225,17 +302,18 @@ export function reportRange({
   const validTrendDays = trend.filter((t) => t.value !== null);
   const dataAvailable =
     validTrendDays.length > 0
-      ? {
-          from: validTrendDays[0].day,
-          to: validTrendDays[validTrendDays.length - 1].day,
-        }
+      ? { from: validTrendDays[0].day, to: validTrendDays[validTrendDays.length - 1].day }
       : null;
 
   return {
     percent: available ? 100 * (1 - down / available) : null,
     down,
+    resolvedDownMs,
+    activeDownMs,
     availableMs: available,
     failureCount,
+    resolvedFailureCount,
+    activeFailureCount,
     mttrMs,
     mtbfMs,
     trend,

@@ -149,6 +149,12 @@ interface SpkAnalyticsPayload {
     unassignedInPeriod: number;
     completionRatePct: number | null;
     totalDowntimeMin: number;
+    shiftDowntimeAllocation?: {
+      shift1Min: number;
+      shift2Min: number;
+      shift3Min: number;
+    };
+    downtimeShiftMode?: 'ALL_SHIFTS' | 'ACTUAL_SHIFT_SLICE';
   };
   previousPeriod: {
     from: string;
@@ -1279,8 +1285,8 @@ export default function AnalisisSpkView({
             {/* CARD 4: TOTAL DOWNTIME */}
             <div
               title={tr(
-                'Akumulasi downtime mesin (stop_at hingga ready_at, interval tumpang tindih per mesin digabungkan).',
-                'Accumulated machine downtime (stop_at to ready_at, overlapping intervals per machine merged).'
+                'Akumulasi downtime mesin (stop_at hingga ready_at, interval tumpang tindih digabungkan & lintas shift dipotong sesuai waktu aktual shift).',
+                'Accumulated machine downtime (stop_at to ready_at, overlapping intervals merged & cross-shift intervals sliced by actual shift time).'
               )}
               className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
             >
@@ -1297,8 +1303,12 @@ export default function AnalisisSpkView({
                 <p className="suqma-kpi-num mt-0.5 truncate text-[24px] font-black leading-tight text-[#0F172A] sm:text-[29px]">
                   {formatMinCompact(data.summary.totalDowntimeMin, lang, { fallback: '0 mnt' })}
                 </p>
-                <p className="text-[10.5px] font-medium text-[#64748B]">
-                  {formatLocaleNumber(data.summary.totalDowntimeMin, lang)} {tr('menit total', 'total mins')}
+                <p className="truncate text-[10.5px] font-medium text-[#64748B]">
+                  {shift !== 'ALL'
+                    ? `${formatLocaleNumber(data.summary.totalDowntimeMin, lang)} ${tr('mnt · alokasi aktual Shift', 'mins · actual Shift')} ${shift}`
+                    : data.summary.shiftDowntimeAllocation
+                      ? `S1 ${formatMinCompact(data.summary.shiftDowntimeAllocation.shift1Min, lang, { fallback: '0m' })} · S2 ${formatMinCompact(data.summary.shiftDowntimeAllocation.shift2Min, lang, { fallback: '0m' })} · S3 ${formatMinCompact(data.summary.shiftDowntimeAllocation.shift3Min, lang, { fallback: '0m' })}`
+                      : `${formatLocaleNumber(data.summary.totalDowntimeMin, lang)} ${tr('menit total', 'total mins')}`}
                 </p>
               </div>
             </div>

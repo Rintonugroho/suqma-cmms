@@ -1,5 +1,6 @@
 import {
   DAY_MS,
+  HOUR_MS,
   formatProdYmd,
   mergedDuration,
   parseProdYmd,
@@ -250,7 +251,8 @@ export function resolveSpkPeriodWindow(
 function matchesStaticFilters(
   row: RawSpkRow,
   f: SpkAnalyticsFilterInput,
-  includeStatus: boolean
+  includeStatus: boolean,
+  includeShift = true
 ): boolean {
   const grp = String(row.grup_equipment || '').trim();
   const eq = String(row.equipment || '').trim().toUpperCase();
@@ -270,7 +272,7 @@ function matchesStaticFilters(
   if (f.department && dept !== f.department.trim().toUpperCase()) return false;
   if (f.equipmentGroup && grp.toUpperCase() !== f.equipmentGroup.trim().toUpperCase()) return false;
   if (f.subEquipment && sub !== f.subEquipment.trim().toUpperCase()) return false;
-  if (f.shift && f.shift !== 'ALL' && sh !== f.shift) return false;
+  if (includeShift && f.shift && f.shift !== 'ALL' && sh !== f.shift) return false;
   if (f.condition && f.condition !== 'ALL') {
     const cat = normalizeConditionCategory(cond);
     if (f.condition !== cat && cond !== f.condition.trim().toUpperCase()) return false;
@@ -290,7 +292,8 @@ function matchesStaticFilters(
 function computeMergedDowntimeByMachine(
   rows: RawSpkRow[],
   lo: number,
-  hi: number
+  hi: number,
+  shiftNum: 0 | 1 | 2 | 3 = 0
 ): { totalMs: number; byMachine: Map<string, { ms: number; tickets: Set<number> }> } {
   const groups = new Map<string, Stop[]>();
   const ticketSets = new Map<string, Set<number>>();
@@ -318,11 +321,30 @@ function computeMergedDowntimeByMachine(
 
   const byMachine = new Map<string, { ms: number; tickets: Set<number> }>();
   let totalMs = 0;
+  if (hi <= lo) return { totalMs, byMachine };
+
+  const firstDay = shiftNum ? productionDay(lo) : 0;
+  const lastDay = shiftNum ? productionDay(Math.max(lo, hi - 1)) : 0;
+  const shiftOffset = shiftNum ? (shiftNum - 1) * 8 : 0;
+
   for (const [eq, stops] of groups) {
     stops.sort((a, b) => a.start - b.start);
-    const ms = hi > lo ? mergedDuration(stops, lo, hi) : 0;
-    totalMs += ms;
-    byMachine.set(eq, { ms, tickets: ticketSets.get(eq) ?? new Set<number>() });
+    let ms = 0;
+    if (!shiftNum) {
+      ms = mergedDuration(stops, lo, hi);
+    } else {
+      for (let day = firstDay; day <= lastDay; day += DAY_MS) {
+        const segStart = Math.max(lo, day + shiftOffset * HOUR_MS);
+        const segEnd = Math.min(hi, day + (shiftOffset + 8) * HOUR_MS);
+        if (segEnd > segStart) {
+          ms += mergedDuration(stops, segStart, segEnd);
+        }
+      }
+    }
+    if (ms > 0) {
+      totalMs += ms;
+      byMachine.set(eq, { ms, tickets: ticketSets.get(eq) ?? new Set<number>() });
+    }
   }
   return { totalMs, byMachine };
 }
@@ -474,8 +496,10 @@ export function buildSpkAnalytics({
     if (t.nama_panggilan?.trim()) techNameSet.add(t.nama_panggilan.trim());
   }
 
-  const staticMatched = allRows.filter((r) => matchesStaticFilters(r, filter, true));
-  const staticNoStatus = allRows.filter((r) => matchesStaticFilters(r, filter, false));
+  const staticMatched = allRows.filter((r) => matchesStaticFilters(r, filter, true, true));
+  const staticNoStatus = allRows.filter((r) => matchesStaticFilters(r, filter, false, true));
+  const staticForDowntime = allRows.filter((r) => matchesStaticFilters(r, filter, true, false));
+  const parsedShiftNum: 0 | 1 | 2 | 3 = filter.shift === '1' ? 1 : filter.shift === '2' ? 2 : filter.shift === '3' ? 3 : 0;
 
   const periodRows = staticMatched.filter((r) => {
     const evMs = getEventTimestampMs(r);
@@ -518,17 +542,22 @@ export function buildSpkAnalytics({
   const prevCompletionRatePct =
     prevTotal > 0 ? Number(((prevClosed / prevTotal) * 100).toFixed(1)) : null;
 
-  // Merged non-overlapping machine downtime
+  // Merged non-overlapping machine downtime (alokasi waktu aktual per shift, identik dengan Availability)
   const lo = Math.max(trackingStartedAtMs, win.startMs);
   const hi = Math.min(now, win.endMs);
-  const downtimeCur = computeMergedDowntimeByMachine(staticMatched, lo, hi);
+  const downtimeCur = computeMergedDowntimeByMachine(staticForDowntime, lo, hi, parsedShiftNum);
   const totalDowntimeMin = hi > lo ? Math.round(downtimeCur.totalMs / 60000) : 0;
+  const shiftDowntimeAllocation = {
+    shift1Min: hi > lo ? Math.round(computeMergedDowntimeByMachine(staticForDowntime, lo, hi, 1).totalMs / 60000) : 0,
+    shift2Min: hi > lo ? Math.round(computeMergedDowntimeByMachine(staticForDowntime, lo, hi, 2).totalMs / 60000) : 0,
+    shift3Min: hi > lo ? Math.round(computeMergedDowntimeByMachine(staticForDowntime, lo, hi, 3).totalMs / 60000) : 0,
+  };
 
   const prevLo = Math.max(trackingStartedAtMs, prevStartMs);
   const prevHi = Math.min(now, prevEndMs);
   const prevComparableDowntime = prevHi > prevLo && prevLo <= prevStartMs + DAY_MS;
   const downtimePrev = prevComparableDowntime
-    ? computeMergedDowntimeByMachine(staticMatched, prevLo, prevHi)
+    ? computeMergedDowntimeByMachine(staticForDowntime, prevLo, prevHi, parsedShiftNum)
     : null;
   const prevTotalDowntimeMin = downtimePrev ? Math.round(downtimePrev.totalMs / 60000) : null;
 
@@ -1151,6 +1180,8 @@ export function buildSpkAnalytics({
       unassignedInPeriod,
       completionRatePct,
       totalDowntimeMin,
+      shiftDowntimeAllocation,
+      downtimeShiftMode: parsedShiftNum === 0 ? ("ALL_SHIFTS" as const) : ("ACTUAL_SHIFT_SLICE" as const),
     },
     previousPeriod: {
       from: formatProdYmd(prevStartMs),
