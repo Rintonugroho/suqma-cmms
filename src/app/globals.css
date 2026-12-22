@@ -276,6 +276,97 @@ html[data-theme="dark"] svg text[fill="#64748b"] {
 }
 
 
+/* === SUQMA GLOBAL HOVER COLOR (JITTER-FREE) === */
+@media (hover: hover) and (pointer: fine) {
+  /* Transisi warna saja — tanpa scale/transform agar 0% jitter */
+  main :is(h1, h2, h3, h4, h5, h6, p, a, label, li, button, td, th, tr, input, select, textarea, [role="button"]),
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(h1, h2, h3, h4, h5, h6, p, a, label, li, button, td, th, tr, input, select, textarea) {
+    transition-property: color, background-color, border-color, box-shadow, filter;
+    transition-duration: 140ms;
+    transition-timing-function: ease;
+  }
+
+  /* 1. Kartu & panel putih/terang di seluruh halaman */
+  main :is(.rounded-xl, .rounded-2xl):is(.bg-white, .bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70):hover {
+    border-color: rgba(2, 132, 199, 0.42);
+    background-color: #f0f9ff;
+  }
+
+  /* 2. Tombol & tautan berlatar terang/transparan */
+  main :is(button, a, [role="button"]):not(:disabled):not([class*="text-white"]):hover,
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(button, a):not(:disabled):not([class*="text-white"]):hover {
+    background-color: #e0f2fe;
+    border-color: rgba(2, 132, 199, 0.55);
+    color: #0369a1;
+  }
+
+  /* 3. Tombol & tautan warna solid (teks putih) — ubah intensitas warna tanpa merusak kontras */
+  main :is(button, a, [role="button"])[class*="text-white"]:not(:disabled):hover,
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(button, a)[class*="text-white"]:not(:disabled):hover {
+    filter: brightness(0.92);
+  }
+
+  /* 4. Baris & sel tabel */
+  main tbody tr:hover,
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) tbody tr:hover {
+    background-color: rgba(2, 132, 199, 0.06);
+  }
+  main :is(td, th):hover,
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(td, th):hover {
+    background-color: rgba(2, 132, 199, 0.11);
+  }
+
+  /* 5. Input, select, dan textarea */
+  main :is(input, select, textarea):not(:disabled):hover,
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(input, select, textarea):not(:disabled):hover {
+    border-color: #0284c7;
+    background-color: #f8fcff;
+  }
+
+  /* 6. Judul, paragraf, label, dan item daftar (kecuali teks putih di dalam tombol/badge solid) */
+  main :is(h1, h2, h3, h4, h5, h6, p, label, li):not([class*="text-white"]):hover,
+  :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(h1, h2, h3, h4, h5, h6, p, label, li):not([class*="text-white"]):hover {
+    color: #0369a1;
+  }
+  main :is(button, a)[class*="text-white"] :is(h1, h2, h3, h4, h5, h6, p, label, li, span):hover {
+    color: inherit;
+  }
+
+  /* --- DARK MODE HOVER COLOR --- */
+  html[data-theme="dark"] main :is(.rounded-xl, .rounded-2xl):is(.bg-white, .bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70):hover {
+    border-color: rgba(56, 189, 248, 0.5);
+    background-color: #17253d;
+  }
+  html[data-theme="dark"] main :is(button, a, [role="button"]):not(:disabled):not([class*="text-white"]):hover,
+  html[data-theme="dark"] :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(button, a):not(:disabled):not([class*="text-white"]):hover {
+    background-color: rgba(2, 132, 199, 0.24);
+    border-color: rgba(56, 189, 248, 0.6);
+    color: #7dd3fc;
+  }
+  html[data-theme="dark"] main :is(button, a, [role="button"])[class*="text-white"]:not(:disabled):hover,
+  html[data-theme="dark"] :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(button, a)[class*="text-white"]:not(:disabled):hover {
+    filter: brightness(1.1);
+  }
+  html[data-theme="dark"] main tbody tr:hover,
+  html[data-theme="dark"] :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) tbody tr:hover {
+    background-color: rgba(56, 189, 248, 0.08);
+  }
+  html[data-theme="dark"] main :is(td, th):hover,
+  html[data-theme="dark"] :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(td, th):hover {
+    background-color: rgba(56, 189, 248, 0.14);
+  }
+  html[data-theme="dark"] main :is(input, select, textarea):not(:disabled):hover,
+  html[data-theme="dark"] :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(input, select, textarea):not(:disabled):hover {
+    border-color: #38bdf8;
+    background-color: #162238;
+  }
+  html[data-theme="dark"] main :is(h1, h2, h3, h4, h5, h6, p, label, li):not([class*="text-white"]):hover,
+  html[data-theme="dark"] :is([role="dialog"], [aria-modal="true"], [data-suqma-popup="true"]) :is(h1, h2, h3, h4, h5, h6, p, label, li):not([class*="text-white"]):hover {
+    color: #7dd3fc;
+  }
+}
+/* === END SUQMA GLOBAL HOVER COLOR (JITTER-FREE) === */
+
 /* === SUQMA MOBILE TOUCH & 90/120HZ SMOOTH SCROLL === */
 html {
   -webkit-tap-highlight-color: transparent;
