@@ -25,6 +25,8 @@ export interface PmBaseItem {
   is_predictive?: boolean;
   measurement_points?: Array<{ point_key: string; point_label: string; unit: string }>;
   measurements?: unknown[];
+  measurement_config_failed?: boolean;
+  measurement_config_error?: string | null;
   kondisi_mesin?: string | null;
 }
 
@@ -453,12 +455,23 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
                             </button>
                           </div>
                         )}
+                        {!preview && !finished && pm.measurement_config_failed && (
+                          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                            <p className="font-bold">
+                              {tr('Penyimpanan checklist diblokir', 'Checklist saving blocked')}
+                            </p>
+                            <p className="mt-0.5">
+                              {pm.measurement_config_error ||
+                                tr('Konfigurasi titik pengukuran wajib gagal dimuat. Muat ulang daftar PM sebelum menyimpan.', 'Required measurement points configuration failed to load. Reload PM list before saving.')}
+                            </p>
+                          </div>
+                        )}
                         {!preview && !finished && <div className="flex flex-wrap gap-2">
                           {canExecute && <>
-                            {(['OK','NG'] as const).map(v=><button type="button" key={v} disabled={saving}
+                            {(['OK','NG'] as const).map(v=><button type="button" key={v} disabled={saving || Boolean(pm.measurement_config_failed)}
                               aria-pressed={choice[id]===v} className={btn+(choice[id]===v?' ring-2 ring-sky-600':'')}
                               onClick={()=>setChoice(prev=>({...prev,[id]:v}))}>{choice[id]===v?'✓ ':''}{v}</button>)}
-                            <button type="button" className={primary} disabled={saving || !choice[id]} onClick={()=>onCheckPm(pm,choice[id])}>{tr('Simpan hasil','Save result')}</button>
+                            <button type="button" className={primary} disabled={saving || !choice[id] || Boolean(pm.measurement_config_failed)} onClick={()=>onCheckPm(pm,choice[id])}>{tr('Simpan hasil','Save result')}</button>
                           </>}
                           {isAdmin && <button type="button" className={btn} disabled={saving} onClick={()=>onReassignSingle(pm)}>Ganti PIC</button>}
                         </div>}

@@ -43,6 +43,7 @@ export async function GET(req: NextRequest) {
       await ensureAssetLifecycleColumns();
       const nowMs = Date.now();
       const from30Iso = new Date(productionDay(nowMs) - 29 * 86400000).toISOString();
+      let availabilityDataError: string | null = null;
 
       const [
         assetRows,
@@ -140,8 +141,18 @@ export async function GET(req: NextRequest) {
               OR ready_at >= ${from30Iso}::timestamptz
               OR UPPER(TRIM(status)) <> 'CLOSED'
             )
-        `.catch(() => []),
-        sql`SELECT started_at FROM availability_tracking WHERE singleton LIMIT 1`.catch(() => []),
+        `.catch((err) => {
+          console.error('Overview availability events query failed:', err);
+          availabilityDataError = 'Gagal mengambil data downtime mesin untuk perhitungan Availability.';
+          return null;
+        }),
+        sql`SELECT started_at FROM availability_tracking WHERE singleton LIMIT 1`.catch((err) => {
+          console.error('Overview availability_tracking query failed:', err);
+          if (!availabilityDataError) {
+            availabilityDataError = 'Gagal mengambil referensi awal pelacakan Availability.';
+          }
+          return null;
+        }),
         sql`
           SELECT
             COUNT(*)::int AS total_today,
@@ -201,8 +212,12 @@ export async function GET(req: NextRequest) {
       const runningNow = Math.max(0, totalMachines - stoppedNow - abnormalNow);
 
       // Hitung Availability 30 hari terakhir (sama dengan Analisis Maintenance)
+      const availabilityUnavailable =
+        Boolean(availabilityDataError) || !Array.isArray(availEventRows) || !Array.isArray(trackingRows);
+      const safeAvailEventRows = Array.isArray(availEventRows) ? availEventRows : [];
+      const safeTrackingRows = Array.isArray(trackingRows) ? trackingRows : [];
       const allowedSet = new Set(allMachineNames);
-      const availEvents: Stop[] = availEventRows
+      const availEvents: Stop[] = safeAvailEventRows
         .filter((r) => allowedSet.has(String(r.machine || '')))
         .map((r) => ({
           machine: String(r.machine),
@@ -226,7 +241,7 @@ export async function GET(req: NextRequest) {
           }
         }
       }
-      const overviewAvailEvents: Stop[] = availEventRows
+      const overviewAvailEvents: Stop[] = safeAvailEventRows
         .filter((r) => eligibleAvailSet.has(String(r.machine || '').trim().toUpperCase()))
         .map((r) => ({
           machine: String(r.machine || '').trim().toUpperCase(),
@@ -235,8 +250,8 @@ export async function GET(req: NextRequest) {
           end: r.ready_at ? new Date(r.ready_at).getTime() : null,
           active: Boolean(r.active),
         }));
-      const overviewStartedAtMs = trackingRows[0]?.started_at
-        ? new Date(trackingRows[0].started_at).getTime()
+      const overviewStartedAtMs = safeTrackingRows[0]?.started_at
+        ? new Date(safeTrackingRows[0].started_at).getTime()
         : nowMs;
       const availSummary = report(
         eligibleAvailMachines,
@@ -314,13 +329,23 @@ export async function GET(req: NextRequest) {
             total: totalMachines,
           },
           metrics: {
-            availabilityPct,
-            mttrMinutes: availSummary.mttrMs !== null ? Math.round(availSummary.mttrMs / 60000) : null,
-            mttrMs: availSummary.mttrMs,
-            mtbfMs: availSummary.mtbfMs,
-            mtbfHours: availSummary.mtbfMs !== null ? Number((availSummary.mtbfMs / 3600000).toFixed(1)) : null,
-            failureCount: availSummary.failureCount,
-            downMs: availSummary.down,
+            availabilityPct: availabilityUnavailable ? null : availabilityPct,
+            availabilityUnavailable,
+            availabilityError: availabilityUnavailable
+              ? availabilityDataError || 'Data downtime tidak tersedia.'
+              : null,
+            mttrMinutes:
+              availabilityUnavailable || availSummary.mttrMs === null
+                ? null
+                : Math.round(availSummary.mttrMs / 60000),
+            mttrMs: availabilityUnavailable ? null : availSummary.mttrMs,
+            mtbfMs: availabilityUnavailable ? null : availSummary.mtbfMs,
+            mtbfHours:
+              availabilityUnavailable || availSummary.mtbfMs === null
+                ? null
+                : Number((availSummary.mtbfMs / 3600000).toFixed(1)),
+            failureCount: availabilityUnavailable ? 0 : availSummary.failureCount,
+            downMs: availabilityUnavailable ? 0 : availSummary.down,
             closedSpk30d: Number(mttrRows[0]?.closed_count || 0),
           },
           spk: {
