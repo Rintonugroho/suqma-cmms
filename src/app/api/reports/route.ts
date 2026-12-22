@@ -163,7 +163,7 @@ export async function GET(req: NextRequest) {
           SELECT
             COUNT(*)::int AS total_today,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_today,
-            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open' AND (executed_at IS NULL OR (executed_at AT TIME ZONE 'Asia/Jakarta')::date <= date))::int AS on_time_today
+            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open' AND (executed_at IS NOT NULL AND (executed_at AT TIME ZONE 'Asia/Jakarta')::date <= date))::int AS on_time_today
           FROM jadwal_pm
           WHERE date = ${today}::date
             AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
@@ -173,7 +173,7 @@ export async function GET(req: NextRequest) {
             COUNT(*)::int AS total_month,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_month,
             COUNT(*) FILTER (WHERE date <= ${today}::date)::int AS due_month,
-            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open' AND date <= ${today}::date AND (executed_at IS NULL OR (executed_at AT TIME ZONE 'Asia/Jakarta')::date <= date))::int AS on_time_due_month
+            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open' AND date <= ${today}::date AND (executed_at IS NOT NULL AND (executed_at AT TIME ZONE 'Asia/Jakarta')::date <= date))::int AS on_time_due_month
           FROM jadwal_pm
           WHERE date >= date_trunc('month', ${today}::date)::date
             AND date < (date_trunc('month', ${today}::date) + interval '1 month')::date
@@ -509,7 +509,7 @@ export async function GET(req: NextRequest) {
             COUNT(*)::int AS total,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) <> 'open')::int AS completed,
             COUNT(*) FILTER (WHERE j.date <= ${today}::date)::int AS due_count,
-            COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND j.date <= ${today}::date AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date))::int AS completed_on_time_due,
+            COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND j.date <= ${today}::date AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date))::int AS completed_on_time_due,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(j.status, 'open')) = 'open')::int AS open_count,
             COUNT(*) FILTER (WHERE UPPER(COALESCE(j.status, '')) LIKE '%NG%' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG')::int AS ng_count,
             COUNT(*) FILTER (WHERE j.nilai_aktual IS NOT NULL)::int AS predictive_filled,

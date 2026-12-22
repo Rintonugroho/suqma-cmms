@@ -15,6 +15,7 @@ export type PmStatusFilter =
   | 'UPCOMING'
   | 'DUE_TODAY'
   | 'COMPLETED_ON_TIME'
+  | 'COMPLETED_UNKNOWN_TIME'
   | 'COMPLETED_LATE'
   | 'OVERDUE'
   | 'NG';

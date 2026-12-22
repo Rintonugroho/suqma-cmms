@@ -107,23 +107,54 @@ export default function SpkSparepartPicker({
   }, [noSpk, allowViewPr]);
 
   useEffect(() => {
-    void loadLinked();
+    const timer = window.setTimeout(() => {
+      void loadLinked();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadLinked]);
 
-  async function handleSearch(val: string) {
+  const searchTimerRef = useRef<number | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+      if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
+    };
+  }, []);
+
+  function handleSearch(val: string) {
     setQuery(val);
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    searchAbortRef.current?.abort();
+    const seq = ++searchSeqRef.current;
     const trimmed = val.trim();
     if (trimmed.length < 2) {
       setSuggestions([]);
       return;
     }
-    const res = await fetch(`/api/sparepart/parts?limit=8&q=${encodeURIComponent(trimmed)}`, {
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      const d = await res.json();
-      setSuggestions(d.data || []);
-    }
+    searchTimerRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      try {
+        const res = await fetch(`/api/sparepart/parts?limit=8&q=${encodeURIComponent(trimmed)}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || seq !== searchSeqRef.current) return;
+        if (res.ok) {
+          const d = await res.json();
+          if (controller.signal.aborted || seq !== searchSeqRef.current) return;
+          setSuggestions(d.data || []);
+        }
+      } catch {
+        // Abaikan error abort saat pengguna masih mengetik
+      }
+    }, 220);
   }
 
   async function handleIssuePart() {

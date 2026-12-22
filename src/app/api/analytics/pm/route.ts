@@ -61,6 +61,7 @@ export function parsePmAnalyticsFilters(q: URLSearchParams): PmAnalyticsFilterIn
     'DUE_TODAY',
     'COMPLETED_ON_TIME',
     'COMPLETED_LATE',
+    'COMPLETED_UNKNOWN_TIME',
     'OVERDUE',
     'NG',
   ];
@@ -201,11 +202,15 @@ function buildWhereClause(
     conds.push(`LOWER(TRIM(COALESCE(j.status, 'open'))) = 'open' AND j.date < ${pToday}::date`);
   } else if (f.pmStatus === 'COMPLETED_ON_TIME') {
     conds.push(
-      `LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)`
+      `LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)`
     );
   } else if (f.pmStatus === 'COMPLETED_LATE') {
     conds.push(
       `LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date > j.date`
+    );
+  } else if (f.pmStatus === 'COMPLETED_UNKNOWN_TIME') {
+    conds.push(
+      `LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' AND j.executed_at IS NULL`
     );
   } else if (f.pmStatus === 'NG') {
     conds.push(`(UPPER(COALESCE(j.status, '')) LIKE '%NG%' OR UPPER(COALESCE(j.hasil_eval, '')) = 'NG')`);
@@ -335,18 +340,22 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open')::int AS completed,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
-            AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+            AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
         )::int AS completed_on_time,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
             AND j.date <= ${tRef}::date
-            AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+            AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
         )::int AS completed_on_time_due,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
             AND j.executed_at IS NOT NULL
             AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date > j.date
         )::int AS completed_late,
+        COUNT(*) FILTER (
+          WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
+            AND j.executed_at IS NULL
+        )::int AS completed_unknown_time,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) = 'open' AND j.date < ${tRef}::date
         )::int AS overdue,
@@ -394,7 +403,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
             AND j.date <= ${ptRef}::date
-            AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+            AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
         )::int AS completed_on_time_due,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) = 'open' AND j.date < ${ptRef}::date
@@ -413,7 +422,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         COUNT(*)::int AS scheduled,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
-            AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+            AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
         )::int AS completed_on_time,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
@@ -445,7 +454,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
             AND j.date <= ${tRef}::date
-            AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+            AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
         )::int AS completed_on_time_due,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) = 'open' AND j.date < ${tRef}::date
@@ -474,7 +483,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
             AND j.date <= ${tRef}::date
-            AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+            AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
         )::int AS completed_on_time_due,
         COUNT(*) FILTER (
           WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) = 'open' AND j.date < ${tRef}::date
@@ -719,6 +728,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
   const completedOnTime = Number(sumRow.completed_on_time || 0);
   const completedOnTimeDue = Number(sumRow.completed_on_time_due || 0);
   const completedLate = Number(sumRow.completed_late || 0);
+  const completedUnknownTime = Number(sumRow.completed_unknown_time || 0);
   const overdue = Number(sumRow.overdue || 0);
   const dueToday = Number(sumRow.due_today || 0);
   const upcoming = Number(sumRow.upcoming || 0);
@@ -778,6 +788,8 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         t.parameter_ukur,
         CASE
           WHEN LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
+            AND j.executed_at IS NULL THEN 'COMPLETED_UNKNOWN_TIME'
+          WHEN LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
             AND j.executed_at IS NOT NULL
             AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date > j.date THEN 'COMPLETED_LATE'
           WHEN LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open' THEN 'COMPLETED_ON_TIME'
@@ -811,7 +823,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             COUNT(*) FILTER (
               WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) <> 'open'
                 AND j.date <= ${tRef}::date
-                AND (j.executed_at IS NULL OR (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
+                AND (j.executed_at IS NOT NULL AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= j.date)
             )::int AS completed_on_time_due,
             COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(j.status, 'open'))) = 'open')::int AS outstanding_tasks,
             COUNT(*) FILTER (
@@ -1080,6 +1092,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         completedOnTime,
         completedOnTimeDue,
         completedLate,
+        completedUnknownTime,
         overdue,
         overdueMachines: Number(sumRow.overdue_machines || 0),
         oldestOverdueDate: sumRow.oldest_overdue_date ? String(sumRow.oldest_overdue_date).slice(0, 10) : null,

@@ -43,6 +43,8 @@ interface OnDutyPayload {
   hasSchedule: boolean;
   scheduleDocNo: string | null;
   scheduleStatus: string | null;
+  hasUnapprovedSchedule?: boolean;
+  isApprovedSchedule?: boolean;
   onDutyNow: DutyPerson[];
   todayByShift: {
     S1: DutyPerson[];
@@ -141,11 +143,14 @@ export default function OnDutyTechniciansCard({
   }, []);
 
   useEffect(() => {
-    void loadOnDuty(false);
+    const initTimer = window.setTimeout(() => { void loadOnDuty(false); }, 0);
     const timer = window.setInterval(() => {
       void loadOnDuty(true);
     }, 60_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+    };
   }, [loadOnDuty]);
 
   const activeList = useMemo<DutyPerson[]>(() => {
@@ -294,12 +299,16 @@ export default function OnDutyTechniciansCard({
             {error}
           </div>
         ) : !data?.hasSchedule ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/80 px-3.5 py-4 text-center">
-            <p className="text-xs font-bold text-slate-700">
-              Jadwal shift pekan ini belum diisi
+          <div className={`rounded-xl border border-dashed px-3.5 py-4 text-center ${data?.hasUnapprovedSchedule ? 'border-amber-300 bg-amber-50/80' : 'border-slate-300 bg-slate-50/80'}`}>
+            <p className={`text-xs font-bold ${data?.hasUnapprovedSchedule ? 'text-amber-900' : 'text-slate-700'}`}>
+              {data?.hasUnapprovedSchedule
+                ? 'Jadwal shift resmi belum disetujui Plant Manager'
+                : 'Jadwal shift pekan ini belum tersedia'}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Isi matriks jadwal di menu Jadwal Shift agar daftar personel On Duty tampil otomatis di sini.
+            <p className={`mt-1 text-[11px] ${data?.hasUnapprovedSchedule ? 'text-amber-800' : 'text-slate-500'}`}>
+              {data?.hasUnapprovedSchedule
+                ? `Status saat ini: ${data.scheduleStatus === 'MENUNGGU_APPROVE_PM' ? 'Menunggu Persetujuan Plant Manager' : data.scheduleStatus === 'MENUNGGU_CHECK_MGR' ? 'Menunggu Pemeriksaan Manager Maintenance' : 'Draft'}. Daftar Teknisi On Duty hanya menggunakan jadwal resmi yang telah disetujui Plant Manager.`
+                : 'Buat dan ajukan jadwal di menu Jadwal Shift hingga disetujui Plant Manager agar daftar personel On Duty tampil otomatis.'}
             </p>
             {onOpenSchedule && (
               <button
@@ -307,7 +316,7 @@ export default function OnDutyTechniciansCard({
                 onClick={onOpenSchedule}
                 className="mt-2.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-700"
               >
-                Isi Jadwal Shift
+                {data?.hasUnapprovedSchedule ? 'Lihat / Proses Jadwal Shift' : 'Isi Jadwal Shift'}
               </button>
             )}
           </div>

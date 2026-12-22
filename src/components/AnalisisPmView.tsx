@@ -44,7 +44,7 @@ interface PmTaskRow {
   jumlah_personel: number;
   responsible_party: string;
   status: string;
-  computedStatus: 'UPCOMING' | 'DUE_TODAY' | 'COMPLETED_ON_TIME' | 'COMPLETED_LATE' | 'OVERDUE';
+  computedStatus: 'UPCOMING' | 'DUE_TODAY' | 'COMPLETED_ON_TIME' | 'COMPLETED_LATE' | 'COMPLETED_UNKNOWN_TIME' | 'OVERDUE';
   comment: string | null;
   executed_at: string | null;
   executed_by: string | null;
@@ -331,6 +331,8 @@ function pmComputedStatusBadge(
       return { label: tr('Selesai', 'Completed'), cls: 'bg-emerald-50 text-[#059669] border-emerald-200' };
     case 'COMPLETED_LATE':
       return { label: tr('Selesai Terlambat', 'Completed Late'), cls: 'bg-orange-50 text-[#EA580C] border-orange-200' };
+    case 'COMPLETED_UNKNOWN_TIME':
+      return { label: tr('Waktu Tidak Diketahui', 'Time Unknown'), cls: 'bg-slate-100 text-[#475569] border-slate-300' };
     case 'OVERDUE':
       return { label: tr('Terlambat', 'Overdue'), cls: 'bg-rose-50 text-[#DC2626] border-rose-200' };
     case 'DUE_TODAY':
