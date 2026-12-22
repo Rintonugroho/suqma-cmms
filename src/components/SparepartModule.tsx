@@ -1188,6 +1188,7 @@ export default function SparepartModule({
     setTxPoQuery('');
     setTxSearchPart('');
     setTxPartSuggestions([]);
+    resetNonPo();
     setSelectedTxPartStock(Number(po.current_stock ?? 0));
     setTxPartUsages([]);
     setTxPoLookupNote(
@@ -1220,10 +1221,11 @@ export default function SparepartModule({
   function unlinkPoFromTx(clearNumbers = false) {
     txPoLookupSeqRef.current++;
     setTxPoLookupLoading(false);
+    const prevLinked = txLinkedPo;
     setTxLinkedPo(null);
     setTxPoGroupItems([]);
-    setTxPoCandidates([]);
-    setTxPoLookupNote('Tautan PO dilepas — transaksi akan dicatat sebagai Barang Masuk Non-PO.');
+    if (prevLinked) { setTxPoCandidates((p) => (p.some((x) => x.id_monitoring === prevLinked.id_monitoring) ? p : [prevLinked, ...p])); setTxHadActivePoUnlinked(true); setTxNonPoConfirmed(true); } else { setTxPoCandidates([]); }
+    setTxPoLookupNote('Tautan PO dilepas — pilih PO lain atau isi alasan penerimaan Non-PO.');
     setTxForm((prev) => ({
       ...prev,
       id_monitoring: '',
@@ -1276,6 +1278,7 @@ export default function SparepartModule({
     setTxPoLookupLoading(true);
     setTxPoLookupNote('');
     setTxPoCandidates([]);
+    resetNonPo();
     try {
       const hits = await fetchReceivablePos({ item_id: itemId, limit: 20 });
       if (seq !== txPoLookupSeqRef.current) return;
@@ -1337,6 +1340,7 @@ export default function SparepartModule({
       setTxPoCandidates([]);
       setTxPoInlineMode(null);
       setTxPoInlineSuggestions([]);
+      resetNonPo();
     }
     setTxForm((prev) => ({
       ...prev,
@@ -1371,6 +1375,10 @@ export default function SparepartModule({
   }
 
 
+  const [txNonPoConfirmed, setTxNonPoConfirmed] = useState(false);
+  const [txNonPoReason, setTxNonPoReason] = useState('');
+  const [txHadActivePoUnlinked, setTxHadActivePoUnlinked] = useState(false);
+  function resetNonPo() { setTxNonPoConfirmed(false); setTxNonPoReason(''); setTxHadActivePoUnlinked(false); }
   const scanRun = useRef(0);
   function bumpScanRun() {
     scanRun.current += 1;
@@ -1943,6 +1951,8 @@ export default function SparepartModule({
       });
       return;
     }
+    if (txForm.tx_type === 'IN' && txPoLookupLoading) { setNotice({ type: 'err', text: 'Sedang memeriksa daftar PO aktif. Mohon tunggu sebentar.' }); return; }
+    if (txForm.tx_type === 'IN' && !txForm.id_monitoring && (txPoCandidates.length > 0 || txHadActivePoUnlinked) && (!txNonPoConfirmed || txNonPoReason.trim().length < 3)) { setNotice({ type: 'err', text: 'Pilih nomor PO aktif yang sesuai, atau centang Penerimaan Non-PO dan isi alasan (min. 3 karakter).' }); return; }
 
     const draftKey = JSON.stringify({
       tx_type: txForm.tx_type,
@@ -1960,6 +1970,8 @@ export default function SparepartModule({
       checked_by: txForm.checked_by,
       location: txForm.location,
       remark: txForm.remark,
+      non_po_confirmed: txNonPoConfirmed,
+      non_po_reason: txNonPoReason.trim(),
     });
     if (!txRequestIdRef.current || txDraftKeyRef.current !== draftKey) {
       txRequestIdRef.current = createTxRequestId();
@@ -1979,10 +1991,13 @@ export default function SparepartModule({
           unit: txForm.item_unit || undefined,
           request_id: reqId,
           id_monitoring: txForm.id_monitoring ? Number(txForm.id_monitoring) : undefined,
+          non_po_confirmed: txNonPoConfirmed,
+          non_po_reason: txNonPoReason.trim() || undefined,
         }),
       });
       const d = await res.json();
       if (!res.ok) {
+        if (res.status === 409 && d.code === 'ACTIVE_PO_SELECTION_REQUIRED' && txForm.item_id) void lookupReceivablePosForItem(txForm.item_id, txForm.location);
         if (res.status >= 400 && res.status < 500) {
           txRequestIdRef.current = null;
           txDraftKeyRef.current = '';
@@ -1999,6 +2014,7 @@ export default function SparepartModule({
       setTxLinkedPo(null);
       setTxPoLookupNote('');
       setTxPoCandidates([]);
+      resetNonPo();
       if (hadMonitoring && (prevPoKey || prevPpKey)) {
         void refreshPoGroupItems(prevPoKey, prevPpKey);
       } else {
@@ -2084,7 +2100,7 @@ export default function SparepartModule({
 
   async function handlePrAction(
     action: 'CHECK_MGR' | 'APPROVE_PM' | 'REJECT' | 'RESUBMIT',
-    target: { id_pp?: number; pp_no?: string },
+    target: { id_pp?: number; pp_no?: string; expected_ids?: number[] },
     rejectionReason?: string
   ) {
     const rejection_reason = action === 'REJECT' ? String(rejectionReason || '').trim() : undefined;
@@ -2256,7 +2272,16 @@ export default function SparepartModule({
     }
   }
 
-  async function handleBulkOpnameAction(action: 'POST_ALL_DRAFT' | 'CANCEL_ALL_DRAFT', batchId?: string) {
+  async function handleBulkOpnameAction(
+    action: 'POST_SELECTED' | 'CANCEL_SELECTED',
+    auditIds: string[],
+    batchId?: string
+  ) {
+    const cleanIds = Array.from(new Set(auditIds.map((id) => String(id || "").trim()).filter(Boolean)));
+    if (!batchId && cleanIds.length === 0) {
+      setNotice({ type: 'err', text: 'Pilih minimal 1 draf Stock Opname terlebih dahulu.' });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -2264,7 +2289,8 @@ export default function SparepartModule({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: batchId ? (action === 'POST_ALL_DRAFT' ? 'POST_BATCH' : 'CANCEL_BATCH') : action,
+          action: batchId ? (action === 'POST_SELECTED' ? 'POST_BATCH' : 'CANCEL_BATCH') : action,
+          ...(cleanIds.length > 0 ? { audit_ids: cleanIds } : {}),
           ...(batchId ? { batch_id: batchId } : {}),
         }),
       });
@@ -2421,13 +2447,10 @@ export default function SparepartModule({
           }}
           txForm={txForm}
           onPatchTxForm={(patch) => {
-            if (patch.tx_type === 'OUT') {
-              setTxLinkedPo(null);
-              setTxPoCandidates([]);
-              setTxPoGroupItems([]);
-              setTxPoLookupNote('');
+            if (patch.tx_type === 'OUT' || patch.item_id === '') {
+              setTxLinkedPo(null); setTxPoCandidates([]); setTxPoGroupItems([]); setTxPoLookupNote(""); resetNonPo();
             }
-            setTxForm((prev) => ({ ...prev, ...patch }));
+            setTxForm((prev) => ({ ...prev, ...patch, ...(patch.item_id === '' ? { id_monitoring: '', po_no: '', pp_no: '' } : {}) }));
             if (patch.tx_type === 'IN' && txForm.item_id && !txForm.id_monitoring) {
               void lookupReceivablePosForItem(txForm.item_id, txForm.location);
             }
@@ -2442,6 +2465,14 @@ export default function SparepartModule({
           onSelectPart={(p, forcedType) => selectPartForTx(p, forcedType)}
           selectedPartStock={selectedTxPartStock}
           txLinkedPo={txLinkedPo}
+          txPoCandidates={txPoCandidates}
+          txPoLookupLoading={txPoLookupLoading}
+          txPoLookupNote={txPoLookupNote}
+          txNonPoConfirmed={txNonPoConfirmed}
+          txNonPoReason={txNonPoReason}
+          txHadActivePoUnlinked={txHadActivePoUnlinked}
+          onSelectPoCandidate={(po) => applyPoToTxForm(po)}
+          onChangeNonPo={(c, r) => { setTxNonPoConfirmed(c); if (r !== undefined) setTxNonPoReason(r); }}
           onUnlinkPo={() => unlinkPoFromTx(false)}
           onConfirmSubmitMobileTx={submitTxCore}
         />
@@ -3261,25 +3292,26 @@ export default function SparepartModule({
                     </div>
                   )}
 
-                  {!txLinkedPo && txPoCandidates.length > 0 && (
-                    <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
-                      <p className="text-[11px] font-bold text-amber-900">
-                        Ditemukan {txPoCandidates.length} PO/PP siap terima untuk {txForm.item_id} — klik salah satu untuk menautkan:
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {txPoCandidates.map((po) => (
-                          <button
-                            key={po.id_monitoring}
-                            type="button"
-                            onClick={() => applyPoToTxForm(po)}
-                            className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-left text-[11px] font-semibold text-slate-800 hover:bg-amber-100"
-                          >
-                            <strong>{po.po_no ? `PO ${po.po_no}` : 'Tanpa No. PO'}</strong> • PP {po.pp_no} • Sisa{' '}
-                            <span className="text-emerald-700">
-                              {po.qty_remaining} {po.unit}
-                            </span>
-                          </button>
-                        ))}
+                  {!txLinkedPo && (txPoCandidates.length > 0 || txHadActivePoUnlinked) && (
+                    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5">
+                      <p className="text-[11px] font-bold text-amber-950">Wajib pilih PO aktif ({txPoCandidates.length}) untuk {txForm.item_id}, atau tandai Non-PO beserta alasan:</p>
+                      {txPoCandidates.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {txPoCandidates.map((po) => (
+                            <button key={po.id_monitoring} type="button" onClick={() => applyPoToTxForm(po)} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-left text-[11px] font-semibold text-slate-800 hover:bg-amber-100">
+                              <strong>{po.po_no ? `PO ${po.po_no}` : "Tanpa No. PO"}</strong> • PP {po.pp_no} • Sisa <span className="text-emerald-700">{po.qty_remaining} {po.unit}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="space-y-1.5 border-t border-amber-200 pt-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-bold text-amber-950">
+                          <input type="checkbox" checked={txNonPoConfirmed} onChange={(e) => setTxNonPoConfirmed(e.target.checked)} className="h-3.5 w-3.5 rounded border-amber-400 text-sky-600" />
+                          <span>Catat sebagai penerimaan Non-PO (bukan dari PO aktif di atas)</span>
+                        </label>
+                        {txNonPoConfirmed && (
+                          <input type="text" required value={txNonPoReason} onChange={(e) => setTxNonPoReason(e.target.value)} placeholder="Wajib isi alasan Non-PO (min. 3 karakter, misal: retur/pembelian tunai/stok awal)..." className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-slate-900" />
+                        )}
                       </div>
                     </div>
                   )}

@@ -74,6 +74,8 @@ interface OverviewData {
   };
   metrics?: {
     availabilityPct: number | null;
+    availabilityUnavailable?: boolean;
+    availabilityError?: string | null;
     mttrMinutes: number | null;
     mttrMs?: number | null;
     mtbfMs?: number | null;
@@ -283,6 +285,13 @@ export default function BerandaView({
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [nowClock, setNowClock] = useState<Date | null>(null);
   const [techTab, setTechTab] = useState<'MINE' | 'UNASSIGNED'>('MINE');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [retryingOverview, setRetryingOverview] = useState(false);
+
+  const retryLoadOverview = useCallback(() => {
+    setRetryingOverview(true);
+    setReloadKey((k) => k + 1);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -293,18 +302,25 @@ export default function BerandaView({
           setData(d);
           setLastUpdated(new Date());
           setError('');
+          setRetryingOverview(false);
         }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Gagal memuat data.');
+          setRetryingOverview(false);
         }
       });
 
+    return () => {
+      controller.abort();
+    };
+  }, [reloadKey]);
+
+  useEffect(() => {
     const t0 = window.setTimeout(() => setNowClock(new Date()), 0);
     const timer = window.setInterval(() => setNowClock(new Date()), 30000);
     return () => {
-      controller.abort();
       window.clearTimeout(t0);
       window.clearInterval(timer);
     };
@@ -831,9 +847,15 @@ export default function BerandaView({
                   className="pr-3 text-left"
                 >
                   <p className="text-xs text-[#64748B]">Availability</p>
-                  <p className="mt-0.5 text-xl font-extrabold text-[#059669]">
-                    {formatPercent(data.metrics?.availabilityPct, lang, 1, '—')}
-                  </p>
+                  {data.metrics?.availabilityUnavailable ? (
+                    <p className="mt-0.5 text-sm font-extrabold text-[#B45309]">
+                      {tr('Data tidak tersedia', 'Data unavailable')}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-xl font-extrabold text-[#059669]">
+                      {formatPercent(data.metrics?.availabilityPct, lang, 1, '—')}
+                    </p>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -847,6 +869,28 @@ export default function BerandaView({
                 </button>
               </div>
             </div>
+
+            {data.metrics?.availabilityUnavailable && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <div className="min-w-0">
+                  <p className="font-bold">
+                    {tr('Data tidak tersedia — Availability', 'Data unavailable — Availability')}
+                  </p>
+                  <p className="text-[11px] text-amber-800">
+                    {data.metrics.availabilityError ||
+                      tr('Gagal mengambil data downtime mesin.', 'Failed to fetch machine downtime data.')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={retryingOverview}
+                  onClick={retryLoadOverview}
+                  className="shrink-0 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  {retryingOverview ? tr('Memuat...', 'Retrying...') : tr('Coba lagi', 'Retry')}
+                </button>
+              </div>
+            )}
 
             {/* QUICK ACTIONS: Buat SPK & Jadwal Shift */}
             <div className="grid grid-cols-2 gap-2.5">
@@ -1003,14 +1047,51 @@ export default function BerandaView({
           />
         </section>
 
+        {data.metrics?.availabilityUnavailable && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+          >
+            <div>
+              <p className="font-bold">
+                {tr('Status Availability: Data tidak tersedia', 'Availability status: Data unavailable')}
+              </p>
+              <p className="mt-0.5 text-amber-800">
+                {data.metrics.availabilityError ||
+                  tr('Pengambilan data downtime gagal. Angka Availability tidak ditampilkan agar tidak menyesatkan.', 'Failed to fetch downtime data. Availability is withheld.')}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={retryingOverview}
+              onClick={retryLoadOverview}
+              className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+            >
+              {retryingOverview ? tr('Memuat ulang...', 'Retrying...') : tr('Coba lagi', 'Retry')}
+            </button>
+          </div>
+        )}
+
         {/* ROW 2 — MAIN KPI (Availability, SPK Aktif, MTTR, Kepatuhan PM) */}
         <section aria-label={tr('KPI Utama', 'Main KPIs')} className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <KpiCard
             title="Availability"
-            value={formatPercent(data.metrics?.availabilityPct, lang, 1, '—')}
-            valueTone="success"
-            subtitle={tr('30 hari terakhir', 'Last 30 days')}
-            onClick={() => onNavigate('analisis', 'AVAILABILITY')}
+            value={
+              data.metrics?.availabilityUnavailable
+                ? tr('Data tidak tersedia', 'Data unavailable')
+                : formatPercent(data.metrics?.availabilityPct, lang, 1, '—')
+            }
+            valueTone={data.metrics?.availabilityUnavailable ? undefined : 'success'}
+            subtitle={
+              data.metrics?.availabilityUnavailable
+                ? data.metrics.availabilityError || tr('Pengambilan data downtime gagal', 'Downtime fetch failed')
+                : tr('30 hari terakhir', 'Last 30 days')
+            }
+            onClick={
+              data.metrics?.availabilityUnavailable
+                ? retryLoadOverview
+                : () => onNavigate('analisis', 'AVAILABILITY')
+            }
             icon={
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 12h4l2.5-6 4 12 2.5-6H21" />

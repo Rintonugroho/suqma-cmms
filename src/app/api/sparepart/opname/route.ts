@@ -226,9 +226,13 @@ export async function PATCH(req: NextRequest) {
     const auditId = String(body.audit_id || '').trim();
     const batchId = body.batch_id ? String(body.batch_id).trim() : null;
     const action = String(body.action || '').trim().toUpperCase();
+    const rawAuditIds = Array.isArray(body.audit_ids) ? body.audit_ids : null;
+    const auditIds = rawAuditIds
+      ? Array.from(new Set(rawAuditIds.map((v: unknown) => String(v || "").trim()).filter(Boolean)))
+      : [];
 
-    // 1. Aksi Massal: POST_ALL_DRAFT atau POST_BATCH (memperhitungkan mutasi setelah captured_at)
-    if (action === 'POST_ALL_DRAFT' || action === 'POST_BATCH') {
+    // 1. Aksi Massal: POST_SELECTED (wajib daftar audit_ids eksplisit) atau POST_BATCH
+    if (action === 'POST_SELECTED' || action === 'POST_ALL_DRAFT' || action === 'POST_BATCH') {
       if (!canPostOpname(user.role_akses)) {
         return NextResponse.json(
           { error: 'Posting Stock Opname khusus Manager Maintenance atau Plant Manager.' },
@@ -238,8 +242,15 @@ export async function PATCH(req: NextRequest) {
       if (action === 'POST_BATCH' && !batchId) {
         return NextResponse.json({ error: 'batch_id wajib diisi untuk POST_BATCH.' }, { status: 400 });
       }
+      if (action !== 'POST_BATCH' && auditIds.length === 0) {
+        return NextResponse.json(
+          { error: 'Daftar audit_ids yang dipilih wajib dikirim secara eksplisit agar draf tersembunyi tidak ikut terposting.' },
+          { status: 400 }
+        );
+      }
 
       const targetBatch = action === 'POST_BATCH' ? batchId : null;
+      const auditIdsParam = auditIds.length > 0 ? auditIds : null;
       const bulkPosted = await sql`
         WITH target_drafts AS (
           SELECT DISTINCT ON (l.item_id)
@@ -247,6 +258,7 @@ export async function PATCH(req: NextRequest) {
             COALESCE(l.captured_at, l.created_at) AS captured_ts
           FROM stock_opname_logs l
           WHERE l.process_status = 'DRAFT'
+            AND (${auditIdsParam}::text[] IS NULL OR l.audit_id = ANY(${auditIdsParam}::text[]))
             AND (${targetBatch}::text IS NULL OR l.batch_id = ${targetBatch})
           ORDER BY l.item_id, l.created_at DESC
         ),
@@ -384,22 +396,30 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    // 2. Aksi Massal: CANCEL_ALL_DRAFT atau CANCEL_BATCH
-    if (action === 'CANCEL_ALL_DRAFT' || action === 'CANCEL_BATCH') {
+    // 2. Aksi Massal: CANCEL_SELECTED (wajib daftar audit_ids eksplisit) atau CANCEL_BATCH
+    if (action === 'CANCEL_SELECTED' || action === 'CANCEL_ALL_DRAFT' || action === 'CANCEL_BATCH') {
       if (!canManageInventory(user.role_akses)) {
         return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
       }
       if (action === 'CANCEL_BATCH' && !batchId) {
         return NextResponse.json({ error: 'batch_id wajib diisi untuk CANCEL_BATCH.' }, { status: 400 });
       }
+      if (action !== 'CANCEL_BATCH' && auditIds.length === 0) {
+        return NextResponse.json(
+          { error: 'Daftar audit_ids yang dipilih wajib dikirim secara eksplisit sebelum pembatalan massal.' },
+          { status: 400 }
+        );
+      }
 
       const targetBatch = action === 'CANCEL_BATCH' ? batchId : null;
+      const auditIdsParam = auditIds.length > 0 ? auditIds : null;
       const cancelled = await sql`
         UPDATE stock_opname_logs
         SET
           process_status = 'CANCELLED',
           remark = COALESCE(remark, '') || ' [Dibatalkan massal oleh ' || ${user.nama_karyawan} || ']'
         WHERE process_status = 'DRAFT'
+          AND (${auditIdsParam}::text[] IS NULL OR audit_id = ANY(${auditIdsParam}::text[]))
           AND (${targetBatch}::text IS NULL OR batch_id = ${targetBatch})
         RETURNING audit_id
       `;

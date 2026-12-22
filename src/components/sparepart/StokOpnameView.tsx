@@ -62,7 +62,7 @@ export interface StokOpnameViewProps {
   allowPostOp: boolean;
   onOpenScanner: () => void;
   onSingleOpnameAction: (auditId: string, action: 'POST' | 'CANCEL') => Promise<void>;
-  onBulkOpnameAction: (action: 'POST_ALL_DRAFT' | 'CANCEL_ALL_DRAFT', batchId?: string) => Promise<void>;
+  onBulkOpnameAction: (action: 'POST_SELECTED' | 'CANCEL_SELECTED', auditIds: string[], batchId?: string) => Promise<void>;
   // Excel Import
   opImportCat: string;
   onChangeImportCat: (c: string) => void;
@@ -126,10 +126,59 @@ export default function StokOpnameView(props: StokOpnameViewProps) {
     run: () => Promise<void>;
   } | null>(null);
 
+  const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
+
   const draftItems = useMemo(
     () => opList.filter((o) => o.process_status === 'DRAFT'),
     [opList]
   );
+
+  const selectedDraftSet = useMemo(() => new Set(selectedDraftIds), [selectedDraftIds]);
+  const visibleSelectedDrafts = useMemo(
+    () => draftItems.filter((d) => selectedDraftSet.has(d.audit_id)),
+    [draftItems, selectedDraftSet]
+  );
+  const allVisibleDraftsSelected =
+    draftItems.length > 0 && visibleSelectedDrafts.length === draftItems.length;
+
+  const selectedDraftSummary = useMemo(() => {
+    let changedCount = 0;
+    let matchedCount = 0;
+    let totalPlus = 0;
+    let totalMinus = 0;
+    let netDiff = 0;
+    let postMoveCount = 0;
+    for (const d of visibleSelectedDrafts) {
+      const pendingMove = Number(d.pending_movement || 0);
+      if (pendingMove !== 0) postMoveCount += 1;
+      const estDiff = Math.round((Number(d.difference || 0) + pendingMove) * 10000) / 10000;
+      if (estDiff === 0) {
+        matchedCount += 1;
+      } else {
+        changedCount += 1;
+        if (estDiff > 0) totalPlus = Math.round((totalPlus + estDiff) * 10000) / 10000;
+        else totalMinus = Math.round((totalMinus + Math.abs(estDiff)) * 10000) / 10000;
+      }
+      netDiff = Math.round((netDiff + estDiff) * 10000) / 10000;
+    }
+    return { changedCount, matchedCount, totalPlus, totalMinus, netDiff, postMoveCount };
+  }, [visibleSelectedDrafts]);
+
+  function toggleDraftSelection(auditId: string) {
+    setSelectedDraftIds((prev) =>
+      prev.includes(auditId) ? prev.filter((id) => id !== auditId) : [...prev, auditId]
+    );
+  }
+
+  function toggleAllVisibleDrafts() {
+    const visibleIds = draftItems.map((d) => d.audit_id);
+    if (allVisibleDraftsSelected) {
+      const visSet = new Set(visibleIds);
+      setSelectedDraftIds((prev) => prev.filter((id) => !visSet.has(id)));
+    } else {
+      setSelectedDraftIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }
   const historyItems = useMemo(
     () => opList.filter((o) => o.process_status !== 'DRAFT'),
     [opList]
@@ -737,57 +786,103 @@ export default function StokOpnameView(props: StokOpnameViewProps) {
             </div>
 
             {activeSubTab === 'DRAFT' && draftItems.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5">
-                <span className="inline-flex items-center gap-2 text-[13px] font-bold text-[#92400E]">
-                  <SpIcon name="alertTriangle" className="h-4 w-4 text-[#D97706]" />
-                  <span>
-                    {draftItems.length} {tr('draf menunggu posting ke saldo stok resmi', 'drafts pending official stock posting')}
-                  </span>
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {allowPostOp && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        setConfirmAction({
-                          title: tr('Posting Semua Draf Opname', 'Post All Opname Drafts'),
-                          message: tr(
-                            `Posting ${draftItems.length} draf Stock Opname ke saldo stok resmi? Mutasi pasca-hitung akan direkonsiliasi otomatis oleh server.`,
-                            `Post ${draftItems.length} Stock Opname drafts to official stock balance?`
-                          ),
-                          confirmLabel: tr('Posting Semua', 'Post All'),
-                          run: () => onBulkOpnameAction('POST_ALL_DRAFT'),
-                        })
-                      }
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#059669] px-3 text-[12.5px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      <SpIcon name="checkCircle" className="h-4 w-4" />
-                      <span>{tr(`Posting Semua (${draftItems.length})`, `Post All (${draftItems.length})`)}</span>
-                    </button>
-                  )}
-                  {allowInv && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        setConfirmAction({
-                          title: tr('Batalkan Semua Draf', 'Cancel All Drafts'),
-                          message: tr(
-                            `Batalkan seluruh ${draftItems.length} draf Stock Opname?`,
-                            `Cancel all ${draftItems.length} Stock Opname drafts?`
-                          ),
-                          confirmLabel: tr('Batalkan Semua', 'Cancel All'),
-                          danger: true,
-                          run: () => onBulkOpnameAction('CANCEL_ALL_DRAFT'),
-                        })
-                      }
-                      className="inline-flex h-9 items-center rounded-lg border border-rose-200 bg-white px-3 text-[12.5px] font-bold text-[#DC2626] hover:bg-rose-50 disabled:opacity-50"
-                    >
-                      {tr('Batalkan Semua', 'Cancel All')}
-                    </button>
-                  )}
+              <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-bold text-[#92400E]">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleDraftsSelected}
+                        onChange={toggleAllVisibleDrafts}
+                        className="h-4 w-4 rounded border-amber-400 text-[#0284C7] focus:ring-[#0284C7]"
+                      />
+                      <span>
+                        {tr(`Pilih semua yang tampil (${draftItems.length})`, `Select all visible (${draftItems.length})`)}
+                      </span>
+                    </label>
+                    <span className="rounded-full bg-white px-2.5 py-0.5 text-[12px] font-bold text-[#0F172A] border border-amber-200">
+                      {tr('Dipilih:', 'Selected:')} {visibleSelectedDrafts.length} / {draftItems.length}
+                    </span>
+                    {visibleSelectedDrafts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDraftIds([])}
+                        className="text-[12px] font-semibold text-[#92400E] underline hover:text-[#78350F]"
+                      >
+                        {tr('Kosongkan pilihan', 'Clear selection')}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {allowPostOp && (
+                      <button
+                        type="button"
+                        disabled={busy || visibleSelectedDrafts.length === 0}
+                        onClick={() => {
+                          const ids = visibleSelectedDrafts.map((d) => d.audit_id);
+                          const sum = selectedDraftSummary;
+                          const netLabel =
+                            sum.netDiff > 0
+                              ? `+${fmtNum(sum.netDiff, lang)}`
+                              : fmtNum(sum.netDiff, lang);
+                          setConfirmAction({
+                            title: tr('Konfirmasi Posting Draf Terpilih', 'Confirm Post Selected Drafts'),
+                            message: tr(
+                              `Posting ${ids.length} draf Stock Opname yang dipilih secara eksplisit ke saldo stok resmi? Ringkasan selisih: ${sum.changedCount} item berselisih, ${sum.matchedCount} item sesuai | Total lebih: +${fmtNum(sum.totalPlus, lang)} | Total kurang: -${fmtNum(sum.totalMinus, lang)} | Selisih bersih: ${netLabel}${sum.postMoveCount > 0 ? ` (${sum.postMoveCount} item memiliki mutasi pasca-hitung yang akan direkonsiliasi otomatis)` : ""}. Draf yang tidak dipilih tidak akan diproses.`,
+                              `Post ${ids.length} explicitly selected Stock Opname drafts? Variance summary: ${sum.changedCount} with variance, ${sum.matchedCount} matched | Surplus: +${fmtNum(sum.totalPlus, lang)} | Shortage: -${fmtNum(sum.totalMinus, lang)} | Net variance: ${netLabel}. Unselected drafts will not be affected.`
+                            ),
+                            confirmLabel: tr(`Posting ${ids.length} Item`, `Post ${ids.length} Items`),
+                            run: async () => {
+                              await onBulkOpnameAction('POST_SELECTED', ids);
+                              const doneSet = new Set(ids);
+                              setSelectedDraftIds((prev) => prev.filter((id) => !doneSet.has(id)));
+                            },
+                          });
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#059669] px-3 text-[12.5px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <SpIcon name="checkCircle" className="h-4 w-4" />
+                        <span>{tr(`Posting Terpilih (${visibleSelectedDrafts.length})`, `Post Selected (${visibleSelectedDrafts.length})`)}</span>
+                      </button>
+                    )}
+                    {allowInv && (
+                      <button
+                        type="button"
+                        disabled={busy || visibleSelectedDrafts.length === 0}
+                        onClick={() => {
+                          const ids = visibleSelectedDrafts.map((d) => d.audit_id);
+                          setConfirmAction({
+                            title: tr('Batalkan Draf Terpilih', 'Cancel Selected Drafts'),
+                            message: tr(
+                              `Batalkan ${ids.length} draf Stock Opname yang dipilih secara eksplisit? Draf lain yang tidak dipilih tetap aman.`,
+                              `Cancel ${ids.length} explicitly selected Stock Opname drafts? Unselected drafts remain untouched.`
+                            ),
+                            confirmLabel: tr(`Batalkan ${ids.length} Draf`, `Cancel ${ids.length} Drafts`),
+                            danger: true,
+                            run: async () => {
+                              await onBulkOpnameAction('CANCEL_SELECTED', ids);
+                              const doneSet = new Set(ids);
+                              setSelectedDraftIds((prev) => prev.filter((id) => !doneSet.has(id)));
+                            },
+                          });
+                        }}
+                        className="inline-flex h-9 items-center rounded-lg border border-rose-200 bg-white px-3 text-[12.5px] font-bold text-[#DC2626] hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        {tr(`Batalkan Terpilih (${visibleSelectedDrafts.length})`, `Cancel Selected (${visibleSelectedDrafts.length})`)}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {visibleSelectedDrafts.length > 0 && (
+                  <p className="text-[12px] font-medium text-[#78350F] tabular-nums">
+                    {tr('Ringkasan terpilih:', 'Selected summary:')}{' '}
+                    <strong>{selectedDraftSummary.changedCount}</strong> {tr("berselisih", "variance")} ·{" "}
+                    <strong>{selectedDraftSummary.matchedCount}</strong> {tr("sesuai", "matched")} ·{" "}
+                    {tr("Lebih", "Surplus")}: <strong className="text-[#0369A1]">+{fmtNum(selectedDraftSummary.totalPlus, lang)}</strong> ·{" "}
+                    {tr("Kurang", "Shortage")}: <strong className="text-[#DC2626]">-{fmtNum(selectedDraftSummary.totalMinus, lang)}</strong> ·{" "}
+                    {tr("Bersih", "Net")}: <strong>{selectedDraftSummary.netDiff > 0 ? `+${fmtNum(selectedDraftSummary.netDiff, lang)}` : fmtNum(selectedDraftSummary.netDiff, lang)}</strong>
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -810,8 +905,24 @@ export default function StokOpnameView(props: StokOpnameViewProps) {
             <div className="divide-y divide-[#EEF2F6]">
               {(activeSubTab === 'DRAFT' ? draftItems : historyItems).map((op) => {
                 const pendingMove = Number(op.pending_movement || 0);
+                const isDraftRow = op.process_status === 'DRAFT';
+                const isChecked = isDraftRow && selectedDraftSet.has(op.audit_id);
                 return (
-                  <div key={op.audit_id} className="flex flex-wrap items-start justify-between gap-3 p-4 hover:bg-[#F8FAFC]">
+                  <div
+                    key={op.audit_id}
+                    className={`flex flex-wrap items-start justify-between gap-3 p-4 hover:bg-[#F8FAFC] ${isChecked ? "bg-sky-50/50" : ""}`}
+                  >
+                    {isDraftRow && (
+                      <div className="pt-0.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih draf ${op.item_id}`}
+                          checked={isChecked}
+                          onChange={() => toggleDraftSelection(op.audit_id)}
+                          className="h-4 w-4 cursor-pointer rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                        />
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="rounded-md bg-[#0F172A] px-2 py-0.5 font-mono text-[11px] font-bold text-white">

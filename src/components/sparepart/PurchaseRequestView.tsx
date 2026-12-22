@@ -39,7 +39,7 @@ export interface PurchaseRequestViewProps {
   onOpenScanner: () => void;
   onExecutePrAction: (
     action: 'CHECK_MGR' | 'APPROVE_PM' | 'REJECT' | 'RESUBMIT',
-    target: { id_pp?: number; pp_no?: string },
+    target: { id_pp?: number; pp_no?: string; expected_ids?: number[] },
     rejectionReason?: string
   ) => Promise<void>;
 }
@@ -191,11 +191,56 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
   // Clean dialogs (replacing window.confirm & window.prompt)
   const [confirmApprove, setConfirmApprove] = useState<{
     action: 'CHECK_MGR' | 'APPROVE_PM' | 'RESUBMIT';
-    target: { id_pp?: number; pp_no?: string };
+    target: { id_pp?: number; pp_no?: string; expected_ids?: number[] };
     title: string;
     message: string;
     confirmLabel: string;
   } | null>(null);
+
+  const [docReviewModal, setDocReviewModal] = useState<{
+    action: 'CHECK_MGR' | 'APPROVE_PM';
+    ppNo: string;
+    visibleIds: number[];
+    loading: boolean;
+    error: string | null;
+    allItems: PrRow[];
+  } | null>(null);
+
+  async function openDocApprovalReview(action: 'CHECK_MGR' | 'APPROVE_PM', ppNo: string, visibleItems: PrRow[]) {
+    const visibleIds = visibleItems.map((it) => it.id_pp);
+    setDocReviewModal({ action, ppNo, visibleIds, loading: true, error: null, allItems: [] });
+    try {
+      const res = await fetch(`/api/sparepart/pr?pp_no=${encodeURIComponent(ppNo)}`, { cache: "no-store" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(d.data)) {
+        setDocReviewModal((prev) =>
+          prev && prev.ppNo === ppNo
+            ? {
+                ...prev,
+                loading: false,
+                error: d.error || tr("Gagal memuat seluruh item dokumen PP.", "Failed to load full PR document items."),
+              }
+            : prev
+        );
+        return;
+      }
+      setDocReviewModal((prev) =>
+        prev && prev.ppNo === ppNo
+          ? { ...prev, loading: false, error: null, allItems: d.data as PrRow[] }
+          : prev
+      );
+    } catch {
+      setDocReviewModal((prev) =>
+        prev && prev.ppNo === ppNo
+          ? {
+              ...prev,
+              loading: false,
+              error: tr("Koneksi gagal saat memuat seluruh item dokumen PP.", "Network error loading full PR document."),
+            }
+          : prev
+      );
+    }
+  }
 
   const [rejectDialog, setRejectDialog] = useState<{
     target: { id_pp?: number; pp_no?: string };
@@ -452,18 +497,7 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() =>
-                            setConfirmApprove({
-                              action: 'CHECK_MGR',
-                              target: { pp_no: ppNo },
-                              title: tr('Periksa & Teruskan PP', 'Review & Forward PR'),
-                              message: tr(
-                                `Tandai seluruh item menunggu pada PP ${ppNo} telah diperiksa Manager Maintenance dan teruskan ke Plant Manager?`,
-                                `Mark all pending items in PR ${ppNo} as reviewed and forward to Plant Manager?`
-                              ),
-                              confirmLabel: tr('Periksa & Teruskan', 'Check & Forward'),
-                            })
-                          }
+                          onClick={() => void openDocApprovalReview('CHECK_MGR', ppNo, items)}
                           className={SP_TYPO.btnPrimary}
                         >
                           <SpIcon name="checkCircle" className="h-4 w-4" />
@@ -475,18 +509,7 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() =>
-                            setConfirmApprove({
-                              action: 'APPROVE_PM',
-                              target: { pp_no: ppNo },
-                              title: tr('Setujui Purchase Request', 'Approve Purchase Request'),
-                              message: tr(
-                                `Setujui seluruh item pada PP ${ppNo}? Setelah disetujui Plant Manager, item otomatis masuk ke antrean Proses Purchasing (Belum PO).`,
-                                `Approve all pending items in PR ${ppNo}? Approved items will automatically enter the Purchasing queue.`
-                              ),
-                              confirmLabel: tr('Setujui Semua', 'Approve All'),
-                            })
-                          }
+                          onClick={() => void openDocApprovalReview('APPROVE_PM', ppNo, items)}
                           className="inline-flex h-9 md:h-10 items-center justify-center gap-1.5 rounded-[9px] bg-[#059669] px-3.5 text-[13.5px] font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
                         >
                           <SpIcon name="checkCircle" className="h-4 w-4" />
@@ -897,18 +920,7 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() =>
-                      setConfirmApprove({
-                        action: 'CHECK_MGR',
-                        target: { pp_no: ppNo },
-                        title: tr('Periksa Semua Item PP', 'Check All PR Items'),
-                        message: tr(
-                          `Teruskan seluruh item menunggu pada PP ${ppNo} ke Plant Manager?`,
-                          `Forward all pending items in PR ${ppNo} to Plant Manager?`
-                        ),
-                        confirmLabel: tr('Periksa Semua', 'Check All'),
-                      })
-                    }
+                    onClick={() => void openDocApprovalReview('CHECK_MGR', ppNo, items)}
                     className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0284C7] text-[14px] font-bold text-white"
                   >
                     <SpIcon name="checkCircle" className="h-4 w-4" />
@@ -920,18 +932,7 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() =>
-                      setConfirmApprove({
-                        action: 'APPROVE_PM',
-                        target: { pp_no: ppNo },
-                        title: tr('Setujui Semua Item PP', 'Approve All PR Items'),
-                        message: tr(
-                          `Setujui seluruh item pada PP ${ppNo} agar masuk antrean Purchasing?`,
-                          `Approve all items in PR ${ppNo} to enter Purchasing queue?`
-                        ),
-                        confirmLabel: tr('Setujui Semua', 'Approve All'),
-                      })
-                    }
+                    onClick={() => void openDocApprovalReview('APPROVE_PM', ppNo, items)}
                     className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#059669] text-[14px] font-bold text-white"
                   >
                     <SpIcon name="checkCircle" className="h-4 w-4" />
@@ -974,6 +975,164 @@ export default function PurchaseRequestView(props: PurchaseRequestViewProps) {
           void onExecutePrAction(action, target).then(() => setConfirmApprove(null));
         }}
       />
+
+      {/* FULL DOCUMENT APPROVAL REVIEW MODAL (P0 #5) */}
+      {docReviewModal && (() => {
+        const targetStatus = docReviewModal.action === 'CHECK_MGR' ? 'MENUNGGU_CHECK_MGR' : 'MENUNGGU_APPROVE_PM';
+        const eligibleItems = docReviewModal.allItems.filter((it) => it.approval_status === targetStatus);
+        const visibleSet = new Set(docReviewModal.visibleIds);
+        const hiddenEligibleCount = eligibleItems.filter((it) => !visibleSet.has(it.id_pp)).length;
+        const isApproveAction = docReviewModal.action === "APPROVE_PM";
+        return (
+          <ModalDrawer
+            open={true}
+            onClose={() => {
+              if (!busy) setDocReviewModal(null);
+            }}
+            title={
+              isApproveAction
+                ? tr(`Tinjau & Setujui Dokumen ${docReviewModal.ppNo}`, `Review & Approve ${docReviewModal.ppNo}`)
+                : tr(`Tinjau & Periksa Dokumen ${docReviewModal.ppNo}`, `Review & Check ${docReviewModal.ppNo}`)
+            }
+            subtitle={tr(
+              "Seluruh item dalam dokumen ditampilkan sebelum persetujuan dan divalidasi ulang di server.",
+              "All items in this PR document are displayed before approval and re-validated on the server."
+            )}
+            maxWidthClass="max-w-2xl"
+            footer={
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setDocReviewModal(null)}
+                  className={SP_TYPO.btnSecondary}
+                >
+                  {tr('Batal', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || docReviewModal.loading || Boolean(docReviewModal.error) || eligibleItems.length === 0}
+                  onClick={() => {
+                    const expected_ids = eligibleItems.map((it) => it.id_pp);
+                    void onExecutePrAction(docReviewModal.action, {
+                      pp_no: docReviewModal.ppNo,
+                      expected_ids,
+                    }).then(() => setDocReviewModal(null));
+                  }}
+                  className={
+                    isApproveAction
+                      ? "inline-flex h-10 items-center justify-center gap-1.5 rounded-[9px] bg-[#059669] px-4 text-[13.5px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      : SP_TYPO.btnPrimary
+                  }
+                >
+                  <SpIcon name="checkCircle" className="h-4 w-4" />
+                  <span>
+                    {isApproveAction
+                      ? tr(`Setujui ${eligibleItems.length} Item`, `Approve ${eligibleItems.length} Items`)
+                      : tr(`Periksa & Teruskan ${eligibleItems.length} Item`, `Check & Forward ${eligibleItems.length} Items`)}
+                  </span>
+                </button>
+              </>
+            }
+          >
+            <div className="space-y-3">
+              {docReviewModal.loading ? (
+                <LoadingSkeleton variant="row" count={4} />
+              ) : docReviewModal.error ? (
+                <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-[13px] text-rose-900">
+                  <p className="font-bold">{docReviewModal.error}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openDocApprovalReview(
+                        docReviewModal.action,
+                        docReviewModal.ppNo,
+                        prList.filter((r) => docReviewModal.visibleIds.includes(r.id_pp))
+                      )
+                    }
+                    className="rounded-lg border border-rose-300 bg-white px-3 py-1 text-[12px] font-bold text-rose-800 hover:bg-rose-100"
+                  >
+                    {tr('Muat ulang item dokumen', 'Reload document items')}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[12.5px] text-[#334155]">
+                    <span>
+                      {tr('Total item dalam dokumen:', 'Total items in document:')}{' '}
+                      <strong>{docReviewModal.allItems.length}</strong> ·{" "}
+                      {tr('Akan diproses sekarang:', 'Will be processed now:')}{' '}
+                      <strong className="text-[#0284C7]">{eligibleItems.length}</strong>
+                    </span>
+                  </div>
+
+                  {hiddenEligibleCount > 0 && (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12.5px] font-semibold text-[#92400E]">
+                      <SpIcon name="alertTriangle" className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                      <span>
+                        {tr(
+                          `Perhatian: ${hiddenEligibleCount} dari ${eligibleItems.length} item yang akan diproses sebelumnya tidak tampil di daftar karena pencarian/filter/halaman aktif. Pastikan Anda memeriksa seluruh baris bertanda di bawah ini.`,
+                          `Warning: ${hiddenEligibleCount} of ${eligibleItems.length} items to be processed were previously hidden by active search/filter/pagination. Review every item below before confirming.`
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  {eligibleItems.length === 0 && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-[13px] text-slate-600">
+                      {tr('Tidak ada item pada dokumen ini yang menunggu tahap persetujuan tersebut.', 'No items in this document are awaiting this approval step.')}
+                    </div>
+                  )}
+
+                  <div className="max-h-[45vh] divide-y divide-[#EEF2F6] overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white">
+                    {docReviewModal.allItems.map((it) => {
+                      const willProcess = it.approval_status === targetStatus;
+                      const wasHidden = willProcess && !visibleSet.has(it.id_pp);
+                      const stMeta = itemStatusMeta(it.approval_status, tr);
+                      return (
+                        <div
+                          key={it.id_pp}
+                          className={`flex items-start justify-between gap-3 px-3.5 py-2.5 text-[12.5px] ${wasHidden ? "bg-amber-50/70" : willProcess ? "bg-white" : "bg-slate-50/70 opacity-75"}`}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[11.5px] font-bold text-[#0F172A]">{it.item_id}</span>
+                              <StatusPill label={stMeta.label} tone={stMeta.tone} />
+                              {willProcess && (
+                                <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10.5px] font-bold text-sky-800">
+                                  {tr('Akan diproses', 'Will process')}
+                                </span>
+                              )}
+                              {wasHidden && (
+                                <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10.5px] font-bold text-amber-950">
+                                  {tr('Tersembunyi oleh filter', 'Hidden by filter')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-semibold text-[#0F172A]">{it.description}</p>
+                            <p className="text-[11.5px] text-[#64748B]">
+                              {it.equipment || "GENERAL"}
+                              {it.sub_equipment ? ` · ${it.sub_equipment}` : ""}
+                              {` · ${tr("Stok", "Stock")}: ${fmtNum(it.current_stock_now, lang)}`}
+                              {it.remark ? ` · ${it.remark}` : ""}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right tabular-nums">
+                            <p className="text-[13.5px] font-extrabold text-[#0F172A]">
+                              {fmtNum(it.qty, lang)} <span className="text-[11.5px] font-medium text-[#64748B]">{it.unit}</span>
+                            </p>
+                            <StatusPill label={it.urgency || "Normal"} tone={urgencyTone(it.urgency)} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </ModalDrawer>
+        );
+      })()}
 
       {/* REJECT / REVISION REASON MODAL */}
       <ModalDrawer

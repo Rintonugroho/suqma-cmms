@@ -422,15 +422,17 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+      const monMap = new Map(monRows.map((m) => [Number(m.id_monitoring), m]));
       for (const m of monRows) {
         const hasPo = Boolean(String(m.po_no || '').trim().replace(/^-$/, ''));
         if (hasPo || (m.current_status !== 'Siap Dibuat PO' && m.current_status !== 'PO Diajukan Direksi')) {
-          return NextResponse.json(
-            {
-              error: `Item ${m.item_id} (PP ${m.pp_no}) sudah memiliki PO (${m.po_no || m.current_status}). Muat ulang daftar item.`,
-            },
-            { status: 409 }
-          );
+          return NextResponse.json({ error: `Item ${m.item_id} (PP ${m.pp_no}) sudah memiliki PO (${m.po_no || m.current_status}). Muat ulang daftar item.` }, { status: 409 });
+        }
+      }
+      for (const it of items) {
+        if (it.id_monitoring !== null) {
+          const rec = Number(monMap.get(it.id_monitoring)?.qty_received ?? 0);
+          if (it.qty < rec) return NextResponse.json({ error: `Qty PO ${it.item_id} (${it.qty}) < jumlah sudah diterima (${rec}).` }, { status: 400 });
         }
       }
     }
@@ -450,85 +452,52 @@ export async function POST(req: NextRequest) {
     const currency = String(body.currency || 'IDR').trim().toUpperCase() || 'IDR';
     const preparedBy = String(body.prepared_by || user.nama_karyawan).trim() || user.nama_karyawan;
 
+    const poItemsJson = JSON.stringify(items.map((it, idx) => ({ line_no: idx + 1, ...it })));
     const insertedPo = await sql`
-      INSERT INTO purchase_orders (
-        po_no, tax_type, po_date, delivery_date,
-        vendor_name, vendor_address, vendor_contact,
-        delivery_to_name, delivery_to_address,
-        currency, payment_term, notes,
-        subtotal, discount_amount, ppn_rate, ppn_amount, grand_total,
-        po_status, prepared_by, checked_by, approved_by,
-        created_by, updated_by
-      ) VALUES (
-        ${poNo},
-        ${taxType},
-        ${poDate}::date,
-        ${deliveryDate}::date,
-        ${vendorName},
-        ${body.vendor_address ? String(body.vendor_address).trim() : null},
-        ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
-        ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
-        ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
-        ${currency},
-        ${body.payment_term ? String(body.payment_term).trim() : null},
-        ${body.notes ? String(body.notes).trim() : null},
-        ${subtotal}::numeric,
-        ${discountAmount}::numeric,
-        ${ppnRate}::numeric,
-        ${ppnAmount}::numeric,
-        ${grandTotal}::numeric,
-        'ISSUED',
-        ${preparedBy},
-        ${body.checked_by ? String(body.checked_by).trim() : null},
-        ${body.approved_by ? String(body.approved_by).trim() : null},
-        ${user.nama_karyawan},
-        ${user.nama_karyawan}
-      )
-      RETURNING *
-    `;
-
-    const savedPo = insertedPo[0];
-    const idPo = Number(savedPo.id_po);
-
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      await sql`
-        INSERT INTO purchase_order_items (
-          id_po, line_no, id_monitoring, pp_no, item_id, description,
-          qty, unit, unit_price, line_total, equipment, is_active
+      WITH ins_po AS (
+        INSERT INTO purchase_orders (
+          po_no, tax_type, po_date, delivery_date, vendor_name, vendor_address, vendor_contact,
+          delivery_to_name, delivery_to_address, currency, payment_term, notes,
+          subtotal, discount_amount, ppn_rate, ppn_amount, grand_total,
+          po_status, prepared_by, checked_by, approved_by, created_by, updated_by
         ) VALUES (
-          ${idPo}::bigint,
-          ${i + 1},
-          ${it.id_monitoring}::bigint,
-          ${it.pp_no},
-          ${it.item_id},
-          ${it.description},
-          ${it.qty}::numeric,
-          ${it.unit},
-          ${it.unit_price}::numeric,
-          ${it.line_total}::numeric,
-          ${it.equipment},
-          TRUE
+          ${poNo}, ${taxType}, ${poDate}::date, ${deliveryDate}::date, ${vendorName},
+          ${body.vendor_address ? String(body.vendor_address).trim() : null},
+          ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
+          ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
+          ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
+          ${currency}, ${body.payment_term ? String(body.payment_term).trim() : null},
+          ${body.notes ? String(body.notes).trim() : null},
+          ${subtotal}::numeric, ${discountAmount}::numeric, ${ppnRate}::numeric, ${ppnAmount}::numeric, ${grandTotal}::numeric,
+          'ISSUED', ${preparedBy}, ${body.checked_by ? String(body.checked_by).trim() : null},
+          ${body.approved_by ? String(body.approved_by).trim() : null}, ${user.nama_karyawan}, ${user.nama_karyawan}
+        ) RETURNING *
+      ),
+      item_rows AS (
+        SELECT * FROM jsonb_to_recordset(${poItemsJson}::jsonb) AS x(
+          line_no int, id_monitoring bigint, pp_no text, item_id text, description text,
+          qty numeric, unit text, unit_price numeric, line_total numeric, equipment text
         )
-      `;
-    }
-
-    if (monIds.length > 0) {
-      await sql`
-        UPDATE purchase_orders_monitoring
-        SET
-          po_no = ${poNo},
-          supplier = ${vendorName},
-          po_date = ${poDate}::date,
-          eta_date = COALESCE(${deliveryDate}::date, eta_date),
-          pic_purchasing = ${preparedBy},
-          current_status = 'In Order',
-          last_procurement_status = 'In Order',
-          version = version + 1,
-          updated_at = NOW()
-        WHERE id_monitoring = ANY(${monIds}::bigint[])
-      `;
-    }
+      ),
+      ins_items AS (
+        INSERT INTO purchase_order_items (id_po, line_no, id_monitoring, pp_no, item_id, description, qty, unit, unit_price, line_total, equipment, is_active)
+        SELECT po.id_po, x.line_no, x.id_monitoring, x.pp_no, x.item_id, x.description, x.qty, x.unit, x.unit_price, x.line_total, x.equipment, TRUE
+        FROM ins_po po CROSS JOIN item_rows x RETURNING id_po_item
+      ),
+      upd_mon AS (
+        UPDATE purchase_orders_monitoring m SET
+          po_no = ${poNo}, supplier = ${vendorName}, po_date = ${poDate}::date,
+          eta_date = COALESCE(${deliveryDate}::date, m.eta_date), pic_purchasing = ${preparedBy},
+          qty_ordered = x.qty, qty_remaining = GREATEST(0, x.qty - COALESCE(m.qty_received, 0)),
+          current_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
+          last_procurement_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
+          version = m.version + 1, updated_at = NOW()
+        FROM item_rows x WHERE x.id_monitoring IS NOT NULL AND m.id_monitoring = x.id_monitoring
+        RETURNING m.id_monitoring
+      )
+      SELECT po.*, (SELECT COUNT(*)::int FROM ins_items) AS _n_items, (SELECT COUNT(*)::int FROM upd_mon) AS _n_mon FROM ins_po po
+    `;
+    const savedPo = insertedPo[0];
 
     return NextResponse.json(
       {
@@ -603,36 +572,18 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const upd = await sql`
-        UPDATE purchase_orders
-        SET
-          po_status = 'REJECTED',
-          rejection_reason = ${reason},
-          rejected_by = ${user.nama_karyawan},
-          rejected_at = NOW(),
-          version = version + 1,
-          updated_by = ${user.nama_karyawan},
-          updated_at = NOW()
-        WHERE id_po = ${idPo}::bigint
-        RETURNING *
-      `;
-
-      const monIds = curItems
-        .map((it) => (it.id_monitoring ? Number(it.id_monitoring) : null))
-        .filter((id): id is number => id !== null);
-      if (monIds.length > 0) {
-        await sql`
-          UPDATE purchase_orders_monitoring
-          SET
+      const monIds = curItems.map((it) => (it.id_monitoring ? Number(it.id_monitoring) : null)).filter((id): id is number => id !== null);
+      const [upd] = await sql.transaction((txn) => [
+        txn`UPDATE purchase_orders SET po_status = 'REJECTED', rejection_reason = ${reason}, rejected_by = ${user.nama_karyawan}, rejected_at = NOW(), version = version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW() WHERE id_po = ${idPo}::bigint RETURNING *`,
+        ...(monIds.length > 0 ? [txn`
+          UPDATE purchase_orders_monitoring m SET
             po_no = NULL,
-            current_status = 'Siap Dibuat PO',
-            last_procurement_status = 'Siap Dibuat PO',
-            version = version + 1,
-            updated_at = NOW()
-          WHERE id_monitoring = ANY(${monIds}::bigint[])
-            AND COALESCE(qty_received, 0) = 0
-        `;
-      }
+            qty_ordered = COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered),
+            qty_remaining = GREATEST(0, COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered) - COALESCE(m.qty_received, 0)),
+            current_status = 'Siap Dibuat PO', last_procurement_status = 'Siap Dibuat PO', version = m.version + 1, updated_at = NOW()
+          WHERE m.id_monitoring = ANY(${monIds}::bigint[]) AND COALESCE(m.qty_received, 0) = 0
+        `] : []),
+      ]);
 
       return NextResponse.json({
         success: true,
@@ -653,41 +604,19 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const upd = await sql`
-        UPDATE purchase_orders
-        SET
-          po_status = 'CANCELLED',
-          version = version + 1,
-          updated_by = ${user.nama_karyawan},
-          updated_at = NOW()
-        WHERE id_po = ${idPo}::bigint
-        RETURNING *
-      `;
-
-      await sql`
-        UPDATE purchase_order_items
-        SET is_active = FALSE
-        WHERE id_po = ${idPo}::bigint
-      `;
-
-      const monIds = curItems
-        .map((it) => (it.id_monitoring ? Number(it.id_monitoring) : null))
-        .filter((id): id is number => id !== null);
-      if (monIds.length > 0) {
-        await sql`
-          UPDATE purchase_orders_monitoring
-          SET
-            po_no = NULL,
-            po_date = NULL,
-            eta_date = NULL,
-            current_status = 'Siap Dibuat PO',
-            last_procurement_status = 'Siap Dibuat PO',
-            version = version + 1,
-            updated_at = NOW()
-          WHERE id_monitoring = ANY(${monIds}::bigint[])
-            AND COALESCE(qty_received, 0) = 0
-        `;
-      }
+      const monIds = curItems.map((it) => (it.id_monitoring ? Number(it.id_monitoring) : null)).filter((id): id is number => id !== null);
+      const [upd] = await sql.transaction((txn) => [
+        txn`UPDATE purchase_orders SET po_status = 'CANCELLED', version = version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW() WHERE id_po = ${idPo}::bigint RETURNING *`,
+        txn`UPDATE purchase_order_items SET is_active = FALSE WHERE id_po = ${idPo}::bigint`,
+        ...(monIds.length > 0 ? [txn`
+          UPDATE purchase_orders_monitoring m SET
+            po_no = NULL, po_date = NULL, eta_date = NULL,
+            qty_ordered = COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered),
+            qty_remaining = GREATEST(0, COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered) - COALESCE(m.qty_received, 0)),
+            current_status = 'Siap Dibuat PO', last_procurement_status = 'Siap Dibuat PO', version = m.version + 1, updated_at = NOW()
+          WHERE m.id_monitoring = ANY(${monIds}::bigint[]) AND COALESCE(m.qty_received, 0) = 0
+        `] : []),
+      ]);
 
       return NextResponse.json({
         success: true,
@@ -779,105 +708,63 @@ export async function PATCH(req: NextRequest) {
     const currency = String(body.currency || curPo.currency || 'IDR').trim().toUpperCase();
     const preparedBy = String(body.prepared_by || curPo.prepared_by || user.nama_karyawan).trim();
 
-    const updatedPo = await sql`
-      UPDATE purchase_orders
-      SET
-        po_no = ${poNo},
-        tax_type = ${taxType},
-        po_date = ${poDate}::date,
-        delivery_date = ${deliveryDate}::date,
-        vendor_name = ${vendorName},
-        vendor_address = ${body.vendor_address ? String(body.vendor_address).trim() : null},
+    const activeMonIds = [...nextMonSet];
+    if (activeMonIds.length > 0) {
+      const mq = await sql`SELECT id_monitoring, COALESCE(qty_received, 0)::float8 AS qty_received FROM purchase_orders_monitoring WHERE id_monitoring = ANY(${activeMonIds}::bigint[])`;
+      const recMap = new Map(mq.map((r) => [Number(r.id_monitoring), Number(r.qty_received ?? 0)]));
+      for (const it of items) {
+        if (it.id_monitoring !== null && it.qty < (recMap.get(it.id_monitoring) ?? 0)) {
+          return NextResponse.json({ error: `Qty PO ${it.item_id} (${it.qty}) < jumlah sudah diterima (${recMap.get(it.id_monitoring)}).` }, { status: 400 });
+        }
+      }
+    }
+    const removedMonIds = [...prevMonSet].filter((id) => !nextMonSet.has(id));
+    const editItemsJson = JSON.stringify(items.map((it, idx) => ({ line_no: idx + 1, ...it })));
+    const monSyncJson = JSON.stringify(items.filter((it) => it.id_monitoring !== null).map((it) => ({ id_monitoring: it.id_monitoring, qty: it.qty })));
+    const [updatedPo] = await sql.transaction((txn) => [
+      txn`UPDATE purchase_orders SET
+        po_no = ${poNo}, tax_type = ${taxType}, po_date = ${poDate}::date, delivery_date = ${deliveryDate}::date,
+        vendor_name = ${vendorName}, vendor_address = ${body.vendor_address ? String(body.vendor_address).trim() : null},
         vendor_contact = ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
         delivery_to_name = ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
         delivery_to_address = ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
-        currency = ${currency},
-        payment_term = ${body.payment_term ? String(body.payment_term).trim() : null},
+        currency = ${currency}, payment_term = ${body.payment_term ? String(body.payment_term).trim() : null},
         notes = ${body.notes ? String(body.notes).trim() : null},
-        subtotal = ${subtotal}::numeric,
-        discount_amount = ${discountAmount}::numeric,
-        ppn_rate = ${ppnRate}::numeric,
-        ppn_amount = ${ppnAmount}::numeric,
-        grand_total = ${grandTotal}::numeric,
-        po_status = 'ISSUED',
-        rejection_reason = NULL,
-        prepared_by = ${preparedBy},
-        checked_by = ${body.checked_by ? String(body.checked_by).trim() : null},
+        subtotal = ${subtotal}::numeric, discount_amount = ${discountAmount}::numeric, ppn_rate = ${ppnRate}::numeric,
+        ppn_amount = ${ppnAmount}::numeric, grand_total = ${grandTotal}::numeric, po_status = 'ISSUED', rejection_reason = NULL,
+        prepared_by = ${preparedBy}, checked_by = ${body.checked_by ? String(body.checked_by).trim() : null},
         approved_by = ${body.approved_by ? String(body.approved_by).trim() : null},
-        version = version + 1,
-        updated_by = ${user.nama_karyawan},
-        updated_at = NOW()
-      WHERE id_po = ${idPo}::bigint
-      RETURNING *
-    `;
-
-    // Lepaskan item yang dihapus dari PO agar kembali ke antrean Belum PO
-    const removedMonIds = [...prevMonSet].filter((id) => !nextMonSet.has(id));
-    if (removedMonIds.length > 0) {
-      await sql`
-        UPDATE purchase_orders_monitoring
-        SET
-          po_no = NULL,
-          po_date = NULL,
-          eta_date = NULL,
-          current_status = 'Siap Dibuat PO',
-          last_procurement_status = 'Siap Dibuat PO',
-          version = version + 1,
-          updated_at = NOW()
-        WHERE id_monitoring = ANY(${removedMonIds}::bigint[])
-          AND COALESCE(qty_received, 0) = 0
-      `;
-    }
-
-    await sql`DELETE FROM purchase_order_items WHERE id_po = ${idPo}::bigint`;
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      await sql`
-        INSERT INTO purchase_order_items (
-          id_po, line_no, id_monitoring, pp_no, item_id, description,
-          qty, unit, unit_price, line_total, equipment, is_active
-        ) VALUES (
-          ${idPo}::bigint,
-          ${i + 1},
-          ${it.id_monitoring}::bigint,
-          ${it.pp_no},
-          ${it.item_id},
-          ${it.description},
-          ${it.qty}::numeric,
-          ${it.unit},
-          ${it.unit_price}::numeric,
-          ${it.line_total}::numeric,
-          ${it.equipment},
-          TRUE
+        version = version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW()
+        WHERE id_po = ${idPo}::bigint RETURNING *`,
+      ...(removedMonIds.length > 0 ? [txn`
+        UPDATE purchase_orders_monitoring m SET
+          po_no = NULL, po_date = NULL, eta_date = NULL,
+          qty_ordered = COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered),
+          qty_remaining = GREATEST(0, COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered) - COALESCE(m.qty_received, 0)),
+          current_status = 'Siap Dibuat PO', last_procurement_status = 'Siap Dibuat PO', version = m.version + 1, updated_at = NOW()
+        WHERE m.id_monitoring = ANY(${removedMonIds}::bigint[]) AND COALESCE(m.qty_received, 0) = 0
+      `] : []),
+      txn`DELETE FROM purchase_order_items WHERE id_po = ${idPo}::bigint`,
+      txn`
+        INSERT INTO purchase_order_items (id_po, line_no, id_monitoring, pp_no, item_id, description, qty, unit, unit_price, line_total, equipment, is_active)
+        SELECT ${idPo}::bigint, x.line_no, x.id_monitoring, x.pp_no, x.item_id, x.description, x.qty, x.unit, x.unit_price, x.line_total, x.equipment, TRUE
+        FROM jsonb_to_recordset(${editItemsJson}::jsonb) AS x(
+          line_no int, id_monitoring bigint, pp_no text, item_id text, description text,
+          qty numeric, unit text, unit_price numeric, line_total numeric, equipment text
         )
-      `;
-    }
-
-    const activeMonIds = [...nextMonSet];
-    if (activeMonIds.length > 0) {
-      await sql`
-        UPDATE purchase_orders_monitoring
-        SET
-          po_no = ${poNo},
-          supplier = ${vendorName},
-          po_date = ${poDate}::date,
-          eta_date = COALESCE(${deliveryDate}::date, eta_date),
-          pic_purchasing = ${preparedBy},
-          current_status = CASE
-            WHEN COALESCE(qty_received, 0) >= qty_ordered AND qty_ordered > 0 THEN 'Delivered'
-            WHEN COALESCE(qty_received, 0) > 0 THEN 'Partial Received'
-            ELSE 'In Order'
-          END,
-          last_procurement_status = CASE
-            WHEN COALESCE(qty_received, 0) >= qty_ordered AND qty_ordered > 0 THEN 'Delivered'
-            WHEN COALESCE(qty_received, 0) > 0 THEN 'Partial Received'
-            ELSE 'In Order'
-          END,
-          version = version + 1,
-          updated_at = NOW()
-        WHERE id_monitoring = ANY(${activeMonIds}::bigint[])
-      `;
-    }
+      `,
+      ...(activeMonIds.length > 0 ? [txn`
+        UPDATE purchase_orders_monitoring m SET
+          po_no = ${poNo}, supplier = ${vendorName}, po_date = ${poDate}::date,
+          eta_date = COALESCE(${deliveryDate}::date, m.eta_date), pic_purchasing = ${preparedBy},
+          qty_ordered = x.qty, qty_remaining = GREATEST(0, x.qty - COALESCE(m.qty_received, 0)),
+          current_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
+          last_procurement_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
+          version = m.version + 1, updated_at = NOW()
+        FROM jsonb_to_recordset(${monSyncJson}::jsonb) AS x(id_monitoring bigint, qty numeric)
+        WHERE m.id_monitoring = x.id_monitoring
+      `] : []),
+    ]);
 
     return NextResponse.json({
       success: true,

@@ -56,6 +56,36 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const role = normalizeRole(user.role_akses);
+    const ppNoParam = (searchParams.get('pp_no') || '').trim();
+    if (ppNoParam) {
+      const docRows = await sql`
+        SELECT
+          pr.id_pp, pr.pp_no, pr.line_no, pr.pp_date, pr.no_spk,
+          pr.kode_equipment, pr.equipment, pr.kode_sub_equipment, pr.sub_equipment, pr.item_id, pr.description,
+          pr.qty::float8 AS qty,
+          pr.stock_at_request::float8 AS stock_at_request,
+          COALESCE(p.current_stock, 0)::float8 AS current_stock_now,
+          COALESCE(NULLIF(TRIM(pr.unit), ''), p.unit, 'pcs') AS unit,
+          pr.purpose, pr.urgency, pr.local_import, pr.required_date,
+          pr.kategori_pembelian, pr.remark, pr.approval_status,
+          pr.created_by, pr.created_at,
+          pr.checked_by, pr.checked_at,
+          pr.approved_by, pr.approved_at,
+          pr.rejected_by, pr.rejected_at, pr.rejection_reason,
+          m.id_monitoring, m.po_no, m.current_status AS po_status
+        FROM purchase_requests pr
+        LEFT JOIN master_parts p ON p.item_id = pr.item_id
+        LEFT JOIN purchase_orders_monitoring m ON m.pp_id = pr.id_pp
+        WHERE pr.pp_no = ${ppNoParam}
+          AND (${role === 'PURCHASING'} = FALSE OR pr.approval_status = 'APPROVED_PLANT_MGR')
+        ORDER BY pr.line_no ASC, pr.id_pp ASC
+        LIMIT 500
+      `;
+      return NextResponse.json(
+        { data: docRows, total: docRows.length, pp_no: ppNoParam },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
     // Purchasing hanya melihat PP yang sudah disetujui Plant Manager
     const requestedStatus = (searchParams.get('status') || (role === 'PURCHASING' ? 'APPROVED_PLANT_MGR' : 'ALL')).trim().toUpperCase();
     const effectiveStatus = role === 'PURCHASING' ? 'APPROVED_PLANT_MGR' : requestedStatus;
@@ -519,6 +549,20 @@ export async function PATCH(req: NextRequest) {
     const action = String(body.action || '').trim().toUpperCase();
     const idPp = body.id_pp ? Number(body.id_pp) : null;
     const ppNo = body.pp_no ? String(body.pp_no).trim() : null;
+    const rawExpected = Array.isArray(body.expected_ids)
+      ? body.expected_ids
+      : Array.isArray(body.id_pps)
+        ? body.id_pps
+        : null;
+    const expectedIds = rawExpected
+      ? Array.from(
+          new Set(
+            rawExpected
+              .map((v: unknown) => Number(v))
+              .filter((n: number) => Number.isSafeInteger(n) && n > 0)
+          )
+        )
+      : [];
 
     if (!idPp && !ppNo) {
       return NextResponse.json({ error: 'Sertakan id_pp atau pp_no yang akan diproses.' }, { status: 400 });
@@ -530,33 +574,83 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Hanya Manager Maintenance yang berwenang melakukan Check PP.' }, { status: 403 });
       }
 
-      const updated = idPp
-        ? await sql`
-            UPDATE purchase_requests
-            SET
-              approval_status = 'MENUNGGU_APPROVE_PM',
-              checked_by = ${user.nama_karyawan},
-              checked_at = NOW(),
-              rejected_by = NULL,
-              rejected_at = NULL,
-              rejection_reason = NULL
-            WHERE id_pp = ${idPp}
-              AND approval_status = 'MENUNGGU_CHECK_MGR'
-            RETURNING id_pp, pp_no, item_id, approval_status
-          `
-        : await sql`
-            UPDATE purchase_requests
-            SET
-              approval_status = 'MENUNGGU_APPROVE_PM',
-              checked_by = ${user.nama_karyawan},
-              checked_at = NOW(),
-              rejected_by = NULL,
-              rejected_at = NULL,
-              rejection_reason = NULL
+      let updated: Array<{ id_pp: number; pp_no: string; item_id: string; approval_status: string }> = [];
+      if (idPp) {
+        const rows = await sql`
+          UPDATE purchase_requests
+          SET
+            approval_status = 'MENUNGGU_APPROVE_PM',
+            checked_by = ${user.nama_karyawan},
+            checked_at = NOW(),
+            rejected_by = NULL,
+            rejected_at = NULL,
+            rejection_reason = NULL
+          WHERE id_pp = ${idPp}
+            AND approval_status = 'MENUNGGU_CHECK_MGR'
+          RETURNING id_pp, pp_no, item_id, approval_status
+        `;
+        updated = rows as typeof updated;
+      } else {
+        if (expectedIds.length === 0) {
+          return NextResponse.json(
+            { error: 'Cakupan item (expected_ids) wajib dikirim setelah meninjau seluruh isi dokumen PP.' },
+            { status: 400 }
+          );
+        }
+        const [resRow] = await sql`
+          WITH eligible AS (
+            SELECT id_pp
+            FROM purchase_requests
             WHERE pp_no = ${ppNo}
               AND approval_status = 'MENUNGGU_CHECK_MGR'
-            RETURNING id_pp, pp_no, item_id, approval_status
-          `;
+            FOR UPDATE
+          ),
+          scope_check AS (
+            SELECT
+              COUNT(*)::int AS db_count,
+              COUNT(*) FILTER (WHERE id_pp = ANY(${expectedIds}::int[]))::int AS matched_count
+            FROM eligible
+          ),
+          upd AS (
+            UPDATE purchase_requests pr
+            SET
+              approval_status = 'MENUNGGU_APPROVE_PM',
+              checked_by = ${user.nama_karyawan},
+              checked_at = NOW(),
+              rejected_by = NULL,
+              rejected_at = NULL,
+              rejection_reason = NULL
+            FROM scope_check sc
+            WHERE pr.pp_no = ${ppNo}
+              AND pr.approval_status = 'MENUNGGU_CHECK_MGR'
+              AND pr.id_pp = ANY(${expectedIds}::int[])
+              AND sc.db_count = ${expectedIds.length}
+              AND sc.matched_count = ${expectedIds.length}
+            RETURNING pr.id_pp, pr.pp_no, pr.item_id, pr.approval_status
+          )
+          SELECT
+            sc.db_count,
+            sc.matched_count,
+            COALESCE(json_agg(upd.*) FILTER (WHERE upd.id_pp IS NOT NULL), '[]'::json) AS rows
+          FROM scope_check sc
+          LEFT JOIN upd ON TRUE
+          GROUP BY sc.db_count, sc.matched_count
+        `;
+        const dbCount = Number(resRow?.db_count ?? 0);
+        const matchedCount = Number(resRow?.matched_count ?? 0);
+        if (dbCount === 0) {
+          return NextResponse.json({ error: 'Tidak ada baris PP berstatus Menunggu Check Manager.' }, { status: 400 });
+        }
+        if (dbCount !== expectedIds.length || matchedCount !== expectedIds.length) {
+          return NextResponse.json(
+            {
+              error: `Cakupan dokumen PP ${ppNo} tidak sesuai (${expectedIds.length} ditinjau vs ${dbCount} item aktif di server). Muat ulang dan tinjau seluruh item sebelum menyetujui.`,
+            },
+            { status: 409 }
+          );
+        }
+        updated = (Array.isArray(resRow?.rows) ? resRow.rows : []) as typeof updated;
+      }
 
       if (updated.length === 0) {
         return NextResponse.json({ error: 'Tidak ada baris PP berstatus Menunggu Check Manager.' }, { status: 400 });
@@ -581,27 +675,80 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Persetujuan akhir PP khusus Plant Manager (Mulyadi).' }, { status: 403 });
       }
 
-      const updated = idPp
-        ? await sql`
-            UPDATE purchase_requests
-            SET
-              approval_status = 'APPROVED_PLANT_MGR',
-              approved_by = ${user.nama_karyawan},
-              approved_at = NOW()
-            WHERE id_pp = ${idPp}
-              AND approval_status = 'MENUNGGU_APPROVE_PM'
-            RETURNING id_pp, pp_no, item_id, approval_status
-          `
-        : await sql`
-            UPDATE purchase_requests
-            SET
-              approval_status = 'APPROVED_PLANT_MGR',
-              approved_by = ${user.nama_karyawan},
-              approved_at = NOW()
+      let updated: Array<{ id_pp: number; pp_no: string; item_id: string; approval_status: string }> = [];
+      if (idPp) {
+        const rows = await sql`
+          UPDATE purchase_requests
+          SET
+            approval_status = 'APPROVED_PLANT_MGR',
+            approved_by = ${user.nama_karyawan},
+            approved_at = NOW()
+          WHERE id_pp = ${idPp}
+            AND approval_status = 'MENUNGGU_APPROVE_PM'
+          RETURNING id_pp, pp_no, item_id, approval_status
+        `;
+        updated = rows as typeof updated;
+      } else {
+        if (expectedIds.length === 0) {
+          return NextResponse.json(
+            { error: 'Cakupan item (expected_ids) wajib dikirim setelah meninjau seluruh isi dokumen PP.' },
+            { status: 400 }
+          );
+        }
+        const [resRow] = await sql`
+          WITH eligible AS (
+            SELECT id_pp
+            FROM purchase_requests
             WHERE pp_no = ${ppNo}
               AND approval_status = 'MENUNGGU_APPROVE_PM'
-            RETURNING id_pp, pp_no, item_id, approval_status
-          `;
+            FOR UPDATE
+          ),
+          scope_check AS (
+            SELECT
+              COUNT(*)::int AS db_count,
+              COUNT(*) FILTER (WHERE id_pp = ANY(${expectedIds}::int[]))::int AS matched_count
+            FROM eligible
+          ),
+          upd AS (
+            UPDATE purchase_requests pr
+            SET
+              approval_status = 'APPROVED_PLANT_MGR',
+              approved_by = ${user.nama_karyawan},
+              approved_at = NOW()
+            FROM scope_check sc
+            WHERE pr.pp_no = ${ppNo}
+              AND pr.approval_status = 'MENUNGGU_APPROVE_PM'
+              AND pr.id_pp = ANY(${expectedIds}::int[])
+              AND sc.db_count = ${expectedIds.length}
+              AND sc.matched_count = ${expectedIds.length}
+            RETURNING pr.id_pp, pr.pp_no, pr.item_id, pr.approval_status
+          )
+          SELECT
+            sc.db_count,
+            sc.matched_count,
+            COALESCE(json_agg(upd.*) FILTER (WHERE upd.id_pp IS NOT NULL), '[]'::json) AS rows
+          FROM scope_check sc
+          LEFT JOIN upd ON TRUE
+          GROUP BY sc.db_count, sc.matched_count
+        `;
+        const dbCount = Number(resRow?.db_count ?? 0);
+        const matchedCount = Number(resRow?.matched_count ?? 0);
+        if (dbCount === 0) {
+          return NextResponse.json(
+            { error: 'Tidak ada baris PP berstatus Menunggu Approve Plant Manager (pastikan sudah diperiksa Manager Maintenance).' },
+            { status: 400 }
+          );
+        }
+        if (dbCount !== expectedIds.length || matchedCount !== expectedIds.length) {
+          return NextResponse.json(
+            {
+              error: `Cakupan dokumen PP ${ppNo} tidak sesuai (${expectedIds.length} ditinjau vs ${dbCount} item menunggu persetujuan di server). Muat ulang dan tinjau seluruh item sebelum menyetujui.`,
+            },
+            { status: 409 }
+          );
+        }
+        updated = (Array.isArray(resRow?.rows) ? resRow.rows : []) as typeof updated;
+      }
 
       if (updated.length === 0) {
         return NextResponse.json(
@@ -638,29 +785,77 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'Anda tidak memiliki wewenang menolak PP.' }, { status: 403 });
       }
 
-      const updated = idPp
-        ? await sql`
-            UPDATE purchase_requests
-            SET
-              approval_status = 'REJECTED',
-              rejected_by = ${user.nama_karyawan},
-              rejected_at = NOW(),
-              rejection_reason = ${reason}
-            WHERE id_pp = ${idPp}
-              AND approval_status = ANY(${allowedFrom}::text[])
-            RETURNING id_pp, pp_no
-          `
-        : await sql`
-            UPDATE purchase_requests
-            SET
-              approval_status = 'REJECTED',
-              rejected_by = ${user.nama_karyawan},
-              rejected_at = NOW(),
-              rejection_reason = ${reason}
+      let updated: Array<{ id_pp: number; pp_no: string }> = [];
+      if (idPp) {
+        const rows = await sql`
+          UPDATE purchase_requests
+          SET
+            approval_status = 'REJECTED',
+            rejected_by = ${user.nama_karyawan},
+            rejected_at = NOW(),
+            rejection_reason = ${reason}
+          WHERE id_pp = ${idPp}
+            AND approval_status = ANY(${allowedFrom}::text[])
+          RETURNING id_pp, pp_no
+        `;
+        updated = rows as typeof updated;
+      } else {
+        if (expectedIds.length === 0) {
+          return NextResponse.json(
+            { error: 'Cakupan item (expected_ids) wajib dikirim sebelum menolak seluruh dokumen PP.' },
+            { status: 400 }
+          );
+        }
+        const [resRow] = await sql`
+          WITH eligible AS (
+            SELECT id_pp
+            FROM purchase_requests
             WHERE pp_no = ${ppNo}
               AND approval_status = ANY(${allowedFrom}::text[])
-            RETURNING id_pp, pp_no
-          `;
+            FOR UPDATE
+          ),
+          scope_check AS (
+            SELECT
+              COUNT(*)::int AS db_count,
+              COUNT(*) FILTER (WHERE id_pp = ANY(${expectedIds}::int[]))::int AS matched_count
+            FROM eligible
+          ),
+          upd AS (
+            UPDATE purchase_requests pr
+            SET
+              approval_status = 'REJECTED',
+              rejected_by = ${user.nama_karyawan},
+              rejected_at = NOW(),
+              rejection_reason = ${reason}
+            FROM scope_check sc
+            WHERE pr.pp_no = ${ppNo}
+              AND pr.approval_status = ANY(${allowedFrom}::text[])
+              AND pr.id_pp = ANY(${expectedIds}::int[])
+              AND sc.db_count = ${expectedIds.length}
+              AND sc.matched_count = ${expectedIds.length}
+            RETURNING pr.id_pp, pr.pp_no
+          )
+          SELECT
+            sc.db_count,
+            sc.matched_count,
+            COALESCE(json_agg(upd.*) FILTER (WHERE upd.id_pp IS NOT NULL), '[]'::json) AS rows
+          FROM scope_check sc
+          LEFT JOIN upd ON TRUE
+          GROUP BY sc.db_count, sc.matched_count
+        `;
+        const dbCount = Number(resRow?.db_count ?? 0);
+        const matchedCount = Number(resRow?.matched_count ?? 0);
+        if (dbCount === 0) {
+          return NextResponse.json({ error: 'Baris PP tidak dapat ditolak pada status saat ini.' }, { status: 400 });
+        }
+        if (dbCount !== expectedIds.length || matchedCount !== expectedIds.length) {
+          return NextResponse.json(
+            { error: `Cakupan dokumen PP ${ppNo} berubah (${expectedIds.length} vs ${dbCount}). Muat ulang sebelum memproses.` },
+            { status: 409 }
+          );
+        }
+        updated = (Array.isArray(resRow?.rows) ? resRow.rows : []) as typeof updated;
+      }
 
       if (updated.length === 0) {
         return NextResponse.json({ error: 'Baris PP tidak dapat ditolak pada status saat ini.' }, { status: 400 });

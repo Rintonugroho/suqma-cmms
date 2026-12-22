@@ -68,6 +68,14 @@ export interface MutasiStokViewProps {
   onSelectPart: (part: PartRow, forcedType?: 'IN' | 'OUT') => void;
   selectedPartStock: number | null;
   txLinkedPo: PoRow | null;
+  txPoCandidates?: PoRow[];
+  txPoLookupLoading?: boolean;
+  txPoLookupNote?: string;
+  txNonPoConfirmed?: boolean;
+  txNonPoReason?: string;
+  txHadActivePoUnlinked?: boolean;
+  onSelectPoCandidate?: (po: PoRow) => void;
+  onChangeNonPo?: (confirmed: boolean, reason?: string) => void;
   onUnlinkPo: () => void;
   onConfirmSubmitMobileTx: () => Promise<void>;
 }
@@ -100,6 +108,14 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
     onSelectPart,
     selectedPartStock,
     txLinkedPo,
+    txPoCandidates = [],
+    txPoLookupLoading = false,
+    txPoLookupNote = "",
+    txNonPoConfirmed = false,
+    txNonPoReason = "",
+    txHadActivePoUnlinked = false,
+    onSelectPoCandidate,
+    onChangeNonPo,
     onUnlinkPo,
     onConfirmSubmitMobileTx,
   } = props;
@@ -111,6 +127,8 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
     allowInv || allowOut ? 'FORM' : 'HISTORY'
   );
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const needsPoSelection = txForm.tx_type === "IN" && Boolean(txForm.item_id) && !txLinkedPo && (txPoCandidates.length > 0 || txHadActivePoUnlinked);
+  const blockedByPoSelection = txForm.tx_type === "IN" && Boolean(txForm.item_id) && (txPoLookupLoading || (needsPoSelection && !(txNonPoConfirmed && txNonPoReason.trim().length >= 3)));
 
   const monthOptions = useMemo(() => {
     const set = new Set<string>();
@@ -528,15 +546,65 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
               </div>
             )}
 
-            {txLinkedPo && !isOut && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12px]">
-                <span className="font-semibold text-[#047857]">
-                  PO: {txLinkedPo.po_no || txLinkedPo.pp_no} · {tr('Sisa', 'Rem')}: {fmtNum(txLinkedPo.qty_remaining, lang)} {txLinkedPo.unit}
-                </span>
-                <button type="button" onClick={onUnlinkPo} className="font-bold text-[#DC2626]">
-                  {tr('Lepas', 'Unlink')}
-                </button>
+            {!isOut && txForm.item_id && txPoLookupLoading && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[12px] font-semibold text-sky-900">
+                {tr("Memeriksa daftar PO aktif untuk item ini...", "Checking active POs for this item...")}
               </div>
+            )}
+            {txLinkedPo && !isOut && (
+              <div className="space-y-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#047857]">{txLinkedPo.po_no ? `PO: ${txLinkedPo.po_no}` : `PP: ${txLinkedPo.pp_no}`}</span>
+                  <button type="button" onClick={onUnlinkPo} className="font-bold text-[#DC2626]">{tr("Ganti / Non-PO", "Switch / Non-PO")}</button>
+                </div>
+                <p className="text-[11.5px] text-[#065F46]">
+                  PP: {txLinkedPo.pp_no} · {tr("Sisa", "Rem")}: <strong>{fmtNum(txLinkedPo.qty_remaining, lang)} {txLinkedPo.unit}</strong>{txLinkedPo.supplier ? ` · ${txLinkedPo.supplier}` : ""}
+                </p>
+              </div>
+            )}
+            {!isOut && !txPoLookupLoading && needsPoSelection && (
+              <div className="space-y-2.5 rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
+                <div className="flex items-start gap-2">
+                  <SpIcon name="alertTriangle" className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-bold text-[#92400E]">{tr(`Pilih No. PO aktif (${txPoCandidates.length}) atau tandai Non-PO`, `Select active PO (${txPoCandidates.length}) or mark Non-PO`)}</p>
+                    <p className="text-[11.5px] text-[#B45309]">{tr("Wajib pilih PO tujuan agar sisa PO sinkron, atau isi alasan Non-PO.", "Pick exact PO to sync remaining qty, or enter a Non-PO reason.")}</p>
+                  </div>
+                </div>
+                {txPoCandidates.length > 0 && (
+                  <div className="space-y-1.5">
+                    {txPoCandidates.map((po) => (
+                      <button key={po.id_monitoring} type="button" onClick={() => onSelectPoCandidate?.(po)} className="flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300 bg-white px-3 py-2.5 text-left active:bg-emerald-50">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[13px] font-bold text-[#0F172A]">{po.po_no ? `PO ${po.po_no}` : tr("Belum ada No. PO", "No PO Number")}</p>
+                          <p className="truncate text-[11.5px] text-[#475569]">PP {po.pp_no}{po.supplier ? ` · ${po.supplier}` : ""}</p>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <p className="text-[12.5px] font-extrabold text-[#059669]">{tr("Sisa", "Rem")} {fmtNum(po.qty_remaining, lang)} {po.unit}</p>
+                          <p className="text-[10.5px] text-[#64748B]">{tr("Order", "Ord")} {fmtNum(po.qty_ordered, lang)}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="space-y-2 border-t border-amber-200 pt-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-bold text-[#78350F]">
+                    <input type="checkbox" checked={txNonPoConfirmed} onChange={(e) => onChangeNonPo?.(e.target.checked)} className="h-4 w-4 rounded border-amber-400 text-[#0284C7]" />
+                    <span>{tr("Penerimaan Non-PO (bukan dari PO di atas)", "Non-PO receipt (not from active POs)")}</span>
+                  </label>
+                  {txNonPoConfirmed && (
+                    <div>
+                      <input type="text" value={txNonPoReason} onChange={(e) => onChangeNonPo?.(true, e.target.value)} placeholder={tr("Wajib isi alasan Non-PO (min. 3 karakter)...", "Required Non-PO reason (min. 3 chars)...")} className="h-11 w-full rounded-xl border border-amber-300 bg-white px-3 text-[14.5px] text-[#0F172A]" />
+                      {txNonPoReason.trim().length > 0 && txNonPoReason.trim().length < 3 && (
+                        <p className="mt-1 text-[11px] font-semibold text-[#DC2626]">{tr("Alasan minimal 3 karakter.", "Reason must be at least 3 characters.")}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {!isOut && !txPoLookupLoading && !txLinkedPo && !needsPoSelection && txForm.item_id && txPoLookupNote && (
+              <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] font-medium text-[#475569]">{txPoLookupNote}</p>
             )}
 
             <div>
@@ -684,7 +752,7 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
 
             <button
               type="button"
-              disabled={busy || !txForm.item_id || !validQty || exceedsStock || exceedsPo}
+              disabled={busy || !txForm.item_id || !validQty || exceedsStock || exceedsPo || blockedByPoSelection}
               onClick={() => setConfirmOpen(true)}
               className="flex h-12 w-full items-center justify-center rounded-xl bg-[#0284C7] text-[15px] font-bold text-white shadow-xs transition active:scale-[0.99] disabled:opacity-50"
             >

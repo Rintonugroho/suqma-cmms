@@ -155,6 +155,8 @@ interface PmItem {
   kriteria_standar: string | null;
   is_predictive?: boolean;
   measurement_points?: PmMeasurementPoint[];
+  measurement_config_failed?: boolean;
+  measurement_config_error?: string | null;
   measurements?: PmMeasurementRecord[];
   parameter_ukur?: string | null;
   satuan_ukur?: string | null;
@@ -856,6 +858,13 @@ export default function DashboardPage() {
   }
 
   async function handlePmCheck(item: PmItem, hasil: 'OK' | 'NG') {
+    if (item.measurement_config_failed) {
+      setBanner(
+        item.measurement_config_error ||
+          'Konfigurasi titik pengukuran wajib gagal dimuat. Muat ulang jadwal PM sebelum menyimpan.'
+      );
+      return;
+    }
     const dayInfo = getPmDayInfo(item.date, new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date()));
     if (dayInfo.isUpcoming) {
       const lanjutAwal = await askPm({
@@ -965,8 +974,10 @@ export default function DashboardPage() {
       const evalInfo = d.evalStatus ? ' [' + formatEvalLabel(d.evalStatus) + ']' : '';
       setBanner(
         d.escalatedNoSpk
-          ? 'PM ' + item.kode_task + ' ditandai NG' + evalInfo + ' & SPK #' + d.escalatedNoSpk + ' otomatis terbit!'
-          : 'Checklist ' + item.kode_task + ' disimpan (' + finalHasil + evalInfo + ').'
+          ? 'PM ' + item.kode_task + ' ditandai NG - Escalated' + evalInfo + ' & SPK #' + d.escalatedNoSpk + ' otomatis terbit!'
+          : finalHasil === 'NG'
+            ? 'PM ' + item.kode_task + ' ditandai NG - Pending (Menunggu Tindak Lanjut)' + evalInfo + '.'
+            : 'Checklist ' + item.kode_task + ' disimpan (' + finalHasil + evalInfo + ').'
       );
       await latestLoadPm.current();
       if (d.escalatedNoSpk) loadSpk();

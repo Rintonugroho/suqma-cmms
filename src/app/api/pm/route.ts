@@ -164,6 +164,7 @@ export async function GET(req: NextRequest) {
     if (rows.length > 0) {
       const taskCodes = Array.from(new Set(rows.map((r) => String(r.kode_task || '')).filter(Boolean)));
       const jadwalIds = rows.map((r) => Number(r.id_jadwal)).filter((n) => Number.isFinite(n));
+      let measurementConfigError: string | null = null;
       const [ptRows, measRows] = await Promise.all([
         sql`
           SELECT id_point, kode_task, point_key, point_label, group_label, unit,
@@ -172,7 +173,12 @@ export async function GET(req: NextRequest) {
           FROM pm_measurement_points
           WHERE kode_task = ANY(${taskCodes}::text[])
           ORDER BY sort_order ASC, id_point ASC
-        `.catch(() => []),
+        `.catch((err) => {
+          console.error('GET /api/pm gagal memuat pm_measurement_points:', err);
+          measurementConfigError =
+            'Konfigurasi titik pengukuran wajib gagal dimuat. Muat ulang halaman sebelum menyelesaikan checklist.';
+          return null;
+        }),
         sql`
           SELECT id_jadwal, point_key, point_label, group_label,
                  nilai_aktual::float8 AS nilai_aktual,
@@ -180,10 +186,13 @@ export async function GET(req: NextRequest) {
           FROM jadwal_pm_measurements
           WHERE id_jadwal = ANY(${jadwalIds}::bigint[])
           ORDER BY id_measurement ASC
-        `.catch(() => []),
+        `.catch((err) => {
+          console.error('GET /api/pm gagal memuat jadwal_pm_measurements:', err);
+          return [];
+        }),
       ]);
       const ptsByTask = new Map<string, unknown[]>();
-      for (const p of ptRows) {
+      for (const p of ptRows || []) {
         const k = String(p.kode_task);
         const arr = ptsByTask.get(k) || [];
         arr.push(p);
@@ -198,8 +207,10 @@ export async function GET(req: NextRequest) {
       }
       enrichedRows = rows.map((r) => ({
         ...r,
-        measurement_points: ptsByTask.get(String(r.kode_task)) || [],
+        measurement_points: ptRows ? ptsByTask.get(String(r.kode_task)) || [] : [],
         measurements: measByJadwal.get(Number(r.id_jadwal)) || [],
+        measurement_config_failed: Boolean(measurementConfigError),
+        measurement_config_error: measurementConfigError,
       }));
     }
 
@@ -289,14 +300,26 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Jadwal PM tidak ditemukan atau bukan tugas Anda.' }, { status: 403 });
     }
 
-    const pointDefs = await sql`
-      SELECT id_point, kode_task, point_key, point_label, group_label, unit,
-             batas_min, batas_warning, batas_max, aturan_eval,
-             is_primary, is_required, allow_na, sort_order
-      FROM pm_measurement_points
-      WHERE kode_task = ${String(existing.kode_task)}
-      ORDER BY sort_order ASC, id_point ASC
-    `.catch(() => []);
+    let pointDefs;
+    try {
+      pointDefs = await sql`
+        SELECT id_point, kode_task, point_key, point_label, group_label, unit,
+               batas_min, batas_warning, batas_max, aturan_eval,
+               is_primary, is_required, allow_na, sort_order
+        FROM pm_measurement_points
+        WHERE kode_task = ${String(existing.kode_task)}
+        ORDER BY sort_order ASC, id_point ASC
+      `;
+    } catch (cfgErr) {
+      console.error('PATCH /api/pm gagal memuat pm_measurement_points:', cfgErr);
+      return NextResponse.json(
+        {
+          error:
+            'Konfigurasi titik pengukuran wajib gagal dimuat. Penyimpanan checklist diblokir sampai seluruh konfigurasi berhasil divalidasi.',
+        },
+        { status: 503 }
+      );
+    }
 
     let numericValue: number | null = null;
     let evalStatus: string | null = null;
@@ -304,6 +327,17 @@ export async function PATCH(req: NextRequest) {
     let unit = existing.satuan_ukur ? String(existing.satuan_ukur) : null;
     const savedSummaries: string[] = [];
     const ngPointSummaries: string[] = [];
+    const toPersist: Array<{
+      point_key: string;
+      point_label: string;
+      group_label: string | null;
+      nilai_aktual: number | null;
+      satuan: string;
+      is_na: boolean;
+      na_reason: string | null;
+      hasil_eval: string;
+      is_primary: boolean;
+    }> = [];
 
     if (pointDefs.length > 0) {
       const incomingList: Array<Record<string, unknown>> = Array.isArray(measurements) ? measurements : [];
@@ -314,17 +348,7 @@ export async function PATCH(req: NextRequest) {
         }
       }
 
-      const toPersist: Array<{
-        point_key: string;
-        point_label: string;
-        group_label: string | null;
-        nilai_aktual: number | null;
-        satuan: string;
-        is_na: boolean;
-        na_reason: string | null;
-        hasil_eval: string;
-        is_primary: boolean;
-      }> = [];
+      // toPersist diinisialisasi di atas agar dapat disimpan atomik bersama jadwal_pm & SPK
 
       for (const pt of pointDefs) {
         const key = String(pt.point_key);
@@ -410,27 +434,7 @@ export async function PATCH(req: NextRequest) {
         }
       }
 
-      for (const m of toPersist) {
-        await sql`
-          INSERT INTO jadwal_pm_measurements (
-            id_jadwal, kode_task, point_key, point_label, group_label,
-            nilai_aktual, satuan, is_na, na_reason, hasil_eval, measured_at, measured_by
-          ) VALUES (
-            ${Number(id_jadwal)}, ${String(existing.kode_task)}, ${m.point_key}, ${m.point_label}, ${m.group_label},
-            ${m.nilai_aktual}, ${m.satuan}, ${m.is_na}, ${m.na_reason}, ${m.hasil_eval}, NOW(), ${user.nama_panggilan}
-          )
-          ON CONFLICT (id_jadwal, point_key) DO UPDATE SET
-            point_label = EXCLUDED.point_label,
-            group_label = EXCLUDED.group_label,
-            nilai_aktual = EXCLUDED.nilai_aktual,
-            satuan = EXCLUDED.satuan,
-            is_na = EXCLUDED.is_na,
-            na_reason = EXCLUDED.na_reason,
-            hasil_eval = EXCLUDED.hasil_eval,
-            measured_at = NOW(),
-            measured_by = EXCLUDED.measured_by
-        `;
-      }
+      // Pengukuran akan disimpan secara atomik di dalam sql.transaction di bawah
 
       // Sinkronkan nilai primary ke jadwal_pm hanya untuk task predictive eksisting
       // agar tren Analytics lama tidak pernah mencampur satuan/titik berbeda
@@ -493,84 +497,108 @@ export async function PATCH(req: NextRequest) {
       .filter(Boolean)
       .join(' | ');
 
-    const updated = await sql`
-      UPDATE jadwal_pm
-      SET
-        status = ${effectiveHasil === 'NG' ? 'NG - Escalated' : 'Closed'},
-        comment = ${mergedComment},
-        nilai_aktual = ${numericValue},
-        satuan_aktual = ${unit},
-        hasil_eval = ${evalStatus},
-        executed_at = NOW(),
-        executed_by = ${user.nama_panggilan}
-      WHERE id_jadwal = ${Number(id_jadwal)}
-      RETURNING *
-    `;
+    const wantsSpk = effectiveHasil === 'NG' && Boolean(create_spk_ng);
+    const targetPmStatus = effectiveHasil === 'OK' ? 'Closed' : wantsSpk ? 'NG - Escalated' : 'NG - Pending';
+    const thresholdSummary =
+      ngPointSummaries.length > 0
+        ? ` | Temuan NG: ${ngPointSummaries.join('; ')}`
+        : existing.is_predictive
+          ? ` | ${measurementNote} | Standar: ${formatThresholdLabel(existing)}`
+          : '';
+    const masalahText = `[TEMUAN NG PM ${existing.kode_task}] ${existing.maintenance_task}${thresholdSummary} | Catatan: ${comment || '-'}`;
+    const requesterText = `PM Inspection (${user.nama_panggilan})`;
+    const refKey = `PM-NG-${existing.id_jadwal}`;
 
-    const pmRow = updated[0];
+    const txResults = await sql.transaction((txn) => [
+      ...toPersist.map(
+        (m) => txn`
+          INSERT INTO jadwal_pm_measurements (
+            id_jadwal, kode_task, point_key, point_label, group_label,
+            nilai_aktual, satuan, is_na, na_reason, hasil_eval, measured_at, measured_by
+          ) VALUES (
+            ${Number(id_jadwal)}, ${String(existing.kode_task)}, ${m.point_key}, ${m.point_label}, ${m.group_label},
+            ${m.nilai_aktual}, ${m.satuan}, ${m.is_na}, ${m.na_reason}, ${m.hasil_eval}, NOW(), ${user.nama_panggilan}
+          )
+          ON CONFLICT (id_jadwal, point_key) DO UPDATE SET
+            point_label = EXCLUDED.point_label,
+            group_label = EXCLUDED.group_label,
+            nilai_aktual = EXCLUDED.nilai_aktual,
+            satuan = EXCLUDED.satuan,
+            is_na = EXCLUDED.is_na,
+            na_reason = EXCLUDED.na_reason,
+            hasil_eval = EXCLUDED.hasil_eval,
+            measured_at = NOW(),
+            measured_by = EXCLUDED.measured_by
+        `
+      ),
+      txn`
+        UPDATE jadwal_pm
+        SET
+          status = ${targetPmStatus},
+          comment = ${mergedComment},
+          nilai_aktual = ${numericValue},
+          satuan_aktual = ${unit},
+          hasil_eval = ${evalStatus},
+          executed_at = NOW(),
+          executed_by = ${user.nama_panggilan}
+        WHERE id_jadwal = ${Number(id_jadwal)}
+        RETURNING *
+      `,
+      ...(wantsSpk
+        ? [
+            txn`
+              WITH existing_spk AS (
+                UPDATE spk_corrective
+                SET masalah = ${masalahText}
+                WHERE ref_pm_key = ${refKey}
+                RETURNING no_spk, tanggal, jam_kejadian, FALSE AS is_new
+              ),
+              inserted_spk AS (
+                INSERT INTO spk_corrective (
+                  no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
+                  requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
+                  kondisi_mesin_saat_lapor, masalah, teknisi, status, jenis_spk, ref_pm_key
+                )
+                SELECT
+                  nextval('spk_corrective_no_spk_seq')::int, NOW(), '6. Maintenance', '1', CURRENT_DATE, LOCALTIME(0),
+                  ${requesterText},
+                  ${existing.grup_equipment}, ${existing.equipment}, ${existing.sub_equipment},
+                  ${existing.kode_sub_equipment}, 'RUNNING ABNORMAL / MASIH JALAN',
+                  ${masalahText},
+                  ${user.nama_panggilan}, 'OPEN', 'CORRECTIVE', ${refKey}
+                WHERE NOT EXISTS (SELECT 1 FROM existing_spk)
+                ON CONFLICT (ref_pm_key) DO UPDATE SET masalah = EXCLUDED.masalah
+                RETURNING no_spk, tanggal, jam_kejadian, (xmax = 0) AS is_new
+              )
+              SELECT * FROM existing_spk
+              UNION ALL
+              SELECT * FROM inserted_spk
+            `,
+          ]
+        : []),
+    ]);
+
+    const pmRow = txResults[toPersist.length]?.[0];
     let createdSpk: number | null = null;
 
-    if (effectiveHasil === 'NG' && create_spk_ng) {
-      const thresholdSummary =
-        ngPointSummaries.length > 0
-          ? ` | Temuan NG: ${ngPointSummaries.join('; ')}`
-          : existing.is_predictive
-            ? ` | ${measurementNote} | Standar: ${formatThresholdLabel(existing)}`
-            : '';
-      const masalahText = `[TEMUAN NG PM ${pmRow.kode_task}] ${pmRow.maintenance_task}${thresholdSummary} | Catatan: ${comment || '-'}`;
-      const requesterText = `PM Inspection (${user.nama_panggilan})`;
-      const refKey = `PM-NG-${pmRow.id_jadwal}`;
+    if (wantsSpk) {
+      const spkRow = txResults[toPersist.length + 1]?.[0];
+      createdSpk = spkRow ? Number(spkRow.no_spk) : null;
 
-      const existingSpkRows = await sql`
-        SELECT no_spk, tanggal, jam_kejadian
-        FROM spk_corrective
-        WHERE ref_pm_key = ${refKey}
-        LIMIT 1
-      `;
-
-      if (existingSpkRows[0]) {
-        await sql`
-          UPDATE spk_corrective
-          SET masalah = ${masalahText}
-          WHERE ref_pm_key = ${refKey}
-        `;
-        createdSpk = Number(existingSpkRows[0].no_spk);
-      } else {
-        const spkRes = await sql`
-          INSERT INTO spk_corrective (
-            no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
-            requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
-            kondisi_mesin_saat_lapor, masalah, teknisi, status, jenis_spk, ref_pm_key
-          )
-          VALUES (
-            nextval('spk_corrective_no_spk_seq')::int, NOW(), '6. Maintenance', '1', CURRENT_DATE, LOCALTIME(0),
-            ${requesterText},
-            ${pmRow.grup_equipment}, ${pmRow.equipment}, ${pmRow.sub_equipment},
-            ${pmRow.kode_sub_equipment}, 'RUNNING ABNORMAL / MASIH JALAN',
-            ${masalahText},
-            ${user.nama_panggilan}, 'OPEN', 'CORRECTIVE', ${refKey}
-          )
-          ON CONFLICT (ref_pm_key) DO UPDATE SET masalah = EXCLUDED.masalah
-          RETURNING no_spk, tanggal, jam_kejadian, (xmax = 0) AS is_new
-        `;
-        const spkRow = spkRes[0];
-        createdSpk = spkRow ? Number(spkRow.no_spk) : null;
-
-        if (spkRow && spkRow.is_new) {
-          await notifyNewSpk({
-            no_spk: spkRow.no_spk,
-            assignedTo: user.nama_panggilan,
-            tanggal: spkRow.tanggal,
-            jam_kejadian: spkRow.jam_kejadian,
-            departemen: '6. Maintenance',
-            shift: '1',
-            requester: requesterText,
-            equipment: pmRow.equipment,
-            sub_equipment: pmRow.sub_equipment,
-            kondisi_mesin_saat_lapor: 'RUNNING ABNORMAL / MASIH JALAN',
-            masalah: masalahText,
-          });
-        }
+      if (spkRow && spkRow.is_new) {
+        await notifyNewSpk({
+          no_spk: spkRow.no_spk,
+          assignedTo: user.nama_panggilan,
+          tanggal: spkRow.tanggal,
+          jam_kejadian: spkRow.jam_kejadian,
+          departemen: '6. Maintenance',
+          shift: '1',
+          requester: requesterText,
+          equipment: pmRow?.equipment ?? existing.equipment,
+          sub_equipment: pmRow?.sub_equipment ?? existing.sub_equipment,
+          kondisi_mesin_saat_lapor: 'RUNNING ABNORMAL / MASIH JALAN',
+          masalah: masalahText,
+        }).catch((notifyErr) => console.error('Notifikasi SPK PM tertunda:', notifyErr));
       }
     }
 
