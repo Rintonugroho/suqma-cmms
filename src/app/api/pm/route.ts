@@ -118,47 +118,95 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const rows = await sql`
-      SELECT
-        j.id_jadwal, j.week_no, j.date::text AS date, j.day, j.grup_equipment,
-        j.kode_equipment, j.equipment, j.kode_sub_equipment, j.sub_equipment,
-        j.kode_task, j.maintenance_task, j.frequency, j.kondisi_mesin,
-        j.durasi_menit, j.responsible_party, j.comment, j.status,
-        j.nilai_aktual, j.satuan_aktual, j.hasil_eval, j.executed_at, j.executed_by,
-        t.metode_pemeriksaan, t.kriteria_standar,
-        COALESCE(t.is_predictive, FALSE) AS is_predictive,
-        t.parameter_ukur, t.satuan_ukur,
-        t.batas_min, t.batas_warning, t.batas_max, t.aturan_eval
-      FROM jadwal_pm j
-      LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
-      WHERE j.date >= ${date}::date
-        AND j.date <= (${date}::date + ${endOffset}::int)
-        AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
-        AND NOT EXISTS (
-          SELECT 1 FROM master_equipment_sub me
-          WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-            AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
-        )
-        AND (
-          ${freq} = 'ALL'
-          OR (${freq} = 'SMART_UPCOMING' AND (j.date = ${date}::date OR LOWER(j.frequency) <> 'harian'))
-          OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
-          OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
-          OR (${freq} = 'MINGGUAN' AND LOWER(j.frequency) LIKE '%minggu%')
-          OR (${freq} = 'BULANAN' AND LOWER(j.frequency) LIKE '%bulan%')
-          OR (${freq} = 'TAHUNAN' AND LOWER(j.frequency) LIKE '%tahun%')
-        )
-      ORDER BY
-        j.date ASC,
-        CASE
-          WHEN LOWER(COALESCE(j.kondisi_mesin, '')) ~ '(stop|shutdown|loto|off|mati)' THEN 0
-          WHEN LOWER(COALESCE(j.kondisi_mesin, '')) ~ '(standby|praoperasi|pra-operasi)' THEN 1
-          ELSE 2
-        END ASC,
-        j.kode_equipment ASC,
-        j.kode_task ASC
-      LIMIT 800
-    `;
+    const rawQ = (searchParams.get('q') || '').trim();
+    const qPattern = rawQ ? `%${rawQ}%` : null;
+    const page = Math.max(1, Number(searchParams.get('page') || 1) || 1);
+    const limit = Math.min(300, Math.max(20, Number(searchParams.get('limit') || 100) || 100));
+    const offset = (page - 1) * limit;
+
+    const [rows, countRows] = await Promise.all([
+      sql`
+        SELECT
+          j.id_jadwal, j.week_no, j.date::text AS date, j.day, j.grup_equipment,
+          j.kode_equipment, j.equipment, j.kode_sub_equipment, j.sub_equipment,
+          j.kode_task, j.maintenance_task, j.frequency, j.kondisi_mesin,
+          j.durasi_menit, j.responsible_party, j.comment, j.status,
+          j.nilai_aktual, j.satuan_aktual, j.hasil_eval, j.executed_at, j.executed_by,
+          t.metode_pemeriksaan, t.kriteria_standar,
+          COALESCE(t.is_predictive, FALSE) AS is_predictive,
+          t.parameter_ukur, t.satuan_ukur,
+          t.batas_min, t.batas_warning, t.batas_max, t.aturan_eval
+        FROM jadwal_pm j
+        LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
+        WHERE j.date >= ${date}::date
+          AND j.date <= (${date}::date + ${endOffset}::int)
+          AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
+          AND NOT EXISTS (
+            SELECT 1 FROM master_equipment_sub me
+            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
+              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          )
+          AND (
+            ${freq} = 'ALL'
+            OR (${freq} = 'SMART_UPCOMING' AND (j.date = ${date}::date OR LOWER(j.frequency) <> 'harian'))
+            OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
+            OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
+            OR (${freq} = 'MINGGUAN' AND LOWER(j.frequency) LIKE '%minggu%')
+            OR (${freq} = 'BULANAN' AND LOWER(j.frequency) LIKE '%bulan%')
+            OR (${freq} = 'TAHUNAN' AND LOWER(j.frequency) LIKE '%tahun%')
+          )
+          AND (
+            ${qPattern}::text IS NULL
+            OR COALESCE(j.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(j.kode_equipment, '') ILIKE ${qPattern}
+            OR COALESCE(j.sub_equipment, '') ILIKE ${qPattern}
+            OR COALESCE(j.maintenance_task, '') ILIKE ${qPattern}
+            OR COALESCE(j.kode_task, '') ILIKE ${qPattern}
+            OR COALESCE(j.responsible_party, '') ILIKE ${qPattern}
+          )
+        ORDER BY
+          j.date ASC,
+          CASE
+            WHEN LOWER(COALESCE(j.kondisi_mesin, '')) ~ '(stop|shutdown|loto|off|mati)' THEN 0
+            WHEN LOWER(COALESCE(j.kondisi_mesin, '')) ~ '(standby|praoperasi|pra-operasi)' THEN 1
+            ELSE 2
+          END ASC,
+          j.kode_equipment ASC,
+          j.kode_task ASC
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `,
+      sql`
+        SELECT COUNT(*)::int AS total
+        FROM jadwal_pm j
+        WHERE j.date >= ${date}::date
+          AND j.date <= (${date}::date + ${endOffset}::int)
+          AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
+          AND NOT EXISTS (
+            SELECT 1 FROM master_equipment_sub me
+            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
+              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          )
+          AND (
+            ${freq} = 'ALL'
+            OR (${freq} = 'SMART_UPCOMING' AND (j.date = ${date}::date OR LOWER(j.frequency) <> 'harian'))
+            OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
+            OR (${freq} = 'HARIAN' AND LOWER(j.frequency) = 'harian')
+            OR (${freq} = 'MINGGUAN' AND LOWER(j.frequency) LIKE '%minggu%')
+            OR (${freq} = 'BULANAN' AND LOWER(j.frequency) LIKE '%bulan%')
+            OR (${freq} = 'TAHUNAN' AND LOWER(j.frequency) LIKE '%tahun%')
+          )
+          AND (
+            ${qPattern}::text IS NULL
+            OR COALESCE(j.equipment, '') ILIKE ${qPattern}
+            OR COALESCE(j.kode_equipment, '') ILIKE ${qPattern}
+            OR COALESCE(j.sub_equipment, '') ILIKE ${qPattern}
+            OR COALESCE(j.maintenance_task, '') ILIKE ${qPattern}
+            OR COALESCE(j.kode_task, '') ILIKE ${qPattern}
+            OR COALESCE(j.responsible_party, '') ILIKE ${qPattern}
+          )
+      `,
+    ]);
 
     let enrichedRows = rows;
     if (rows.length > 0) {
@@ -216,7 +264,18 @@ export async function GET(req: NextRequest) {
 
     const nearestDate = rows.length ? null : await findNearest(date, false);
 
-    return NextResponse.json({ data: enrichedRows, nearestDate });
+    const total = Number(countRows[0]?.total ?? enrichedRows.length);
+    return NextResponse.json({
+      data: enrichedRows,
+      nearestDate,
+      pagination: {
+        page,
+        limit,
+        total,
+        shown: enrichedRows.length,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memuat jadwal PM';
     return NextResponse.json({ error: message }, { status: 500 });

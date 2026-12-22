@@ -226,6 +226,8 @@ export default function DashboardPage() {
   const [equipRows, setEquipRows] = useState<EquipRow[]>([]);
   const [spkList, setSpkList] = useState<SpkItem[]>([]);
   const [badge, setBadge] = useState<DashboardBadge | null>(null);
+  const [badgeStale, setBadgeStale] = useState(false);
+  const [badgeRetrying, setBadgeRetrying] = useState(false);
   const [shiftRequest, setShiftRequest] = useState<{ week: string } | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [spkScope, setSpkScope] = useState<'ALL' | 'MINE' | 'UNASSIGNED'>('MINE');
@@ -288,6 +290,16 @@ export default function DashboardPage() {
   const [pmPic, setPmPic] = useState('ALL');
   const [pmFreq, setPmFreq] = useState('SMART_UPCOMING');
   const [pmList, setPmList] = useState<PmItem[]>([]);
+  const [pmPage, setPmPage] = useState(1);
+  const [pmPageSize, setPmPageSize] = useState(100);
+  const [pmTotal, setPmTotal] = useState(0);
+  const [pmTotalPages, setPmTotalPages] = useState(1);
+  const [pmSearch, setPmSearch] = useState('');
+  const [debouncedPmSearch, setDebouncedPmSearch] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedPmSearch(pmSearch.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [pmSearch]);
   const [reassignEquip, setReassignEquip] = useState('');
   const [reassignPic, setReassignPic] = useState('');
   const [reassignBusy, setReassignBusy] = useState(false);
@@ -389,30 +401,53 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!currentUser) return;
     const abort = new AbortController();
-    async function refresh() {
-      if (document.hidden) return;
+    let retryTimer: number | null = null;
+    async function refresh(manual = false) {
+      if (!manual && document.hidden) return;
+      if (manual) setBadgeRetrying(true);
       try {
         const res = await fetch('/api/spk/badge', { cache: 'no-store', signal: abort.signal });
-        if (!res.ok) return;
-        const { badge: next } = await res.json() as { badge: DashboardBadge | null };
-        if (!abort.signal.aborted && next && next.userId === currentUser?.id_teknisi) {
-          setBadge(prev => prev?.userId === next.userId && Number(prev.revision) >= Number(next.revision) ? prev : next);
+        if (!res.ok) {
+          if (!abort.signal.aborted) {
+            setBadgeStale(true);
+            if (retryTimer !== null) window.clearTimeout(retryTimer);
+            retryTimer = window.setTimeout(() => { void refresh(false); }, 15000);
+          }
+          return;
+        }
+        const { badge: next } = (await res.json()) as { badge: DashboardBadge | null };
+        if (!abort.signal.aborted) {
+          setBadgeStale(false);
+          if (next && next.userId === currentUser?.id_teknisi) {
+            setBadge(prev => prev?.userId === next.userId && Number(prev.revision) >= Number(next.revision) ? prev : next);
+          }
         }
       } catch (error) {
-        if (!abort.signal.aborted) console.error('Gagal memuat jumlah SPK', error);
+        if (!abort.signal.aborted) {
+          setBadgeStale(true);
+          if (retryTimer !== null) window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(() => { void refresh(false); }, 15000);
+          console.error('Gagal memuat jumlah SPK', error);
+        }
+      } finally {
+        if (manual && !abort.signal.aborted) setBadgeRetrying(false);
       }
     }
-    void refresh();
-    const interval = window.setInterval(refresh, 60000);
-    window.addEventListener('suqma:refresh-badge', refresh);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
+    const onManualRefresh = () => { void refresh(true); };
+    const onAutoRefresh = () => { void refresh(false); };
+    const initTimer = window.setTimeout(onAutoRefresh, 0);
+    const interval = window.setInterval(onAutoRefresh, 60000);
+    window.addEventListener('suqma:refresh-badge', onManualRefresh);
+    window.addEventListener('focus', onAutoRefresh);
+    document.addEventListener('visibilitychange', onAutoRefresh);
     return () => {
       abort.abort();
+      window.clearTimeout(initTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       clearInterval(interval);
-      window.removeEventListener('suqma:refresh-badge', refresh);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('suqma:refresh-badge', onManualRefresh);
+      window.removeEventListener('focus', onAutoRefresh);
+      document.removeEventListener('visibilitychange', onAutoRefresh);
     };
   }, [currentUser, spkList]);
 
@@ -429,12 +464,22 @@ export default function DashboardPage() {
     setPmError('');
     setLoadingData(true);
     try {
-      const params = new URLSearchParams({date:pmDate, days:String(pmDays), pic:pmPic, freq:pmFreq});
-      const res = await fetch('/api/pm?' + params, { signal: controller.signal });
+      const params = new URLSearchParams({
+        date: pmDate,
+        days: String(pmDays),
+        pic: pmPic,
+        freq: pmFreq,
+        page: String(pmPage),
+        limit: String(pmPageSize),
+      });
+      if (debouncedPmSearch) params.set('q', debouncedPmSearch);
+      const res = await fetch('/api/pm?' + params, { signal: controller.signal, cache: 'no-store' });
       const d = await res.json();
       if (controller.signal.aborted) return;
       if (!res.ok || !Array.isArray(d.data)) throw new Error(d.error || 'Gagal memuat jadwal PM.');
       setPmList(d.data);
+      setPmTotal(Number(d.pagination?.total ?? d.data.length));
+      setPmTotalPages(Math.max(1, Number(d.pagination?.totalPages ?? 1)));
       setPmNearestDate(typeof d.nearestDate === 'string' ? d.nearestDate : null);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -444,7 +489,7 @@ export default function DashboardPage() {
     } finally {
       if (!controller.signal.aborted) setLoadingData(false);
     }
-  }, [pmDate, pmDays, pmPic, pmFreq]);
+  }, [pmDate, pmDays, pmPic, pmFreq, pmPage, pmPageSize, debouncedPmSearch]);
 
   const latestLoadPm = useRef(loadPm);
   useEffect(() => {
@@ -1834,6 +1879,9 @@ export default function DashboardPage() {
       />
       <AppShell
         isSystemAdmin={Boolean(currentUser.is_system_admin)}
+        notifStale={badgeStale}
+        notifRetrying={badgeRetrying}
+        onRetryNotifications={() => window.dispatchEvent(new Event('suqma:refresh-badge'))}
         activeSection={activeSection}
         analisisSubTab={analisisSubTab}
         sparepartSubTab={sparepartSubTab}
@@ -2048,12 +2096,20 @@ export default function DashboardPage() {
           <PmWorkspaceView
             saving={pmSaving}
             pmDate={pmDate}
-            onChangeDate={setPmDate}
+            onChangeDate={(d) => { setPmDate(d); setPmPage(1); }}
             pmPic={pmPic}
-            onChangePic={setPmPic}
+            onChangePic={(p) => { setPmPic(p); setPmPage(1); }}
             pmFreq={pmFreq}
-            onChangeFreq={setPmFreq}
+            onChangeFreq={(f) => { setPmFreq(f); setPmPage(1); }}
             pmList={pmList}
+            pmPage={pmPage}
+            pmTotalPages={pmTotalPages}
+            pmTotal={pmTotal}
+            pmPageSize={pmPageSize}
+            onChangePage={setPmPage}
+            onChangePageSize={(sz) => { setPmPageSize(sz); setPmPage(1); }}
+            serverSearch={pmSearch}
+            onChangeServerSearch={(q) => { setPmSearch(q); setPmPage(1); }}
             nearestDate={pmNearestDate}
             loading={loadingData}
             isAdmin={isCmmsAdmin(currentUser.role_akses)}

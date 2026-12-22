@@ -60,6 +60,14 @@ interface PmWorkspaceViewProps<T extends PmBaseItem> {
   pmFreq: string;
   onChangeFreq: (nextFreq: string) => void;
   pmList: T[];
+  pmPage?: number;
+  pmTotalPages?: number;
+  pmTotal?: number;
+  pmPageSize?: number;
+  onChangePage?: (page: number) => void;
+  onChangePageSize?: (size: number) => void;
+  serverSearch?: string;
+  onChangeServerSearch?: (q: string) => void;
   nearestDate: string | null;
   loading: boolean;
   isAdmin: boolean;
@@ -161,6 +169,14 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   pmFreq,
   onChangeFreq,
   pmList,
+  pmPage,
+  pmTotalPages,
+  pmTotal,
+  pmPageSize,
+  onChangePage,
+  onChangePageSize,
+  serverSearch,
+  onChangeServerSearch,
   nearestDate,
   loading,
   isAdmin,
@@ -184,7 +200,12 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   const [calNearest, setCalNearest] = useState<string | null>(null);
   const [calLoading, setCalLoading] = useState(false);
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
+  const searchQuery = serverSearch ?? localSearchQuery;
+  const setSearchQuery = onChangeServerSearch ?? setLocalSearchQuery;
+  const isServerPaginated =
+    typeof pmPage === 'number' && typeof pmTotalPages === 'number' && Boolean(onChangePage);
+  const serverTotalCount = typeof pmTotal === 'number' ? pmTotal : pmList.length;
   const [qrVerified, setQrVerified] = useState<{ kode_equipment: string; equipment: string; scannedAt: string } | null>(null);
   const qrAvailableMachines = useMemo(() => {
     const map = new Map<string, { kode_equipment: string; equipment: string }>();
@@ -201,7 +222,8 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   useEffect(() => {
     const nextYm = activeDate.slice(0, 7);
     if (/^\d{4}-\d{2}$/.test(nextYm) && nextYm !== calYm) {
-      setCalYm(nextYm);
+      const timer = window.setTimeout(() => setCalYm(nextYm), 0);
+      return () => window.clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDate]);
@@ -209,9 +231,12 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   // Muat ringkasan kalender bulanan dari server
   useEffect(() => {
     const controller = new AbortController();
-    setCalLoading(true);
-    setCalDays({});
-    setCalNearest(null);
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      setCalLoading(true);
+      setCalDays({});
+      setCalNearest(null);
+    });
     const qs = new URLSearchParams({
       mode: 'calendar',
       month: calYm,
@@ -384,7 +409,36 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
             <div><h2 className="text-lg font-bold">Checklist PM</h2><p className="text-xs text-slate-500">{formatReadableDateId(activeDate)}</p></div>
             {!!current.length && !loading && <span className="text-sm font-semibold">{done} / {current.length} {tr('selesai','complete')}</span>}
           </header>
-          {pmList.length >= 800 && <p role="status" className="text-sm text-amber-700">Daftar mencapai batas 800 tugas. Persempit filter PIC atau frekuensi untuk memeriksa kelengkapan.</p>}
+          {!loading && serverTotalCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              <span>
+                {tr('Menampilkan', 'Showing')} <strong>{pmList.length}</strong> {tr('dari', 'of')} <strong>{serverTotalCount}</strong> {tr('tugas PM', 'PM tasks')}
+                {isServerPaginated && pmTotalPages! > 1 ? ` · ${tr('Halaman', 'Page')} ${pmPage} / ${pmTotalPages}` : ''}
+              </span>
+              {isServerPaginated && (pmTotalPages! > 1 || onChangePageSize) && (
+                <div className="flex items-center gap-2">
+                  {onChangePageSize && (
+                    <select
+                      value={pmPageSize || 100}
+                      onChange={(e) => onChangePageSize(Number(e.target.value))}
+                      aria-label={tr('Jumlah tugas per halaman', 'Tasks per page')}
+                      className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
+                    >
+                      {[50, 100, 200, 300].map((n) => (
+                        <option key={n} value={n}>{n} / hal</option>
+                      ))}
+                    </select>
+                  )}
+                  {pmTotalPages! > 1 && (
+                    <div className="flex items-center gap-1">
+                      <button type="button" className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 disabled:opacity-40" disabled={pmPage! <= 1 || loading} onClick={() => onChangePage!(pmPage! - 1)}>Prev</button>
+                      <button type="button" className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 disabled:opacity-40" disabled={pmPage! >= pmTotalPages! || loading} onClick={() => onChangePage!(pmPage! + 1)}>Next</button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {loading ? <p role="status">Memuat…</p> : <>
             {current.length ? <progress aria-label="Progres tanggal aktif" className="block h-2 w-full accent-emerald-600" max={current.length} value={done}/> :
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm">
@@ -482,6 +536,17 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
               </section>
             })}
             {groups.length>limit && <button type="button" className={btn} onClick={()=>setLimit(n=>n+12)}>Lihat lebih banyak</button>}
+            {isServerPaginated && pmTotalPages! > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-600">
+                <span>
+                  {tr('Halaman', 'Page')} <strong>{pmPage}</strong> / {pmTotalPages} ({tr('Menampilkan', 'Showing')} {pmList.length} / {serverTotalCount} {tr('tugas', 'tasks')})
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" className={btn} disabled={pmPage! <= 1 || loading} onClick={() => onChangePage!(pmPage! - 1)}>Prev</button>
+                  <button type="button" className={btn} disabled={pmPage! >= pmTotalPages! || loading} onClick={() => onChangePage!(pmPage! + 1)}>Next</button>
+                </div>
+              </div>
+            )}
           </>}
         </div>
       </div>

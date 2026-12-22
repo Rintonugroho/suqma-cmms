@@ -50,6 +50,9 @@ export interface AppShellProps {
   sparepartSubBadges?: Partial<Record<SparepartSubTab, number>>;
   shiftBadgeCount?: number;
   notifications?: AppNotificationItem[];
+  notifStale?: boolean;
+  notifRetrying?: boolean;
+  onRetryNotifications?: () => void;
   notifToast: string | null;
   onClearNotifToast: () => void;
   onOpenNotifications: () => void;
@@ -220,6 +223,9 @@ export default function AppShell({
   sparepartSubBadges,
   shiftBadgeCount = 0,
   notifications,
+  notifStale = false,
+  notifRetrying = false,
+  onRetryNotifications,
   notifToast,
   onClearNotifToast,
   onOpenNotifications,
@@ -1240,6 +1246,23 @@ export default function AppShell({
                 ✕
               </button>
             </div>
+            {notifStale && (
+              <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] text-amber-900">
+                <span>
+                  {tr('Data notifikasi belum diperbarui (menampilkan data valid terakhir).', 'Notifications failed to refresh (showing last valid data).')}
+                </span>
+                {onRetryNotifications && (
+                  <button
+                    type="button"
+                    disabled={notifRetrying}
+                    onClick={onRetryNotifications}
+                    className="shrink-0 rounded-md border border-amber-400 bg-white px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    {notifRetrying ? tr('Memuat...', 'Retrying...') : tr('Coba Lagi', 'Retry')}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="max-h-[60vh] divide-y divide-[#E2E8F0] overflow-y-auto">
               {!notifications || notifications.length === 0 ? (
                 <div className="px-4 py-8 text-center text-xs text-[#64748B]">
