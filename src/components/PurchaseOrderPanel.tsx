@@ -252,6 +252,9 @@ export default function PurchaseOrderPanel({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState('ALL');
+  const [serverMonths, setServerMonths] = useState<string[]>([]);
+  const [deliveryException, setDeliveryException] = useState(false);
+  const [deliveryExceptionReason, setDeliveryExceptionReason] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -329,6 +332,7 @@ export default function PurchaseOrderPanel({
         limit: '30',
       });
       if (query.trim()) qs.set('q', query.trim());
+      if (monthFilter !== 'ALL') qs.set('month', monthFilter);
       const res = await fetch(`/api/sparepart/purchase-orders?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
       if (!res.ok) {
@@ -337,13 +341,14 @@ export default function PurchaseOrderPanel({
       }
       setPoList(Array.isArray(d.data) ? d.data : []);
       if (d.counts) setCounts(d.counts);
+      if (Array.isArray(d.months)) setServerMonths(d.months);
       setTotalPages(Number(d.pagination?.totalPages ?? 1));
     } catch {
       setNotice({ type: 'err', text: 'Gagal terhubung ke server saat memuat Purchase Order.' });
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, page, query]);
+  }, [statusFilter, page, query, monthFilter]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -388,6 +393,8 @@ export default function PurchaseOrderPanel({
     setFormOpen(false);
     setEditingPoId(null);
     setEditingStatus('');
+    setDeliveryException(false);
+    setDeliveryExceptionReason('');
     setLines([]);
     setQueueSearch('');
     setSelectedPpDropdown('');
@@ -463,6 +470,8 @@ export default function PurchaseOrderPanel({
     setNotice(null);
     setEditingPoId(po.id_po);
     setEditingStatus(po.po_status);
+    setDeliveryException(false);
+    setDeliveryExceptionReason('');
     const normalizedTax: 'PPN' | 'NON-PPN' =
       String(po.tax_type || '').toUpperCase() === 'NON-PPN' ? 'NON-PPN' : 'PPN';
     setHeader({
@@ -691,25 +700,23 @@ export default function PurchaseOrderPanel({
     );
     const discount = Math.max(0, roundMoney(Number(header.discount_amount) || 0));
     const dpp = Math.max(0, roundMoney(subtotal - discount));
-    const ppnRate = header.tax_type === 'PPN' ? Math.max(0, Number(header.ppn_rate) || 0) : 0;
+    const rawPpn = String(header.ppn_rate ?? '').trim();
+    const ppnRate = header.tax_type === 'PPN' ? (rawPpn === '' ? 11 : Math.max(0, Number.isFinite(Number(rawPpn)) ? Number(rawPpn) : 0)) : 0;
     const ppn = roundMoney((dpp * ppnRate) / 100);
     const grandTotal = roundMoney(dpp + ppn);
     return { subtotal, discount, dpp, ppnRate, ppn, grandTotal };
   }, [lines, header.discount_amount, header.tax_type, header.ppn_rate]);
 
   const monthOptions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(serverMonths);
     for (const po of poList) {
       const ym = String(po.po_date || '').slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [poList]);
+  }, [poList, serverMonths]);
 
-  const visiblePoList = useMemo(() => {
-    if (monthFilter === 'ALL') return poList;
-    return poList.filter((po) => String(po.po_date || '').startsWith(monthFilter));
-  }, [poList, monthFilter]);
+  const visiblePoList = poList;
 
   async function handleSavePo(e: React.FormEvent) {
     e.preventDefault();
@@ -722,14 +729,31 @@ export default function PurchaseOrderPanel({
       return;
     }
 
+    const rawPpnStr = String(header.ppn_rate ?? '').trim();
+    const parsedPpnRate = rawPpnStr === '' ? 11 : Number(rawPpnStr);
+    if (header.tax_type === 'PPN' && (!Number.isFinite(parsedPpnRate) || parsedPpnRate < 0 || parsedPpnRate > 100)) {
+      setNotice({ type: 'err', text: 'Tarif PPN harus berupa angka 0% sampai 100%.' });
+      return;
+    }
+    const deliveryBeforePo = Boolean(header.po_date && header.delivery_date && header.delivery_date < header.po_date);
+    if (deliveryBeforePo && (!deliveryException || deliveryExceptionReason.trim().length < 5)) {
+      setNotice({
+        type: 'err',
+        text: 'Delivery Date / ETA tidak boleh mendahului Tanggal PO. Centang pengecualian dan isi alasan minimal 5 karakter jika diperlukan.',
+      });
+      return;
+    }
+
     setBusy(true);
     setNotice(null);
     try {
       const payload = {
         ...(editingPoId ? { id_po: editingPoId, action: 'EDIT_REISSUE' } : {}),
         ...header,
+        allow_earlier_delivery: deliveryBeforePo ? deliveryException : false,
+        earlier_delivery_reason: deliveryBeforePo ? deliveryExceptionReason.trim() : '',
         discount_amount: Number(header.discount_amount) || 0,
-        ppn_rate: header.tax_type === 'PPN' ? Number(header.ppn_rate) || 11 : 0,
+        ppn_rate: header.tax_type === 'PPN' ? parsedPpnRate : 0,
         items: lines.map((l) => ({
           id_monitoring: l.id_monitoring,
           pp_no: l.pp_no || null,
@@ -949,7 +973,10 @@ export default function PurchaseOrderPanel({
 
         <select
           value={monthFilter}
-          onChange={(e) => setMonthFilter(e.target.value)}
+          onChange={(e) => {
+            setMonthFilter(e.target.value);
+            setPage(1);
+          }}
           aria-label={tr('Periode PO', 'PO period')}
           className={`min-w-[165px] ${SP_TYPO.selectDesktop}`}
         >
@@ -1627,6 +1654,28 @@ export default function PurchaseOrderPanel({
                     className={`mt-1 w-full ${SP_TYPO.inputDesktop}`}
                   />
                 </div>
+                {header.po_date && header.delivery_date && header.delivery_date < header.po_date && (
+                  <div className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[12px] text-amber-900">
+                    <p className="font-bold">Delivery Date / ETA lebih awal dari Tanggal PO.</p>
+                    <label className="mt-1.5 flex items-center gap-2 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={deliveryException}
+                        onChange={(e) => setDeliveryException(e.target.checked)}
+                        className="rounded border-amber-400"
+                      />
+                      <span>Gunakan pengecualian terdokumentasi (alasan wajib dicatat di catatan PO)</span>
+                    </label>
+                    {deliveryException && (
+                      <input
+                        value={deliveryExceptionReason}
+                        onChange={(e) => setDeliveryExceptionReason(e.target.value)}
+                        placeholder="Contoh: Pengiriman darurat mendahului penerbitan dokumen PO"
+                        className={`mt-2 w-full bg-white ${SP_TYPO.inputDesktop}`}
+                      />
+                    )}
+                  </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <label className="block text-[12px] font-semibold text-[#334155]">Vendor / Supplier *</label>

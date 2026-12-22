@@ -50,6 +50,11 @@ export interface MutasiStokViewProps {
   onChangeQuery: (q: string) => void;
   txFilterType: string;
   onChangeFilterType: (t: string) => void;
+  txMonthFilter?: string;
+  onChangeMonthFilter?: (m: string) => void;
+  txMachineFilter?: string;
+  onChangeMachineFilter?: (eq: string) => void;
+  txMonthOptions?: string[];
   page: number;
   totalPages: number;
   onPageChange: (p: number) => void;
@@ -90,6 +95,11 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
     onChangeQuery,
     txFilterType,
     onChangeFilterType,
+    txMonthFilter,
+    onChangeMonthFilter,
+    txMachineFilter,
+    onChangeMachineFilter,
+    txMonthOptions,
     page,
     totalPages,
     onPageChange,
@@ -120,8 +130,12 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
     onConfirmSubmitMobileTx,
   } = props;
 
-  const [monthFilter, setMonthFilter] = useState('ALL');
-  const [machineFilter, setMachineFilter] = useState('ALL');
+  const [localMonthFilter, setLocalMonthFilter] = useState('ALL');
+  const [localMachineFilter, setLocalMachineFilter] = useState('ALL');
+  const monthFilter = txMonthFilter ?? localMonthFilter;
+  const setMonthFilter = onChangeMonthFilter ?? setLocalMonthFilter;
+  const machineFilter = txMachineFilter ?? localMachineFilter;
+  const setMachineFilter = onChangeMachineFilter ?? setLocalMachineFilter;
   const [detailTx, setDetailTx] = useState<TxRow | null>(null);
   const [mobileView, setMobileView] = useState<'FORM' | 'HISTORY'>(
     allowInv || allowOut ? 'FORM' : 'HISTORY'
@@ -131,15 +145,16 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
   const blockedByPoSelection = txForm.tx_type === "IN" && Boolean(txForm.item_id) && (txPoLookupLoading || (needsPoSelection && !(txNonPoConfirmed && txNonPoReason.trim().length >= 3)));
 
   const monthOptions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(txMonthOptions || []);
     for (const tx of txList) {
       const ym = String(tx.tx_date || '').slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [txList]);
+  }, [txList, txMonthOptions]);
 
   const visibleTx = useMemo(() => {
+    if (onChangeMonthFilter && onChangeMachineFilter) return txList;
     return txList.filter((tx) => {
       if (monthFilter !== 'ALL' && !String(tx.tx_date || '').startsWith(monthFilter)) return false;
       if (machineFilter !== 'ALL') {
@@ -149,7 +164,7 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
       }
       return true;
     });
-  }, [txList, monthFilter, machineFilter]);
+  }, [txList, monthFilter, machineFilter, onChangeMonthFilter, onChangeMachineFilter]);
 
   const qtyNum = Number(String(txForm.qty || '').replace(',', '.'));
   const validQty = Number.isFinite(qtyNum) && qtyNum > 0;

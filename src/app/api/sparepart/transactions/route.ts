@@ -69,8 +69,11 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 50)));
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
+    const rawMonth = (searchParams.get('month') || 'ALL').trim();
+    const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
+    const equipment = (searchParams.get('equipment') || 'ALL').trim();
 
-    const [rows, countRows] = await Promise.all([
+    const [rows, countRows, monthRows] = await Promise.all([
       sql`
         SELECT
           t.id_tx, t.tx_code, t.tx_type, t.tx_date, t.item_id,
@@ -88,6 +91,12 @@ export async function GET(req: NextRequest) {
         WHERE (${txType} = 'ALL' OR t.tx_type = ${txType})
           AND (${itemId || null}::text IS NULL OR t.item_id = ${itemId || null})
           AND (${noSpk}::int IS NULL OR t.no_spk = ${noSpk})
+          AND (${month}::text IS NULL OR TO_CHAR(t.tx_date, 'YYYY-MM') = ${month}::text)
+          AND (
+            ${equipment} = 'ALL'
+            OR UPPER(TRIM(COALESCE(t.equipment, 'GENERAL'))) = UPPER(TRIM(${equipment}))
+            OR UPPER(TRIM(COALESCE(t.kode_equipment, ''))) = UPPER(TRIM(${equipment}))
+          )
           AND (
             ${qPattern}::text IS NULL
             OR t.item_id ILIKE ${qPattern}
@@ -111,6 +120,12 @@ export async function GET(req: NextRequest) {
         WHERE (${txType} = 'ALL' OR t.tx_type = ${txType})
           AND (${itemId || null}::text IS NULL OR t.item_id = ${itemId || null})
           AND (${noSpk}::int IS NULL OR t.no_spk = ${noSpk})
+          AND (${month}::text IS NULL OR TO_CHAR(t.tx_date, 'YYYY-MM') = ${month}::text)
+          AND (
+            ${equipment} = 'ALL'
+            OR UPPER(TRIM(COALESCE(t.equipment, 'GENERAL'))) = UPPER(TRIM(${equipment}))
+            OR UPPER(TRIM(COALESCE(t.kode_equipment, ''))) = UPPER(TRIM(${equipment}))
+          )
           AND (
             ${qPattern}::text IS NULL
             OR t.item_id ILIKE ${qPattern}
@@ -124,11 +139,19 @@ export async function GET(req: NextRequest) {
             OR COALESCE(t.remark, '') ILIKE ${qPattern}
           )
       `,
+      sql`
+        SELECT DISTINCT TO_CHAR(tx_date, 'YYYY-MM') AS ym
+        FROM part_transactions
+        WHERE tx_date IS NOT NULL
+        ORDER BY ym DESC
+        LIMIT 36
+      `,
     ]);
 
     const total = Number(countRows[0]?.total ?? 0);
     return NextResponse.json({
       data: rows,
+      months: monthRows.map((r) => String(r.ym)).filter(Boolean),
       pagination: {
         page,
         limit,

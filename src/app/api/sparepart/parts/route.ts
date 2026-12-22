@@ -222,8 +222,9 @@ export async function GET(req: NextRequest) {
           AND (
             ${status} = 'ALL'
             OR (${status} = 'CRITICAL' AND p.is_critical = TRUE)
-            OR (${status} = 'LOW' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= p.min_stock AND p.min_stock > 0)
+            OR (${status} = 'LOW' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND p.current_stock <= p.min_stock AND p.min_stock > 0)
             OR (${status} = 'OUT' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= 0)
+            OR (${status} = 'NORMAL' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND (p.min_stock <= 0 OR p.current_stock > p.min_stock))
           )
           AND (
             ${qPattern}::text IS NULL
@@ -243,8 +244,9 @@ export async function GET(req: NextRequest) {
         ORDER BY
           p.aktif DESC,
           CASE WHEN p.is_critical AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= p.min_stock THEN 1
-               WHEN UPPER(p.category) <> 'SERVICE' AND p.current_stock <= p.min_stock AND p.min_stock > 0 THEN 2
-               ELSE 3 END,
+               WHEN UPPER(p.category) <> 'SERVICE' AND p.current_stock <= 0 THEN 2
+               WHEN UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND p.current_stock <= p.min_stock AND p.min_stock > 0 THEN 3
+               ELSE 4 END,
           p.item_id ASC
         LIMIT ${limit}
         OFFSET ${offset}
@@ -267,8 +269,9 @@ export async function GET(req: NextRequest) {
           AND (
             ${status} = 'ALL'
             OR (${status} = 'CRITICAL' AND p.is_critical = TRUE)
-            OR (${status} = 'LOW' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= p.min_stock AND p.min_stock > 0)
+            OR (${status} = 'LOW' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND p.current_stock <= p.min_stock AND p.min_stock > 0)
             OR (${status} = 'OUT' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= 0)
+            OR (${status} = 'NORMAL' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND (p.min_stock <= 0 OR p.current_stock > p.min_stock))
           )
           AND (
             ${qPattern}::text IS NULL
@@ -289,8 +292,9 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT
           COUNT(*)::int AS total_items,
-          COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND current_stock <= min_stock AND min_stock > 0)::int AS low_stock,
+          COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND current_stock > 0 AND current_stock <= min_stock AND min_stock > 0)::int AS low_stock,
           COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND current_stock <= 0)::int AS out_of_stock,
+          COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND current_stock > 0 AND (min_stock <= 0 OR current_stock > min_stock))::int AS normal_stock,
           COUNT(*) FILTER (WHERE is_critical = TRUE)::int AS critical_items,
           COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND is_critical = TRUE AND current_stock <= min_stock)::int AS critical_reorder
         FROM master_parts

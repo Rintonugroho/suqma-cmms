@@ -27,6 +27,8 @@ export interface ProsesPurchasingViewProps {
   onChangeQuery: (q: string) => void;
   poFilterStatus: string;
   onChangeFilterStatus: (st: string) => void;
+  poPriorityFilter?: string;
+  onChangePriorityFilter?: (p: string) => void;
   page: number;
   totalPages: number;
   onPageChange: (p: number) => void;
@@ -113,6 +115,8 @@ export default function ProsesPurchasingView(props: ProsesPurchasingViewProps) {
     onChangeQuery,
     poFilterStatus,
     onChangeFilterStatus,
+    poPriorityFilter,
+    onChangePriorityFilter,
     page,
     totalPages,
     onPageChange,
@@ -123,7 +127,9 @@ export default function ProsesPurchasingView(props: ProsesPurchasingViewProps) {
     onReceivePo,
   } = props;
 
-  const [priorityFilter, setPriorityFilter] = useState('ALL');
+  const [localPriorityFilter, setLocalPriorityFilter] = useState('ALL');
+  const priorityFilter = poPriorityFilter ?? localPriorityFilter;
+  const setPriorityFilter = onChangePriorityFilter ?? setLocalPriorityFilter;
   const [detailPo, setDetailPo] = useState<PoRow | null>(null);
   const [expandedMobileId, setExpandedMobileId] = useState<number | null>(null);
   const [mobileStatusSheetOpen, setMobileStatusSheetOpen] = useState(false);
@@ -141,9 +147,10 @@ export default function ProsesPurchasingView(props: ProsesPurchasingViewProps) {
   const normalizedFilter = poFilterStatus === 'PO Diajukan Direksi' ? 'Siap Dibuat PO' : poFilterStatus;
 
   const visiblePo = useMemo(() => {
+    if (onChangePriorityFilter) return poList;
     if (priorityFilter === 'ALL') return poList;
     return poList.filter((po) => String(po.urgency || 'Normal').toUpperCase() === priorityFilter);
-  }, [poList, priorityFilter]);
+  }, [poList, priorityFilter, onChangePriorityFilter]);
 
   const activeSectionMeta = useMemo(() => {
     switch (normalizedFilter) {

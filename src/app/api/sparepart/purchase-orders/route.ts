@@ -51,6 +51,13 @@ function roundMoney(v: number): number {
   return Math.round((v + Number.EPSILON) * 100) / 100;
 }
 
+function parsePpnRate(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return Number.NaN;
+  return Math.round(n * 100) / 100;
+}
+
 async function generatePoNo(taxType: 'PPN' | 'NON-PPN'): Promise<string> {
   const prefix = taxType === 'NON-PPN' ? 'PO/NON-PPN/' : 'PO/PPN/';
   const regexPattern = taxType === 'NON-PPN' ? '^PO/NON-PPN/([0-9]+)$' : '^PO/PPN/([0-9]+)$';
@@ -247,8 +254,10 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(100, Math.max(10, Number(searchParams.get('limit') || 30)));
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
+    const rawMonth = (searchParams.get('month') || 'ALL').trim();
+    const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
 
-    const [poRows, countRows, statusCounts] = await Promise.all([
+    const [poRows, countRows, statusCounts, monthRows] = await Promise.all([
       sql`
         SELECT
           po.id_po, po.po_no, po.tax_type, po.po_date, po.delivery_date,
@@ -265,6 +274,7 @@ export async function GET(req: NextRequest) {
           po.version, po.created_by, po.created_at, po.updated_at
         FROM purchase_orders po
         WHERE (${status} = 'ALL' OR po.po_status = ${status})
+          AND (${month}::text IS NULL OR TO_CHAR(po.po_date, 'YYYY-MM') = ${month}::text)
           AND (
             ${qPattern}::text IS NULL
             OR po.po_no ILIKE ${qPattern}
@@ -295,6 +305,7 @@ export async function GET(req: NextRequest) {
         SELECT COUNT(*)::int AS total
         FROM purchase_orders po
         WHERE (${status} = 'ALL' OR po.po_status = ${status})
+          AND (${month}::text IS NULL OR TO_CHAR(po.po_date, 'YYYY-MM') = ${month}::text)
           AND (
             ${qPattern}::text IS NULL
             OR po.po_no ILIKE ${qPattern}
@@ -318,6 +329,13 @@ export async function GET(req: NextRequest) {
           COUNT(*) FILTER (WHERE po_status = 'REJECTED')::int AS rejected,
           COUNT(*) FILTER (WHERE po_status = 'CANCELLED')::int AS cancelled
         FROM purchase_orders
+      `,
+      sql`
+        SELECT DISTINCT TO_CHAR(po_date, 'YYYY-MM') AS ym
+        FROM purchase_orders
+        WHERE po_date IS NOT NULL
+        ORDER BY ym DESC
+        LIMIT 36
       `,
     ]);
 
@@ -359,6 +377,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       data: enriched,
       counts: statusCounts[0] || { total: 0, issued: 0, rejected: 0, cancelled: 0 },
+      months: monthRows.map((r) => String(r.ym)).filter(Boolean),
       pagination: {
         page,
         limit,
@@ -442,13 +461,39 @@ export async function POST(req: NextRequest) {
     if (discountAmount > subtotal) {
       return NextResponse.json({ error: 'Diskon tidak boleh melebihi subtotal PO.' }, { status: 400 });
     }
-    const ppnRate = taxType === 'PPN' ? Math.max(0, Number(body.ppn_rate ?? 11) || 11) : 0;
+    const ppnRate = taxType === 'PPN' ? parsePpnRate(body.ppn_rate, 11) : 0;
+    if (Number.isNaN(ppnRate)) {
+      return NextResponse.json({ error: 'Tarif PPN harus berupa angka 0% sampai 100%.' }, { status: 400 });
+    }
     const dpp = Math.max(0, roundMoney(subtotal - discountAmount));
     const ppnAmount = roundMoney((dpp * ppnRate) / 100);
     const grandTotal = roundMoney(dpp + ppnAmount);
 
     const poDate = parseIsoDate(body.po_date) || todayWib();
     const deliveryDate = parseIsoDate(body.delivery_date);
+    const allowEarlierDelivery = body.allow_earlier_delivery === true;
+    const earlierDeliveryReason = String(body.earlier_delivery_reason || '').trim();
+    if (poDate && deliveryDate && deliveryDate < poDate) {
+      if (!allowEarlierDelivery || earlierDeliveryReason.length < 5) {
+        return NextResponse.json(
+          {
+            error: 'Delivery Date / ETA tidak boleh mendahului Tanggal PO. Bila ada pengecualian, centang pengecualian dan isi alasan minimal 5 karakter.',
+            code: 'DELIVERY_BEFORE_PO_DATE',
+          },
+          { status: 400 }
+        );
+      }
+    }
+    const rawPostNotes = body.notes ? String(body.notes).trim() : null;
+    const postExcTag =
+      poDate && deliveryDate && deliveryDate < poDate && allowEarlierDelivery
+        ? `[Pengecualian ETA < Tgl PO: ${earlierDeliveryReason}]`
+        : '';
+    const finalPostNotes = postExcTag
+      ? rawPostNotes && !rawPostNotes.includes(postExcTag)
+        ? `${rawPostNotes} ${postExcTag}`
+        : rawPostNotes || postExcTag
+      : rawPostNotes;
     const currency = String(body.currency || 'IDR').trim().toUpperCase() || 'IDR';
     const preparedBy = String(body.prepared_by || user.nama_karyawan).trim() || user.nama_karyawan;
 
@@ -467,7 +512,7 @@ export async function POST(req: NextRequest) {
           ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
           ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
           ${currency}, ${body.payment_term ? String(body.payment_term).trim() : null},
-          ${body.notes ? String(body.notes).trim() : null},
+          ${finalPostNotes},
           ${subtotal}::numeric, ${discountAmount}::numeric, ${ppnRate}::numeric, ${ppnAmount}::numeric, ${grandTotal}::numeric,
           'ISSUED', ${preparedBy}, ${body.checked_by ? String(body.checked_by).trim() : null},
           ${body.approved_by ? String(body.approved_by).trim() : null}, ${user.nama_karyawan}, ${user.nama_karyawan}
@@ -698,13 +743,40 @@ export async function PATCH(req: NextRequest) {
     if (discountAmount > subtotal) {
       return NextResponse.json({ error: 'Diskon tidak boleh melebihi subtotal PO.' }, { status: 400 });
     }
-    const ppnRate = taxType === 'PPN' ? Math.max(0, Number(body.ppn_rate ?? 11) || 11) : 0;
+    const existingPpnFallback = curPo.ppn_rate !== null && curPo.ppn_rate !== undefined && Number.isFinite(Number(curPo.ppn_rate)) ? Number(curPo.ppn_rate) : 11;
+    const ppnRate = taxType === 'PPN' ? parsePpnRate(body.ppn_rate, existingPpnFallback) : 0;
+    if (Number.isNaN(ppnRate)) {
+      return NextResponse.json({ error: 'Tarif PPN harus berupa angka 0% sampai 100%.' }, { status: 400 });
+    }
     const dpp = Math.max(0, roundMoney(subtotal - discountAmount));
     const ppnAmount = roundMoney((dpp * ppnRate) / 100);
     const grandTotal = roundMoney(dpp + ppnAmount);
 
     const poDate = parseIsoDate(body.po_date) || parseIsoDate(curPo.po_date) || todayWib();
     const deliveryDate = parseIsoDate(body.delivery_date);
+    const allowEarlierDelivery = body.allow_earlier_delivery === true;
+    const earlierDeliveryReason = String(body.earlier_delivery_reason || '').trim();
+    if (poDate && deliveryDate && deliveryDate < poDate) {
+      if (!allowEarlierDelivery || earlierDeliveryReason.length < 5) {
+        return NextResponse.json(
+          {
+            error: 'Delivery Date / ETA tidak boleh mendahului Tanggal PO. Bila ada pengecualian, centang pengecualian dan isi alasan minimal 5 karakter.',
+            code: 'DELIVERY_BEFORE_PO_DATE',
+          },
+          { status: 400 }
+        );
+      }
+    }
+    const rawPatchNotes = body.notes ? String(body.notes).trim() : null;
+    const patchExcTag =
+      poDate && deliveryDate && deliveryDate < poDate && allowEarlierDelivery
+        ? `[Pengecualian ETA < Tgl PO: ${earlierDeliveryReason}]`
+        : '';
+    const finalPatchNotes = patchExcTag
+      ? rawPatchNotes && !rawPatchNotes.includes(patchExcTag)
+        ? `${rawPatchNotes} ${patchExcTag}`
+        : rawPatchNotes || patchExcTag
+      : rawPatchNotes;
     const currency = String(body.currency || curPo.currency || 'IDR').trim().toUpperCase();
     const preparedBy = String(body.prepared_by || curPo.prepared_by || user.nama_karyawan).trim();
 
@@ -729,7 +801,7 @@ export async function PATCH(req: NextRequest) {
         delivery_to_name = ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
         delivery_to_address = ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
         currency = ${currency}, payment_term = ${body.payment_term ? String(body.payment_term).trim() : null},
-        notes = ${body.notes ? String(body.notes).trim() : null},
+        notes = ${finalPatchNotes},
         subtotal = ${subtotal}::numeric, discount_amount = ${discountAmount}::numeric, ppn_rate = ${ppnRate}::numeric,
         ppn_amount = ${ppnAmount}::numeric, grand_total = ${grandTotal}::numeric, po_status = 'ISSUED', rejection_reason = NULL,
         prepared_by = ${preparedBy}, checked_by = ${body.checked_by ? String(body.checked_by).trim() : null},

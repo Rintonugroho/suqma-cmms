@@ -90,6 +90,7 @@ export async function GET(req: NextRequest) {
     const receivableOnly = status.toUpperCase() === 'RECEIVABLE';
     const poNoPattern = poNo ? `%${poNo}%` : null;
     const ppNoPattern = ppNo ? `%${ppNo}%` : null;
+    const urgency = (searchParams.get('urgency') || 'ALL').trim().toUpperCase();
 
     const rows = await sql`
       SELECT
@@ -118,6 +119,7 @@ export async function GET(req: NextRequest) {
         AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
         AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
         AND (${ppNoPattern}::text IS NULL OR m.pp_no ILIKE ${ppNoPattern})
+        AND (${urgency} = 'ALL' OR UPPER(COALESCE(m.urgency, 'Normal')) = ${urgency})
         AND (
           ${qPattern}::text IS NULL
           OR m.pp_no ILIKE ${qPattern}

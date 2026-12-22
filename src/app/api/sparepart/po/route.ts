@@ -57,6 +57,7 @@ export async function GET(req: NextRequest) {
     const receivableOnly = status.toUpperCase() === 'RECEIVABLE';
     const poNoPattern = poNo ? `%${poNo}%` : null;
     const ppNoPattern = ppNo ? `%${ppNo}%` : null;
+    const urgency = (searchParams.get('urgency') || 'ALL').trim().toUpperCase();
 
     const [rows, countRows, statusCounts] = await Promise.all([
       sql`
@@ -89,6 +90,7 @@ export async function GET(req: NextRequest) {
           AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
           AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
           AND (${ppNoPattern}::text IS NULL OR m.pp_no ILIKE ${ppNoPattern})
+          AND (${urgency} = 'ALL' OR UPPER(COALESCE(m.urgency, 'Normal')) = ${urgency})
           AND (
             ${qPattern}::text IS NULL
             OR m.pp_no ILIKE ${qPattern}
@@ -127,6 +129,7 @@ export async function GET(req: NextRequest) {
           AND (${itemId || null}::text IS NULL OR UPPER(TRIM(m.item_id)) = UPPER(TRIM(${itemId || null}::text)))
           AND (${poNoPattern}::text IS NULL OR COALESCE(m.po_no, '') ILIKE ${poNoPattern})
           AND (${ppNoPattern}::text IS NULL OR m.pp_no ILIKE ${ppNoPattern})
+          AND (${urgency} = 'ALL' OR UPPER(COALESCE(m.urgency, 'Normal')) = ${urgency})
           AND (
             ${qPattern}::text IS NULL
             OR m.pp_no ILIKE ${qPattern}
@@ -193,7 +196,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const curRows = await sql`
-      SELECT id_monitoring, pp_no, po_no, current_status, qty_received::float8 AS qty_received, version
+      SELECT id_monitoring, pp_no, po_no, po_date::text AS po_date, eta_date::text AS eta_date, current_status, qty_received::float8 AS qty_received, remark, version
       FROM purchase_orders_monitoring
       WHERE id_monitoring = ${idMonitoring}
       LIMIT 1
@@ -279,6 +282,38 @@ export async function PATCH(req: NextRequest) {
 
     const poDate = body.po_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.po_date)) ? String(body.po_date) : null;
     const etaDate = body.eta_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.eta_date)) ? String(body.eta_date) : null;
+    const effectivePoDate = poDate || (cur.po_date ? String(cur.po_date).slice(0, 10) : null);
+    const effectiveEtaDate = etaDate || (cur.eta_date ? String(cur.eta_date).slice(0, 10) : null);
+    const allowEarlierEta = body.allow_earlier_eta === true;
+    const earlierEtaReason = String(body.earlier_eta_reason || '').trim();
+    if (effectivePoDate && effectiveEtaDate && effectiveEtaDate < effectivePoDate) {
+      if (!allowEarlierEta || earlierEtaReason.length < 5) {
+        return NextResponse.json(
+          {
+            error: 'ETA kedatangan tidak boleh mendahului Tanggal PO. Bila ada pengecualian (mis. barang dikirim lebih dulu), centang pengecualian dan isi alasan minimal 5 karakter.',
+            code: 'ETA_BEFORE_PO_DATE',
+          },
+          { status: 400 }
+        );
+      }
+    }
+    const rawRemark =
+      body.remark !== undefined
+        ? body.remark
+          ? String(body.remark).trim()
+          : null
+        : cur.remark
+          ? String(cur.remark).trim()
+          : null;
+    const etaExceptionTag =
+      effectivePoDate && effectiveEtaDate && effectiveEtaDate < effectivePoDate && allowEarlierEta
+        ? `[Pengecualian ETA < Tgl PO: ${earlierEtaReason}]`
+        : '';
+    const finalRemark = etaExceptionTag
+      ? rawRemark && !rawRemark.includes(etaExceptionTag)
+        ? `${rawRemark} ${etaExceptionTag}`
+        : rawRemark || etaExceptionTag
+      : rawRemark;
 
     const updated = await sql`
       UPDATE purchase_orders_monitoring
@@ -292,7 +327,7 @@ export async function PATCH(req: NextRequest) {
         current_status          = COALESCE(${nextStatusToSave}::text, current_status),
         last_procurement_status = COALESCE(${nextStatusToSave}::text, last_procurement_status),
         pic_purchasing          = COALESCE(${body.pic_purchasing ? String(body.pic_purchasing).trim() : user.nama_karyawan}::text, pic_purchasing),
-        remark                  = COALESCE(${body.remark !== undefined ? (body.remark ? String(body.remark).trim() : null) : null}::text, remark),
+        remark                  = ${finalRemark}::text,
         version                 = version + 1,
         updated_at              = NOW()
       WHERE id_monitoring = ${idMonitoring}
