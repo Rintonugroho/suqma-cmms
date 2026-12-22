@@ -5,7 +5,7 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { sendRolePushNotification } from '@/lib/notify';
 import { canManageInventory, canPostOpname, canAccessStockOpname } from '@/lib/roles';
-import { getWibDateString, toNonNegativeNumber } from '@/lib/sparepart';
+import { getWibDateString } from '@/lib/sparepart';
 
 let opInfraPromise: Promise<void> | null = null;
 async function ensureOpInfra(): Promise<void> {
@@ -113,6 +113,20 @@ export async function GET(req: NextRequest) {
   }
 }
 
+function parseStrictActualStock(raw: unknown): number | null {
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    return Math.round(raw * 10000) / 10000;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(',', '.');
+  if (!trimmed || !/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 10000) / 10000;
+}
+
 export async function POST(req: NextRequest) {
   try {
     await ensureOpInfra();
@@ -126,8 +140,15 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const itemId = String(body.item_id || '').trim();
-    if (!itemId || body.actual_stock === undefined || body.actual_stock === '') {
-      return NextResponse.json({ error: 'item_id dan actual_stock wajib diisi.' }, { status: 400 });
+    if (!itemId) {
+      return NextResponse.json({ error: 'item_id wajib diisi.' }, { status: 400 });
+    }
+    const actualStock = parseStrictActualStock(body.actual_stock);
+    if (actualStock === null) {
+      return NextResponse.json(
+        { error: 'Stok fisik aktual (actual_stock) wajib berupa angka valid >= 0 (masukkan 0 jika stok benar-benar habis).' },
+        { status: 400 }
+      );
     }
 
     const partRows = await sql`
@@ -160,7 +181,7 @@ export async function POST(req: NextRequest) {
     const netAfterAtCreate = Number(moveRows[0]?.net_after ?? 0);
     const systemStockAtCapture =
       Math.round((Number(part.current_stock ?? 0) - netAfterAtCreate) * 10000) / 10000;
-    const actualStock = toNonNegativeNumber(body.actual_stock, 0);
+    // actualStock sudah divalidasi ketat oleh parseStrictActualStock (>= 0, 0 valid)
     const diff = Math.round((actualStock - systemStockAtCapture) * 10000) / 10000;
     const statusSelisih = diff === 0 ? 'Sesuai' : diff > 0 ? 'Lebih' : 'Kurang';
     const auditId = `SO-${crypto.randomUUID()}`;

@@ -225,6 +225,7 @@ export async function GET() {
           INNER JOIN shift_schedules ss ON ss.id = si.schedule_id
           INNER JOIN master_teknisi mt ON mt.id_teknisi = si.id_teknisi
           WHERE si.work_date IN (${clock.todayIso}::date, ${clock.yesterdayIso}::date)
+            AND ss.status IN ('APPROVED_PLANT_MGR', 'SUBMITTED_HRD')
             AND mt.aktif = TRUE
             AND COALESCE(mt.is_field_technician, TRUE) = TRUE
         `,
@@ -236,7 +237,10 @@ export async function GET() {
       if (pgCode !== '42P01') throw err;
     }
 
+    const APPROVED_STATUSES = new Set(['APPROVED_PLANT_MGR', 'SUBMITTED_HRD']);
     const todaySchedule = schedRows.find((r) => String(r.week_start) === todayMonday) || null;
+    const todayScheduleStatus = todaySchedule ? String(todaySchedule.status || '') : null;
+    const isTodayScheduleApproved = Boolean(todayScheduleStatus && APPROVED_STATUSES.has(todayScheduleStatus));
 
     const todayByShift: Record<'S1' | 'S2' | 'S3' | 'OT', DutyPerson[]> = {
       S1: [],
@@ -350,9 +354,11 @@ export async function GET() {
         currentShift,
         currentShiftLabel,
         currentShiftHours: activeReg.hours,
-        hasSchedule: Boolean(todaySchedule) || itemRows.some((r) => String(r.work_date) === clock.todayIso),
+        hasSchedule: isTodayScheduleApproved,
+        hasUnapprovedSchedule: Boolean(todaySchedule) && !isTodayScheduleApproved,
+        isApprovedSchedule: isTodayScheduleApproved,
         scheduleDocNo: todaySchedule ? String(todaySchedule.doc_no || '') : null,
-        scheduleStatus: todaySchedule ? String(todaySchedule.status || '') : null,
+        scheduleStatus: todayScheduleStatus,
         onDutyNow,
         todayByShift,
       },

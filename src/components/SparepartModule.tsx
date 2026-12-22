@@ -666,13 +666,31 @@ export default function SparepartModule({
   const [poEtaException, setPoEtaException] = useState(false);
   const [poEtaExceptionReason, setPoEtaExceptionReason] = useState('');
 
+  const partsLoadAbortRef = useRef<AbortController | null>(null);
+  const partsLoadSeqRef = useRef(0);
+  const quickSearchTimerRef = useRef<number | null>(null);
+  const quickSearchAbortRef = useRef<AbortController | null>(null);
+  const quickSearchSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      partsLoadAbortRef.current?.abort();
+      quickSearchAbortRef.current?.abort();
+      if (quickSearchTimerRef.current !== null) window.clearTimeout(quickSearchTimerRef.current);
+    };
+  }, []);
+
   const loadParts = useCallback(async (withMeta = false) => {
+    partsLoadAbortRef.current?.abort();
+    const controller = new AbortController();
+    partsLoadAbortRef.current = controller;
+    const seq = ++partsLoadSeqRef.current;
     setPartsLoading(true);
     try {
       const cachedCats = withMeta ? getCachedPartCategories<PartCategoryOption>() : null;
       if (cachedCats && cachedCats.length > 0) {
         invalidateMasterCache();
-      setPartCategories((prev) => (prev.length > 0 ? prev : cachedCats));
+        setPartCategories((prev) => (prev.length > 0 ? prev : cachedCats));
       }
       const needServerMeta = withMeta && !(cachedCats && cachedCats.length > 0);
       const qs = new URLSearchParams({
@@ -684,8 +702,12 @@ export default function SparepartModule({
         ...(debouncedPartQuery.trim() ? { q: debouncedPartQuery.trim() } : {}),
         ...(needServerMeta ? { meta: '1' } : {}),
       });
-      const res = await fetch(`/api/sparepart/parts?${qs.toString()}${showInactive && allowEditPart ? '&includeInactive=1' : ''}`, { cache: 'no-store' });
+      const res = await fetch(
+        `/api/sparepart/parts?${qs.toString()}${showInactive && allowEditPart ? '&includeInactive=1' : ''}`,
+        { cache: 'no-store', signal: controller.signal }
+      );
       const d = await res.json();
+      if (controller.signal.aborted || seq !== partsLoadSeqRef.current) return;
       if (res.ok) {
         setParts(d.data || []);
         setSummary(d.summary || {});
@@ -702,8 +724,10 @@ export default function SparepartModule({
           setCachedPartCategories(d.categories);
         }
       }
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
     } finally {
-      setPartsLoading(false);
+      if (!controller.signal.aborted && seq === partsLoadSeqRef.current) setPartsLoading(false);
     }
   }, [partPage, partCat, partStatus, partEquip, debouncedPartQuery, showInactive, allowEditPart]);
 
@@ -876,22 +900,39 @@ export default function SparepartModule({
   }, [activeTab, allowPrTab, allowPoTab, allowOpnameTab, loadParts, loadTransactions, loadPr, loadPo, loadOpname]);
 
   // Pencarian cepat part untuk form Transaksi / PR / Opname
-  async function searchPartsQuick(
+  function searchPartsQuick(
     query: string,
     setter: (rows: PartRow[]) => void,
     category?: string
   ) {
+    if (quickSearchTimerRef.current !== null) {
+      window.clearTimeout(quickSearchTimerRef.current);
+      quickSearchTimerRef.current = null;
+    }
+    quickSearchAbortRef.current?.abort();
+    const seq = ++quickSearchSeqRef.current;
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setter([]);
       return;
     }
-    const catQs = category && category !== 'ALL' ? `&category=${encodeURIComponent(category)}` : '';
-    const res = await fetch(`/api/sparepart/parts?limit=10&q=${encodeURIComponent(trimmed)}${catQs}`, {
-      cache: 'no-store',
-    });
-    const d = await res.json();
-    if (res.ok) setter(d.data || []);
+    quickSearchTimerRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      quickSearchAbortRef.current = controller;
+      try {
+        const catQs = category && category !== 'ALL' ? `&category=${encodeURIComponent(category)}` : '';
+        const res = await fetch(`/api/sparepart/parts?limit=10&q=${encodeURIComponent(trimmed)}${catQs}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || seq !== quickSearchSeqRef.current) return;
+        const d = await res.json();
+        if (controller.signal.aborted || seq !== quickSearchSeqRef.current) return;
+        if (res.ok) setter(d.data || []);
+      } catch {
+        // Abaikan error abort / jaringan sementara pada autocomplete
+      }
+    }, 220);
   }
 
   // Aksi cepat dari Katalog -> Transaksi IN/OUT atau Ajukan PP
