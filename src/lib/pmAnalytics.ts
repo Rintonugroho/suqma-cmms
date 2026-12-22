@@ -47,6 +47,8 @@ export interface PmAnalyticsFilterInput {
   pdmEquipment: string;
   pdmSubEquipment: string;
   pdmPeriod: '7d' | '30d' | '90d' | '6m' | '1y' | 'custom';
+  pdmPage?: number;
+  pdmPageSize?: number;
 }
 
 export function getTodayWibYmd(): string {

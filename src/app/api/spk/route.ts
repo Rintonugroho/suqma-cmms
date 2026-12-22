@@ -96,6 +96,20 @@ export async function GET(req: NextRequest) {
   }
 }
 
+let idempotencyColumnReady: Promise<void> | null = null;
+function ensureSpkIdempotencyColumn(): Promise<void> {
+  if (!idempotencyColumnReady) {
+    idempotencyColumnReady = (async () => {
+      await sql`ALTER TABLE spk_corrective ADD COLUMN IF NOT EXISTS idempotency_key TEXT`;
+      await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_spk_corrective_idempotency_key ON spk_corrective (idempotency_key) WHERE idempotency_key IS NOT NULL`;
+    })().catch((err) => {
+      idempotencyColumnReady = null;
+      console.error("Gagal memastikan kolom idempotency_key spk_corrective:", err);
+    });
+  }
+  return idempotencyColumnReady;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -122,27 +136,70 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Semua kolom wajib harus diisi.' }, { status: 400 });
     }
 
+    await ensureSpkIdempotencyColumn();
+
+    const rawIdem = req.headers.get("x-idempotency-key") || (typeof body.idempotency_key === "string" ? body.idempotency_key : "");
+    const idempotencyKey = rawIdem.trim().slice(0, 128) || null;
+    const normalizedSub = sub_equipment || "UMUM / SELURUH MESIN";
+
+    if (idempotencyKey) {
+      const existingByKey = await sql`SELECT * FROM spk_corrective WHERE idempotency_key = ${idempotencyKey} LIMIT 1`;
+      if (existingByKey[0]) {
+        return NextResponse.json({ success: true, spk: existingByKey[0], notified: false, deduplicated: true });
+      }
+    }
+
+    const recentDuplicate = await sql`
+      SELECT * FROM spk_corrective
+      WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+        AND UPPER(TRIM(equipment)) = UPPER(TRIM(${equipment}))
+        AND UPPER(TRIM(COALESCE(sub_equipment, ''))) = UPPER(TRIM(${normalizedSub}))
+        AND LOWER(TRIM(masalah)) = LOWER(TRIM(${masalah}))
+        AND LOWER(TRIM(requester)) = LOWER(TRIM(${requester}))
+        AND tanggal = ${tanggal}::date
+        AND jam_kejadian = ${jam_kejadian}::time
+        AND timestamp_input >= NOW() - INTERVAL '2 minutes'
+      ORDER BY id_spk DESC
+      LIMIT 1
+    `;
+    if (recentDuplicate[0]) {
+      return NextResponse.json({ success: true, spk: recentDuplicate[0], notified: false, deduplicated: true });
+    }
+
     const validSubKode =
       !kode_sub_equipment || kode_sub_equipment.endsWith('-ALL') ? null : kode_sub_equipment;
 
-    const inserted = await sql`
-      WITH next_num AS (
-        SELECT nextval('spk_corrective_no_spk_seq')::int AS next_no
-      )
-      INSERT INTO spk_corrective (
-        no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
-        requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
-        kondisi_mesin_saat_lapor, masalah, status, stop_at
-      )
-      SELECT
-        next_no, NOW(), ${departemen}, ${shift}, ${tanggal}, ${jam_kejadian},
-        ${requester}, ${grup_equipment || ''}, ${equipment},
-        ${sub_equipment || 'UMUM / SELURUH MESIN'}, ${validSubKode},
-        ${kondisi_mesin_saat_lapor}, ${masalah}, 'OPEN',
-        CASE WHEN ${kondisi_mesin_saat_lapor} = 'BREAKDOWN / STOP TOTAL' THEN (${tanggal}::date + ${jam_kejadian}::time) AT TIME ZONE 'Asia/Jakarta' END
-      FROM next_num
-      RETURNING *
-    `;
+    let inserted;
+    try {
+      inserted = await sql`
+        WITH next_num AS (
+          SELECT nextval('spk_corrective_no_spk_seq')::int AS next_no
+        )
+        INSERT INTO spk_corrective (
+          no_spk, timestamp_input, departemen, shift, tanggal, jam_kejadian,
+          requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
+          kondisi_mesin_saat_lapor, masalah, status, stop_at, idempotency_key
+        )
+        SELECT
+          next_no, NOW(), ${departemen}, ${shift}, ${tanggal}, ${jam_kejadian},
+          ${requester}, ${grup_equipment || ''}, ${equipment},
+          ${normalizedSub}, ${validSubKode},
+          ${kondisi_mesin_saat_lapor}, ${masalah}, 'OPEN',
+          CASE WHEN ${kondisi_mesin_saat_lapor} = 'BREAKDOWN / STOP TOTAL' THEN (${tanggal}::date + ${jam_kejadian}::time) AT TIME ZONE 'Asia/Jakarta' END,
+          ${idempotencyKey}
+        FROM next_num
+        RETURNING *
+      `;
+    } catch (insertErr: unknown) {
+      const pgCode = typeof insertErr === 'object' && insertErr !== null && 'code' in insertErr ? String((insertErr as { code?: unknown }).code) : '';
+      if (pgCode === '23505' && idempotencyKey) {
+        const raced = await sql`SELECT * FROM spk_corrective WHERE idempotency_key = ${idempotencyKey} LIMIT 1`;
+        if (raced[0]) {
+          return NextResponse.json({ success: true, spk: raced[0], notified: false, deduplicated: true });
+        }
+      }
+      throw insertErr;
+    }
 
     const createdSpk = inserted[0];
     if (createdSpk?.id_spk) {
