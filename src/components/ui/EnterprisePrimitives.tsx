@@ -89,7 +89,7 @@ export function AlertCard({
       type={interactive ? 'button' : undefined}
       onClick={onClick}
       aria-label={ariaLabel || `${label}: ${value}`}
-      className={`group flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all duration-150 ${st.alertCard} ${
+      className={`group flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 ${st.alertCard} ${
         interactive ? 'cursor-pointer active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0369A1]' : ''
       } ${className}`}
     >
@@ -152,7 +152,7 @@ export function KpiCard({
     <Tag
       type={interactive ? 'button' : undefined}
       onClick={onClick}
-      className={`flex w-full flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 ${
+      className={`flex w-full flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[background-color,border-color,box-shadow] duration-150 ${
         interactive
           ? 'cursor-pointer hover:border-sky-300 hover:shadow-sm active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0369A1]'
           : ''

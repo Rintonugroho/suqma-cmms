@@ -275,36 +275,6 @@ html[data-theme="dark"] svg text[fill="#64748b"] {
   fill: #94a3b8;
 }
 
-/* === SUQMA GLOBAL TEXT HOVER ZOOM === */
-@media (hover: hover) and (pointer: fine) {
-  main :is(h1, h2, h3, h4, h5, h6, p, a, label, li, button, td, th) {
-    transition: scale 170ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  /* Judul, paragraf, label, dan daftar membesar halus dari kiri */
-  main :is(h1, h2, h3, h4, h5, h6, p, label, li):hover {
-    scale: 1.04;
-    transform-origin: left center;
-  }
-
-  /* Tombol & tautan membesar dari tengah */
-  main :is(a, button):hover {
-    scale: 1.05;
-    transform-origin: center;
-  }
-
-  /* Isi sel tabel membesar tipis agar tidak saling menabrak */
-  main :is(td, th):hover {
-    scale: 1.03;
-    transform-origin: left center;
-  }
-
-  /* Cegah pembesaran ganda untuk teks di dalam tombol, tautan, atau sel tabel */
-  main :is(button, a, td, th) :is(h1, h2, h3, h4, h5, h6, p, label, li):hover {
-    scale: none;
-  }
-}
-/* === END SUQMA GLOBAL TEXT HOVER ZOOM === */
 
 /* === SUQMA MOBILE TOUCH & 90/120HZ SMOOTH SCROLL === */
 html {
@@ -331,65 +301,20 @@ nav.fixed {
   }
 
   main :is(button, a, [role="button"]):active {
-    scale: 0.95;
+    scale: 0.98;
     opacity: 0.9;
   }
 
-  /* Judul, label, dan item daftar membesar halus saat disentuh */
-  main :is(h1, h2, h3, h4, p, label, li, td) {
-    transition: scale 140ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  main :is(h1, h2, h3, h4, p, label, li, td):active {
-    scale: 1.03;
-    transform-origin: left center;
-  }
-
-  /* Cegah pembesaran ganda untuk teks di dalam tombol atau tautan */
-  main :is(button, a) :is(h1, h2, h3, h4, p, label, li):active {
-    scale: none;
-  }
 }
 
 /* Hormati pengaturan HP jika pengguna mengaktifkan pengurangan animasi */
 
 /* === SUQMA POPUP FRAME STABILITY === */
-/* 1. Cegah scrollbar horizontal berkedip pada area gulir pop-up (kecuali dropdown absolute) */
+/* Cegah scrollbar horizontal berkedip pada area gulir pop-up (kecuali dropdown absolute) */
 :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(.overflow-y-auto, .overflow-auto, [class*="max-h-"]):not(.overflow-x-auto):not(.absolute),
 :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]):is(.overflow-y-auto, .overflow-auto, [class*="max-h-"]):not(.overflow-x-auto):not(.absolute) {
   overflow-x: hidden !important;
   scrollbar-gutter: stable;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  /* 2. Kunci tombol, tautan, sel tabel, dan kontrol form di pop-up memakai scale: none
-        (tidak menciptakan stacking context baru sehingga dropdown tidak pernah tertutup elemen bawah) */
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(button, a, td, th, input, select, textarea),
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(button, a, td, th, input, select, textarea):hover,
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) label:has(input, select, textarea),
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) label:has(input, select, textarea):hover {
-    scale: none !important;
-  }
-
-  /* 3. Animasi hover halus hanya pada tulisan murni di dalam pop-up */
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(h1, h2, h3, h4, h5, h6, p, li, dt, dd, label:not(:has(input, select, textarea))):not([class*="border"]):not([class*="bg-"]) {
-    transition: scale 160ms cubic-bezier(0.22, 1, 0.36, 1);
-    transform-origin: left center;
-  }
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(h1, h2, h3, h4, h5, h6, p, li, dt, dd, label:not(:has(input, select, textarea))):not([class*="border"]):not([class*="bg-"]):hover {
-    scale: 1.025 !important;
-    transform-origin: left center;
-  }
-
-  /* 4. Pada tombol/item menu di dalam pop-up: frame tetap diam, hanya teks di dalamnya yang membesar tipis */
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(button, a) :is(p, span:not(:has(svg))):not([class*="border"]):not([class*="bg-"]) {
-    transition: scale 160ms cubic-bezier(0.22, 1, 0.36, 1);
-    transform-origin: left center;
-  }
-  :is(.fixed.inset-0, [data-suqma-popup="true"], [role="dialog"], [aria-modal="true"], main .fixed, main .absolute[class*="shadow-"]) :is(button, a):hover :is(p, span:not(:has(svg))):not([class*="border"]):not([class*="bg-"]) {
-    scale: 1.025 !important;
-    transform-origin: left center;
-  }
 }
 /* === END SUQMA POPUP FRAME STABILITY === */
 
