@@ -890,8 +890,8 @@ export default function AppShell({
                           onClick={() => chooseSparepart(sub.key)}
                           className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition ${
                             active
-                              ? 'bg-slate-800 font-semibold text-sky-300'
-                              : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                              ? 'bg-slate-800 font-bold text-sky-300'
+                              : 'font-medium text-slate-300 hover:bg-slate-800/60 hover:text-white'
                           }`}
                         >
                           <span className="flex min-w-0 items-center gap-2">
