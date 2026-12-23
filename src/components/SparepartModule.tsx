@@ -1,6 +1,6 @@
 'use client';
 import InstantQrModal, { type InstantQrItem } from '@/components/InstantQrModal';
-import { fetchMasterCached, getCachedPartCategories, invalidateMasterCache, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
+import { fetchMasterCached, getCachedPartCategories, setCachedPartCategories, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
 import BarcodeScannerModal from '@/components/BarcodeScannerModal';
@@ -689,7 +689,6 @@ export default function SparepartModule({
     try {
       const cachedCats = withMeta ? getCachedPartCategories<PartCategoryOption>() : null;
       if (cachedCats && cachedCats.length > 0) {
-        invalidateMasterCache();
         setPartCategories((prev) => (prev.length > 0 ? prev : cachedCats));
       }
       const needServerMeta = withMeta && !(cachedCats && cachedCats.length > 0);
@@ -1727,21 +1726,60 @@ export default function SparepartModule({
   }, []);
 
   useEffect(() => {
-    const onRefreshCategories = async () => {
-      try {
-        const res = await fetch('/api/sparepart/categories', { cache: 'no-store' });
-        if (!res.ok) return;
-        const d = await res.json();
-        if (Array.isArray(d.data)) {
+    let active = true;
+    let controller: AbortController | null = null;
+
+    const fetchFromServer = () => {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      fetch('/api/sparepart/categories', { cache: 'no-store', signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((d) => {
+          if (!active || signal.aborted || !d || !Array.isArray(d.data) || d.data.length === 0) return;
           setPartCategories(d.data);
-        }
-      } catch {
-        // abaikan jika sedang offline
-      }
+          setCachedPartCategories(d.data);
+        })
+        .catch(() => {
+          // abaikan jika sedang offline atau dibatalkan
+        });
+    };
+
+    const cached = getCachedPartCategories<PartCategoryOption>();
+    if (cached && cached.length > 0) {
+      queueMicrotask(() => {
+        if (active) setPartCategories((prev) => (prev.length > 0 ? prev : cached));
+      });
+    } else {
+      fetchFromServer();
+    }
+
+    const onRefreshCategories = () => {
+      fetchFromServer();
     };
     window.addEventListener('suqma:refresh-part-categories', onRefreshCategories);
-    return () => window.removeEventListener('suqma:refresh-part-categories', onRefreshCategories);
+    return () => {
+      active = false;
+      controller?.abort();
+      window.removeEventListener('suqma:refresh-part-categories', onRefreshCategories);
+    };
   }, []);
+
+  useEffect(() => {
+    if ((!showNewPart && !editingPart) || partCategories.length > 0) return;
+    const controller = new AbortController();
+    fetch('/api/sparepart/categories', { cache: 'no-store', signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (controller.signal.aborted || !d || !Array.isArray(d.data) || d.data.length === 0) return;
+        setPartCategories(d.data);
+        setCachedPartCategories(d.data);
+      })
+      .catch(() => {
+        // abaikan jika sedang offline atau dibatalkan
+      });
+    return () => controller.abort();
+  }, [showNewPart, editingPart, partCategories.length]);
 
   const selectedNewPartUnit = useMemo(() => findMasterUnit(newPartForm.unit), [newPartForm.unit]);
 
