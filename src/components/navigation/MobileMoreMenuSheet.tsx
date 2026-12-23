@@ -576,16 +576,24 @@ export default function MobileMoreMenuSheet({
                                         onSelectMesin(sub.action.sub);
                                       }
                                     }}
-                                    className="flex min-h-[46px] w-full items-center justify-between gap-2 pl-[64px] pr-4 py-2 text-left transition-colors active:bg-slate-100 dark:active:bg-slate-800 sm:pr-5"
+                                    className="flex min-h-[46px] w-full items-center justify-between gap-2 pl-[52px] pr-4 py-2 text-left transition-colors active:bg-slate-100 dark:active:bg-slate-800 sm:pr-5"
                                   >
-                                    <span
-                                      className={`text-[13.5px] leading-snug ${
-                                        subActive
-                                          ? 'font-bold text-[#0284C7] dark:text-sky-400'
-                                          : 'font-medium text-[#334155] dark:text-slate-300'
-                                      }`}
-                                    >
-                                      {tr(sub.labelId, sub.labelEn)}
+                                    <span className="flex min-w-0 items-center gap-2.5">
+                                      <span
+                                        aria-hidden="true"
+                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                          subActive ? 'bg-[#0284C7] dark:bg-sky-400' : 'bg-slate-400 dark:bg-slate-500'
+                                        }`}
+                                      />
+                                      <span
+                                        className={`text-[13.5px] leading-snug ${
+                                          subActive
+                                            ? 'font-bold text-[#0284C7] dark:text-sky-400'
+                                            : 'font-medium text-[#334155] dark:text-slate-300'
+                                        }`}
+                                      >
+                                        {tr(sub.labelId, sub.labelEn)}
+                                      </span>
                                     </span>
                                     <svg
                                       viewBox="0 0 20 20"

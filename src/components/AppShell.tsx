@@ -669,7 +669,7 @@ export default function AppShell({
                 )}
               </button>
               {!isCompact && expandedGroup.analisis && (
-                <div className="mt-0.5 space-y-0.5 pl-9">
+                <div className="mt-0.5 space-y-0.5 pl-7">
                   {analisisSubs.map((sub) => {
                     const active = activeSection === 'analisis' && analisisSubTab === sub.key;
                     return (
@@ -683,7 +683,10 @@ export default function AppShell({
                             : 'font-medium text-slate-300 hover:bg-slate-800/60 hover:text-white'
                         }`}
                       >
-                        <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+  <span className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${active ? 'bg-sky-300' : 'bg-slate-500'}`} aria-hidden="true" />
+  <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+</span>
                       </button>
                     );
                   })}
@@ -797,7 +800,7 @@ export default function AppShell({
                 )}
               </button>
               {!isCompact && expandedGroup.sparepart && (
-                <div className="mt-0.5 space-y-0.5 pl-9">
+                <div className="mt-0.5 space-y-0.5 pl-7">
                   {sparepartSubs.map((sub) => {
                     const active = activeSection === 'sparepart' && sparepartSubTab === sub.key;
                     const subCount = sparepartSubBadges?.[sub.key] ?? 0;
@@ -812,7 +815,10 @@ export default function AppShell({
                             : 'font-medium text-slate-300 hover:bg-slate-800/60 hover:text-white'
                         }`}
                       >
-                        <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+  <span className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${active ? 'bg-sky-300' : 'bg-slate-500'}`} aria-hidden="true" />
+  <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+</span>
                         {subCount > 0 && (
                           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
                             {subCount > 99 ? '99+' : subCount}
@@ -873,7 +879,7 @@ export default function AppShell({
                   )}
                 </button>
                 {!isCompact && expandedGroup.pengadaan && (
-                  <div className="mt-0.5 space-y-0.5 pl-9">
+                  <div className="mt-0.5 space-y-0.5 pl-7">
                     {pengadaanSubs.map((sub) => {
                       const active = activeSection === 'sparepart' && sparepartSubTab === sub.key;
                       const subCount = sparepartSubBadges?.[sub.key] ?? 0;
@@ -888,7 +894,10 @@ export default function AppShell({
                               : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
                           }`}
                         >
-                          <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+                          <span className="flex min-w-0 items-center gap-2">
+  <span className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${active ? 'bg-sky-300' : 'bg-slate-500'}`} aria-hidden="true" />
+  <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
+</span>
                           {subCount > 0 && (
                             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
                               {subCount > 99 ? '99+' : subCount}
