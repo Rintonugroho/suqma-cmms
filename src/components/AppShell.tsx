@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore , type RefObject } from 'react';
 import { canAccessSparepartSubTab, canManageInventory, getRoleLabel, isCmmsAdmin } from '@/lib/roles';
 import type { SparepartSubTab } from '@/components/SparepartModule';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
@@ -50,6 +50,11 @@ export interface AppShellProps {
   sparepartSubBadges?: Partial<Record<SparepartSubTab, number>>;
   shiftBadgeCount?: number;
   notifications?: AppNotificationItem[];
+  bellUnreadCount?: number;
+  notificationCenterOpen?: boolean;
+  onToggleNotificationCenter?: (open?: boolean) => void;
+  bellButtonRef?: RefObject<HTMLButtonElement | null>;
+  notificationCenterSlot?: ReactNode;
   notifStale?: boolean;
   notifRetrying?: boolean;
   onRetryNotifications?: () => void;
@@ -223,6 +228,11 @@ export default function AppShell({
   sparepartSubBadges,
   shiftBadgeCount = 0,
   notifications,
+  bellUnreadCount,
+  notificationCenterOpen,
+  onToggleNotificationCenter,
+  bellButtonRef,
+  notificationCenterSlot,
   notifStale = false,
   notifRetrying = false,
   onRetryNotifications,
@@ -312,6 +322,24 @@ export default function AppShell({
     return badgeCount + sparepartBadgeCount + shiftBadgeCount;
   }, [notifications, badgeCount, sparepartBadgeCount, shiftBadgeCount]);
 
+  const effectiveBellCount = typeof bellUnreadCount === "number" ? bellUnreadCount : totalNotifCount;
+  const isNotifPanelOpen = typeof notificationCenterOpen === "boolean" ? notificationCenterOpen : notifOpen;
+  const onToggleNotifRef = useRef(onToggleNotificationCenter);
+  useEffect(() => {
+    onToggleNotifRef.current = onToggleNotificationCenter;
+  }, [onToggleNotificationCenter]);
+  const setNotifPanelOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      if (onToggleNotificationCenter) {
+        const resolved = typeof next === "function" ? next(Boolean(notificationCenterOpen)) : next;
+        onToggleNotificationCenter(resolved);
+      } else {
+        setNotifOpen(next);
+      }
+    },
+    [onToggleNotificationCenter, notificationCenterOpen]
+  );
+
   // Tutup popover saat klik luar
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -337,7 +365,7 @@ export default function AppShell({
   }, []);
 
   // Android Back Button untuk Drawer / Bottom Sheet / Notification Panel
-  const anyOverlayOpen = tabletDrawerOpen || moreSheetOpen || notifOpen || userMenuOpen;
+  const anyOverlayOpen = tabletDrawerOpen || moreSheetOpen || isNotifPanelOpen || userMenuOpen;
   useEffect(() => {
     if (!anyOverlayOpen) return;
     let pushed = false;
@@ -352,6 +380,7 @@ export default function AppShell({
       setTabletDrawerOpen(false);
       setMoreSheetOpen(false);
       setNotifOpen(false);
+      onToggleNotifRef.current?.(false);
       setUserMenuOpen(false);
     };
     window.addEventListener('popstate', onPop);
@@ -1013,16 +1042,16 @@ export default function AppShell({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setNotifOpen((p) => !p)}
+              onClick={() => setNotifPanelOpen((p) => !p)}
               aria-label={tr('Notifikasi', 'Notifications')}
               className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-200 hover:bg-slate-800"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z" />
               </svg>
-              {totalNotifCount > 0 && (
+              {effectiveBellCount > 0 && (
                 <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9px] font-bold text-white">
-                  {totalNotifCount > 99 ? '99+' : totalNotifCount}
+                  {effectiveBellCount > 99 ? '99+' : effectiveBellCount}
                 </span>
               )}
             </button>
@@ -1160,10 +1189,14 @@ export default function AppShell({
 
             {/* Notification Bell */}
             <button
+              ref={bellButtonRef}
               type="button"
+              aria-expanded={isNotifPanelOpen}
               onClick={() => {
                 setUserMenuOpen(false);
-                if (notifications) {
+                if (notificationCenterSlot || onToggleNotificationCenter) {
+                  setNotifPanelOpen((p) => !p);
+                } else if (notifications) {
                   setNotifOpen((p) => !p);
                 } else {
                   onOpenNotifications();
@@ -1175,9 +1208,9 @@ export default function AppShell({
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6Z" />
               </svg>
-              {totalNotifCount > 0 && (
+              {effectiveBellCount > 0 && (
                 <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
-                  {totalNotifCount > 99 ? '99+' : totalNotifCount}
+                  {effectiveBellCount > 99 ? '99+' : effectiveBellCount}
                 </span>
               )}
             </button>
@@ -1226,8 +1259,11 @@ export default function AppShell({
           </div>
         </header>
 
-        {/* NOTIFICATION CENTER POPOVER (Desktop & Mobile) */}
-        {notifOpen && (
+        {/* REDESIGNED NOTIFICATION CENTER DRAWER / FULL-SCREEN SLOT */}
+        {notificationCenterSlot}
+
+        {/* LEGACY POPOVER FALLBACK (hanya bila slot baru tidak diberikan) */}
+        {!notificationCenterSlot && notifOpen && (
           <div data-header-popover="true" className="fixed right-3 top-14 z-50 w-[min(360px,calc(100vw-1.5rem))] rounded-xl border border-[#E2E8F0] bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
               <div>

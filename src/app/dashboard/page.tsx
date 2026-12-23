@@ -11,6 +11,10 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 import AppShell, { type AnalisisSubTab, type NavSectionKey, type AppNotificationItem, type MesinSubTab } from '@/components/AppShell';
+import { useNotificationCenter } from '@/hooks/useNotificationCenter';
+import NotificationCenterDrawer from '@/components/notifications/NotificationCenterDrawer';
+import AssignPicSheet, { type AssignPicTargetSpk } from '@/components/notifications/AssignPicSheet';
+import type { NotificationItemDto } from '@/lib/notificationCenter';
 import { type SparepartSubTab } from '@/components/SparepartModule';
 import AdminUsersPanel from '@/components/AdminUsersPanel';
 import SpkSparepartPicker from '@/components/SpkSparepartPicker';
@@ -208,6 +212,10 @@ export default function DashboardPage() {
   const [mesinSubTab, setMesinSubTab] = useState<MesinSubTab>('ASSETS');
   const [selectedEquipmentKode, setSelectedEquipmentKode] = useState<string>('');
   const [globalQrOpen, setGlobalQrOpen] = useState(false);
+  const [notifCenterOpen, setNotifCenterOpen] = useState(false);
+  const [assignPicTarget, setAssignPicTarget] = useState<AssignPicTargetSpk | null>(null);
+  const bellButtonRef = useRef<HTMLButtonElement | null>(null);
+  const notifCenter = useNotificationCenter(Boolean(currentUser));
 
   useEffect(() => {
     if (!currentUser) return;
@@ -722,6 +730,110 @@ export default function DashboardPage() {
     }
     setSparepartSubTab('KATALOG');
     handleSelectSection('sparepart');
+  }
+  async function handleOpenNotificationItem(item: NotificationItemDto) {
+    setNotifCenterOpen(false);
+    // Validasi ketersediaan data di backend untuk mencegah membuka data yang sudah hilang/diproses
+    try {
+      const qs = new URLSearchParams({ type: item.reference_type, id: item.reference_id });
+      const res = await fetch('/api/notifications/resolve-check?' + qs.toString(), { cache: 'no-store' });
+      if (res.ok) {
+        const chk = await res.json();
+        if (chk && chk.exists === false) {
+          setBanner(chk.message || 'Data notifikasi sudah tidak tersedia atau telah diproses pengguna lain.');
+          notifCenter.refresh();
+          return;
+        }
+      }
+    } catch {
+      // Lanjutkan navigasi bila check offline
+    }
+
+    if (item.reference_type === 'SPK') {
+      const noSpk = item.metadata?.no_spk;
+      const eq = item.metadata?.equipment || item.equipment || '';
+      if (noSpk) {
+        void handleOpenSpkByNo(String(noSpk), eq);
+        return;
+      }
+      handleSelectSection('spk');
+      return;
+    }
+
+    if (item.reference_type === 'PM') {
+      if (item.metadata?.pm_date) {
+        setPmDate(item.metadata.pm_date);
+        setPmPage(1);
+      }
+      handleSelectSection('pm');
+      return;
+    }
+
+    if (item.reference_type === 'SHIFT') {
+      if (item.metadata?.shift_week) {
+        setShiftRequest({ week: item.metadata.shift_week });
+      }
+      handleSelectSection('shift');
+      return;
+    }
+
+    if (item.reference_type === 'PP') {
+      const targetTab: SparepartSubTab = item.event_type === 'PP_APPROVED' && normalizeRole(currentUser?.role_akses) === 'PURCHASING' ? 'PO' : 'PR';
+      if (canAccessSparepartSubTab(targetTab, currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab(targetTab);
+        handleSelectSection('sparepart');
+        window.setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('suqma:sparepart-deeplink', { detail: { tab: targetTab, query: item.metadata?.pp_no || item.reference_id } }));
+        }, 120);
+      }
+      return;
+    }
+
+    if (item.reference_type === 'PO') {
+      if (canAccessSparepartSubTab('PO', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab('PO');
+        handleSelectSection('sparepart');
+        window.setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('suqma:sparepart-deeplink', { detail: { tab: 'PO', query: item.metadata?.po_no || item.metadata?.pp_no || '' } }));
+        }, 120);
+      }
+      return;
+    }
+
+    if (item.reference_type === 'OPNAME') {
+      if (canAccessSparepartSubTab('OPNAME', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
+        setSparepartSubTab('OPNAME');
+        handleSelectSection('sparepart');
+      }
+      return;
+    }
+
+    if (item.reference_type === 'PART') {
+      setSparepartSubTab('KATALOG');
+      handleSelectSection('sparepart');
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('suqma:sparepart-deeplink', { detail: { tab: 'KATALOG', query: item.metadata?.item_id || item.reference_id } }));
+      }, 120);
+    }
+  }
+
+  function handleOpenAssignPicFromNotif(item: NotificationItemDto) {
+    const idSpk = item.metadata?.id_spk ?? Number(item.reference_id);
+    const noSpk = item.metadata?.no_spk ?? 0;
+    if (!Number.isSafeInteger(idSpk) || idSpk <= 0) {
+      void handleOpenNotificationItem(item);
+      return;
+    }
+    setAssignPicTarget({
+      id_spk: idSpk,
+      no_spk: noSpk,
+      equipment: item.metadata?.equipment || item.equipment || 'Mesin',
+      sub_equipment: item.metadata?.sub_equipment,
+      masalah: item.metadata?.masalah || item.body,
+      kondisi: item.metadata?.kondisi || item.status_badge || undefined,
+      version: item.metadata?.spk_version,
+      teknisi: item.metadata?.teknisi ?? null,
+    });
   }
   function handleSelectSection(section: NavSectionKey, subTab?: AnalisisSubTab) {
     if (section !== 'shift') setShiftRequest(null);
@@ -1875,6 +1987,7 @@ export default function DashboardPage() {
         onPushReceived={(title) => {
           setBanner(title);
           loadSpk();
+          window.dispatchEvent(new Event('suqma:refresh-notifications'));
         }}
       />
       <AppShell
@@ -1899,6 +2012,48 @@ export default function DashboardPage() {
         shiftBadgeCount={shiftActionBadge}
         sparepartSubBadges={sparepartSubBadges}
         notifications={notificationItems}
+        bellUnreadCount={notifCenter.unreadCount}
+        notificationCenterOpen={notifCenterOpen}
+        onToggleNotificationCenter={(next) => setNotifCenterOpen((prev) => (typeof next === "boolean" ? next : !prev))}
+        bellButtonRef={bellButtonRef}
+        notificationCenterSlot={
+          <>
+            <NotificationCenterDrawer
+              open={notifCenterOpen}
+              onClose={() => setNotifCenterOpen(false)}
+              data={notifCenter.data}
+              loading={notifCenter.loading}
+              refreshing={notifCenter.refreshing}
+              error={notifCenter.error}
+              stale={notifCenter.stale}
+              activeTab={notifCenter.activeTab}
+              activeModule={notifCenter.activeModule}
+              onChangeTab={notifCenter.setActiveTab}
+              onChangeModule={notifCenter.setActiveModule}
+              onRefresh={notifCenter.refresh}
+              onLoadMore={notifCenter.loadMore}
+              onShowAllHistory={notifCenter.showAllHistory}
+              onMarkRead={notifCenter.markRead}
+              onMarkAllRead={notifCenter.markAllRead}
+              onOpenItem={handleOpenNotificationItem}
+              onAssignPic={handleOpenAssignPicFromNotif}
+              bellReturnFocusRef={bellButtonRef}
+            />
+            <AssignPicSheet
+              open={Boolean(assignPicTarget)}
+              spk={assignPicTarget}
+              fallbackTechnicians={teknisiList}
+              onClose={() => setAssignPicTarget(null)}
+              onAssigned={(res) => {
+                setAssignPicTarget(null);
+                setBanner(res.message);
+                void loadSpk();
+                notifCenter.refresh();
+                window.dispatchEvent(new Event('suqma:refresh-badge'));
+              }}
+            />
+          </>
+        }
         notifToast={null}
         onClearNotifToast={() => setBanner(null)}
         onOpenNotifications={openSpkMenu}
