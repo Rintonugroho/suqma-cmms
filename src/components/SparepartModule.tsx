@@ -1764,6 +1764,18 @@ export default function SparepartModule({
       window.removeEventListener('suqma:refresh-part-categories', onRefreshCategories);
     };
   }, []);
+  useEffect(() => {
+    const onDeepLink = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ tab?: string; query?: string }>).detail;
+      const q = String(detail?.query || '').trim();
+      if (!q) return;
+      if (detail?.tab === 'KATALOG') { setPartQuery(q); setPartPage(1); }
+      if (detail?.tab === 'PR') { setPrQuery(q); }
+      if (detail?.tab === 'PO') { setPoQuery(q); }
+    };
+    window.addEventListener('suqma:sparepart-deeplink', onDeepLink);
+    return () => window.removeEventListener('suqma:sparepart-deeplink', onDeepLink);
+  }, []);
 
   useEffect(() => {
     if ((!showNewPart && !editingPart) || partCategories.length > 0) return;
