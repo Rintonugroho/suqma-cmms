@@ -479,7 +479,7 @@ export default function AppShell({
       sparepart: { id: 'Persediaan', en: 'Inventory & Procurement' },
       mesin: { id: 'Equipment & Assets', en: 'Equipment & Assets' },
       master: { id: 'Master Data', en: 'Master Data' },
-      laporan: { id: 'Laporan', en: 'Reports' },
+      laporan: { id: 'Laporan Maintenance', en: 'Maintenance Report' },
       pengaturan: { id: 'Pengaturan', en: 'Settings' },
     };
 
@@ -938,13 +938,13 @@ export default function AppShell({
 
             <button
               type="button"
-              title={tr('Laporan', 'Reports')}
+              title={tr('Laporan Maintenance', 'Maintenance Report')}
               onClick={() => chooseSection('laporan')}
               className={itemBase(activeSection === 'laporan')}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <NavIcon name="laporan" />
-                {!isCompact && <span className="truncate">{tr('Laporan', 'Reports')}</span>}
+                {!isCompact && <span className="truncate">{tr('Laporan Maintenance', 'Maintenance Report')}</span>}
               </span>
             </button>
           </div>
@@ -1511,7 +1511,7 @@ export default function AppShell({
                     className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
                   >
                     <NavIcon name="laporan" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span>{tr('Laporan', 'Reports')}</span>
+                    <span>{tr('Laporan Maintenance', 'Maintenance Report')}</span>
                   </button>
                   <button
                     type="button"

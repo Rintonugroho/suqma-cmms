@@ -2023,6 +2023,7 @@ export default function DashboardPage() {
             teknisiList={teknisiList}
             onOpenSpk={handleOpenSpkByNo}
             onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
+            currentUserName={currentUser.nama_karyawan || currentUser.nama_panggilan}
           />
         )}
         {activeSection === 'spk' && (
