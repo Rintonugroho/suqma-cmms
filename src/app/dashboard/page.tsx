@@ -2005,6 +2005,7 @@ export default function DashboardPage() {
         onSelectSparepartSubTab={(sub) => { if (canAccessSparepartSubTab(sub, currentUser.role_akses, Boolean(currentUser.is_system_admin))) setSparepartSubTab(sub); }}
         onSelectSection={handleSelectSection}
         userName={currentUser.nama_panggilan}
+        userFullName={currentUser.nama_karyawan || currentUser.nama_panggilan}
         userRole={currentUser.role_akses}
         userAvatarUrl={currentUser.avatar_url}
         badgeCount={spkActionBadge}
