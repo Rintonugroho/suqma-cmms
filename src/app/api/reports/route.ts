@@ -7,6 +7,7 @@ import { getSessionUser } from '@/lib/auth';
 import { mergedDuration, productionDay, report, type Stop } from '@/lib/availability';
 import { sql } from '@/lib/db';
 import { calculatePmCompliancePct, calculatePmCompletionPct } from '@/lib/pmAnalytics';
+import { buildMaintenanceReportData, parseMaintenanceReportParams } from '@/lib/maintenanceReport';
 
 function parseDateParam(raw: string | null): string | null {
   if (!raw) return null;
@@ -39,6 +40,26 @@ export async function GET(req: NextRequest) {
     const type = (q.get('type') || 'overview').trim().toLowerCase();
     const isAdmin = canViewAllCmms(user.role_akses);
     const today = getTodayWib();
+
+    if (type === 'maintenance') {
+      const filter = parseMaintenanceReportParams(q);
+      const exportAll = q.get('exportAll') === '1' || q.get('exportAll') === 'true';
+      const result = await buildMaintenanceReportData(
+        filter,
+        {
+        id_teknisi: Number(user.id_teknisi),
+        nama_panggilan: String(user.nama_panggilan || ''),
+        nama_karyawan: String(user.nama_karyawan || ''),
+        role_akses: String(user.role_akses || ''),
+          is_system_admin: Boolean(user.is_system_admin),
+        },
+        { exportAll }
+      );
+      if ('error' in result) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+      return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
 
     if (type === 'overview') {
       await ensureAssetLifecycleColumns();

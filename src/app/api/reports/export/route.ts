@@ -5,6 +5,8 @@ import ExcelJS from 'exceljs';
 import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { report, productionDay } from '@/lib/availability';
+import { buildMaintenanceReportData, parseMaintenanceReportParams } from '@/lib/maintenanceReport';
+import { safeExcelText } from '@/lib/pmAnalytics';
 
 function parseDateParam(raw: string | null): string | null {
   if (!raw) return null;
@@ -64,6 +66,277 @@ export async function GET(req: NextRequest) {
     const wb = new ExcelJS.Workbook();
     let filename = `SUQMA_Laporan_${today}.xlsx`;
 
+    if (type === 'maintenance') {
+      const filter = parseMaintenanceReportParams(q);
+      const data = await buildMaintenanceReportData(
+        filter,
+        {
+          id_teknisi: Number(user.id_teknisi),
+          nama_panggilan: String(user.nama_panggilan || ''),
+          nama_karyawan: String(user.nama_karyawan || ''),
+          role_akses: String(user.role_akses || ''),
+          is_system_admin: Boolean(user.is_system_admin),
+        },
+        { exportAll: true }
+      );
+      if ('error' in data) {
+        return NextResponse.json({ error: data.error }, { status: data.status });
+      }
+
+      const fmtDur = (ms: number | null) => {
+        if (ms === null || !Number.isFinite(ms)) return "N/A";
+        const totalMin = Math.round(ms / 60000);
+        const h = Math.floor(totalMin / 60);
+        const m = totalMin % 60;
+        return h > 0 ? `${h}j ${m}m` : `${m}m`;
+      };
+      const fmtMin = (min: number | null) => {
+        if (min === null || !Number.isFinite(min)) return "—";
+        const h = Math.floor(min / 60);
+        const m = min % 60;
+        return h > 0 ? `${h}j ${m}m` : `${m}m`;
+      };
+      const fmtHours = (ms: number | null) => {
+        if (ms === null || !Number.isFinite(ms)) return "N/A";
+        return Number((ms / 3600000).toFixed(2));
+      };
+      const styleHeader = (ws: ExcelJS.Worksheet) => {
+        const row = ws.getRow(1);
+        row.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F172A" } };
+        row.alignment = { vertical: "middle", horizontal: "left" };
+        row.height = 24;
+      };
+
+      filename = `SUQMA_Laporan_Maintenance_${data.period.from}_${data.period.to}.xlsx`;
+
+      // 01 - Executive Summary
+      const ws1 = wb.addWorksheet("01 - Executive Summary");
+      ws1.columns = [
+        { header: "Metrik / Informasi", key: "metric", width: 34 },
+        { header: "Nilai", key: "value", width: 26 },
+        { header: "Keterangan", key: "note", width: 48 },
+      ];
+      styleHeader(ws1);
+      ws1.addRows([
+        { metric: "Periode Laporan", value: `${data.period.from} s/d ${data.period.to}`, note: "Hari produksi 08:00 WIB - <08:00 WIB hari berikutnya (Asia/Jakarta)" },
+        { metric: "Filter Equipment", value: data.filters.equipment || "Semua Mesin", note: "" },
+        { metric: "Filter Shift", value: data.filters.shift === "0" ? "Semua Shift" : `Shift ${data.filters.shift}`, note: "" },
+        { metric: "Dicetak Oleh / Waktu", value: safeExcelText(user.nama_karyawan || user.nama_panggilan), note: fmtDateTimeWib(data.generatedAt) + " WIB" },
+        { metric: "Total SPK", value: data.kpi.totalSpk, note: "Jumlah SPK corrective pada periode terpilih" },
+        { metric: "SPK Selesai (Closed)", value: data.kpi.spkCompleted, note: "Status selesai pada akhir periode terpilih" },
+        { metric: "Backlog SPK (Open + Pending Part)", value: data.kpi.backlogSpk, note: `Termasuk SPK lintas periode (+ ${data.kpi.inProgressSpk} In Progress terpisah)` },
+        { metric: "PM Completion", value: data.kpi.pmCompletionPct !== null ? `${data.kpi.pmCompleted}/${data.kpi.pmScheduled} (${data.kpi.pmCompletionPct}%)` : `${data.kpi.pmCompleted}/${data.kpi.pmScheduled}`, note: "PM NG yang sudah diperiksa tetap dihitung Complete" },
+        { metric: "Total Downtime", value: fmtDur(data.kpi.totalDowntimeMs), note: data.availabilityUnavailable ? "Data availability tidak tersedia" : "Interval stop tumpang tindih sudah digabung & dipotong ke periode" },
+        { metric: "Availability (%)", value: data.kpi.availabilityPct !== null ? `${data.kpi.availabilityPct}%` : "N/A", note: `Target Availability: ${data.availabilityTargetPct}%` },
+        { metric: "Rata-rata MTTR (Jam)", value: fmtHours(data.kpi.mttrMs), note: "Mean Time To Repair (episode gangguan selesai)" },
+        { metric: "Rata-rata MTBF (Jam)", value: fmtHours(data.kpi.mtbfMs), note: "Mean Time Between Failures (rumus Analisis Availability)" },
+      ]);
+
+      // 02 - Aktivitas SPK
+      const ws2 = wb.addWorksheet("02 - Aktivitas SPK");
+      ws2.columns = [
+        { header: "No.", key: "no", width: 6 },
+        { header: "No. SPK", key: "no_spk", width: 12 },
+        { header: "Equipment / Mesin", key: "equipment", width: 22 },
+        { header: "Sub Equipment", key: "sub_equipment", width: 22 },
+        { header: "Masalah / Problem", key: "masalah", width: 34 },
+        { header: "Shift", key: "shift", width: 8 },
+        { header: "Perbaikan / Corrective Action", key: "action", width: 34 },
+        { header: "PIC / Eksekutor", key: "teknisi", width: 20 },
+        { header: "Jam Mulai Perbaikan (WIB)", key: "start_perbaikan", width: 22 },
+        { header: "Jam Selesai Perbaikan (WIB)", key: "selesai_perbaikan", width: 22 },
+        { header: "Durasi Perbaikan", key: "repair_dur", width: 16 },
+        { header: "Downtime Mesin", key: "downtime", width: 16 },
+        { header: "Next Improvement", key: "next_improvement", width: 34 },
+        { header: "Diperbarui Oleh", key: "ni_by", width: 18 },
+        { header: "Waktu Update", key: "ni_at", width: 20 },
+      ];
+      styleHeader(ws2);
+      data.spkActivities.rows.forEach((r, idx) => {
+        ws2.addRow({
+          no: idx + 1,
+          no_spk: `#${r.no_spk}`,
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          masalah: safeExcelText(r.masalah),
+          shift: r.shift,
+          action: safeExcelText(r.action),
+          teknisi: safeExcelText(r.teknisi),
+          start_perbaikan: fmtDateTimeWib(r.start_perbaikan) || "—",
+          selesai_perbaikan: fmtDateTimeWib(r.selesai_perbaikan) || "—",
+          repair_dur: fmtMin(r.repair_minutes),
+          downtime: r.downtime_minutes !== null ? fmtMin(r.downtime_minutes) + (r.downtime_ongoing ? " (aktif)" : "") : "—",
+          next_improvement: safeExcelText(r.next_improvement),
+          ni_by: safeExcelText(r.next_improvement_updated_by || ""),
+          ni_at: fmtDateTimeWib(r.next_improvement_updated_at),
+        });
+      });
+
+      // 03 - Backlog SPK
+      const ws3 = wb.addWorksheet("03 - Backlog SPK");
+      ws3.columns = [
+        { header: "No.", key: "no", width: 6 },
+        { header: "Kategori", key: "group", width: 16 },
+        { header: "Nomor SPK", key: "no_spk", width: 12 },
+        { header: "Tanggal Kejadian", key: "tanggal", width: 16 },
+        { header: "Equipment", key: "equipment", width: 22 },
+        { header: "Sub Equipment", key: "sub_equipment", width: 22 },
+        { header: "Masalah", key: "masalah", width: 34 },
+        { header: "Shift", key: "shift", width: 8 },
+        { header: "PIC", key: "teknisi", width: 20 },
+        { header: "Aging (Jam)", key: "aging", width: 14 },
+        { header: "Status Akhir Periode", key: "status", width: 18 },
+        { header: "Sparepart Ditunggu", key: "waiting_part", width: 26 },
+        { header: "Tindak Lanjut", key: "follow_up", width: 32 },
+      ];
+      styleHeader(ws3);
+      [
+        ...data.backlog.pendingRows.map((r) => ({ ...r, grp: "Backlog" })),
+        ...data.backlog.inProgressRows.map((r) => ({ ...r, grp: "In Progress" })),
+      ].forEach((r, idx) => {
+        ws3.addRow({
+          no: idx + 1,
+          group: r.grp,
+          no_spk: `#${r.no_spk}`,
+          tanggal: `${r.tanggal} ${r.jam_kejadian || ""}`.trim(),
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          masalah: safeExcelText(r.masalah),
+          shift: r.shift,
+          teknisi: safeExcelText(r.teknisi),
+          aging: r.aging_hours,
+          status: r.status_at_period_end,
+          waiting_part: safeExcelText(r.waiting_part),
+          follow_up: safeExcelText(r.follow_up),
+        });
+      });
+
+      // 04 - Realisasi PM
+      const ws4 = wb.addWorksheet("04 - Realisasi PM");
+      ws4.columns = [
+        { header: "No.", key: "no", width: 6 },
+        { header: "Tanggal", key: "date", width: 14 },
+        { header: "Equipment", key: "equipment", width: 22 },
+        { header: "Sub Equipment", key: "sub_equipment", width: 20 },
+        { header: "Kode Task", key: "kode_task", width: 16 },
+        { header: "Task", key: "task", width: 36 },
+        { header: "Hasil Inspeksi / Pengukuran", key: "result", width: 28 },
+        { header: "Kategori Hasil", key: "result_cat", width: 14 },
+        { header: "Eksekutor Aktual", key: "executor", width: 20 },
+        { header: "Status Pekerjaan", key: "status", width: 14 },
+        { header: "Detail Multi-Point / Catatan", key: "detail", width: 38 },
+      ];
+      styleHeader(ws4);
+      data.pmRealization.rows.forEach((r, idx) => {
+        const mpDetail = r.measurements.length
+          ? r.measurements
+              .map((m) => `${m.point_name}: ${m.is_na ? `N/A (${m.na_reason || "-"})` : `${m.value ?? "-"} ${m.unit}`.trim()} [${m.eval_status}]`)
+              .join("; ")
+          : r.comment;
+        ws4.addRow({
+          no: idx + 1,
+          date: r.date,
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          kode_task: safeExcelText(r.kode_task),
+          task: safeExcelText(r.maintenance_task),
+          result: safeExcelText(r.result_display),
+          result_cat: r.inspection_result,
+          executor: safeExcelText(r.executor),
+          status: r.completion_label,
+          detail: safeExcelText(mpDetail),
+        });
+      });
+
+      // 05 - Downtime
+      const ws5 = wb.addWorksheet("05 - Downtime");
+      ws5.columns = [
+        { header: "No.", key: "no", width: 6 },
+        { header: "Equipment / Mesin", key: "machine", width: 26 },
+        { header: "Grup", key: "grup", width: 22 },
+        { header: "Total Downtime", key: "dur", width: 18 },
+        { header: "Downtime (Jam)", key: "hours", width: 16 },
+        { header: "Jumlah Breakdown", key: "breakdowns", width: 18 },
+        { header: "Kontribusi Downtime (%)", key: "contrib", width: 22 },
+      ];
+      styleHeader(ws5);
+      data.charts.downtimeByEquipment.forEach((r, idx) => {
+        ws5.addRow({
+          no: idx + 1,
+          machine: safeExcelText(r.machine),
+          grup: safeExcelText(r.grup_equipment),
+          dur: fmtDur(r.downMs),
+          hours: fmtHours(r.downMs),
+          breakdowns: r.breakdownCount,
+          contrib: r.contributionPct,
+        });
+      });
+
+      // 06 - MTTR & MTBF
+      const ws6 = wb.addWorksheet("06 - MTTR & MTBF");
+      ws6.columns = [
+        { header: "No.", key: "no", width: 6 },
+        { header: "Equipment / Mesin", key: "machine", width: 26 },
+        { header: "Episode Gangguan", key: "failures", width: 18 },
+        { header: "Episode Selesai", key: "resolved", width: 16 },
+        { header: "MTTR (Jam)", key: "mttr_h", width: 14 },
+        { header: "MTBF (Jam)", key: "mtbf_h", width: 14 },
+      ];
+      styleHeader(ws6);
+      data.charts.mttrMtbfByEquipment.forEach((r, idx) => {
+        ws6.addRow({
+          no: idx + 1,
+          machine: safeExcelText(r.machine),
+          failures: r.breakdownCount,
+          resolved: r.resolvedBreakdownCount,
+          mttr_h: fmtHours(r.mttrMs),
+          mtbf_h: fmtHours(r.mtbfMs),
+        });
+      });
+
+      // 07 - Availability
+      const ws7 = wb.addWorksheet("07 - Availability");
+      ws7.columns = [
+        { header: "Bagian", key: "section", width: 20 },
+        { header: "Tanggal / Equipment", key: "label", width: 26 },
+        { header: "Available Time (Jam)", key: "avail_h", width: 20 },
+        { header: "Downtime (Jam)", key: "down_h", width: 16 },
+        { header: "Availability (%)", key: "pct", width: 16 },
+        { header: "Target (%)", key: "target", width: 12 },
+      ];
+      styleHeader(ws7);
+      data.charts.dailyAvailabilityTrend.forEach((d) => {
+        ws7.addRow({
+          section: "Tren Harian",
+          label: d.day,
+          avail_h: fmtHours(d.availableMs),
+          down_h: fmtHours(d.downMs),
+          pct: d.value !== null ? Number(d.value.toFixed(2)) : "N/A",
+          target: data.availabilityTargetPct,
+        });
+      });
+      data.charts.availabilityByEquipment.forEach((m) => {
+        ws7.addRow({
+          section: "Per Equipment",
+          label: safeExcelText(m.machine),
+          avail_h: fmtHours(m.availableMs),
+          down_h: fmtHours(m.downMs),
+          pct: m.availabilityPct !== null ? m.availabilityPct : "N/A",
+          target: data.availabilityTargetPct,
+        });
+      });
+
+      const buffer = await wb.xlsx.writeBuffer();
+      return new NextResponse(Buffer.from(buffer), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
     if (type === 'handover') {
       filename = `SUQMA_Serah_Terima_Shift_${today}.xlsx`;
       const [stopped, unassigned, pending] = await Promise.all([
