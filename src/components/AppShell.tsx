@@ -3,10 +3,12 @@
 import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore , type RefObject } from 'react';
-import { canAccessSparepartSubTab, canManageInventory, getRoleLabel, isCmmsAdmin } from '@/lib/roles';
+import { canAccessSparepartSubTab, getRoleLabel } from '@/lib/roles';
 import type { SparepartSubTab } from '@/components/SparepartModule';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 import UniversalQrScannerModal from '@/components/UniversalQrScannerModal';
+import MobileMoreMenuSheet from '@/components/navigation/MobileMoreMenuSheet';
+import { buildMoreMenuGroups, getNavigationPermissions } from '@/lib/navigationMenu';
 import type { QrResolvePayload } from '@/app/api/qr/resolve/route';
 
 export type NavSectionKey =
@@ -42,6 +44,7 @@ export interface AppShellProps {
   onSelectSparepartSubTab?: (sub: SparepartSubTab) => void;
   onSelectMesinSubTab?: (sub: MesinSubTab) => void;
   userName: string;
+  userFullName?: string;
   userRole: string;
   isSystemAdmin?: boolean;
   userAvatarUrl?: string | null;
@@ -203,9 +206,10 @@ function NavIcon({ name, className = 'h-[21px] w-[21px] shrink-0' }: { name: str
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.95" className={className} aria-hidden="true">
-          <circle cx="5" cy="12" r="1.5" fill="currentColor" />
-          <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-          <circle cx="19" cy="12" r="1.5" fill="currentColor" />
+          <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
+          <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" />
+          <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
+          <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
         </svg>
       );
   }
@@ -220,6 +224,7 @@ export default function AppShell({
   onSelectSparepartSubTab,
   onSelectMesinSubTab,
   userName,
+  userFullName,
   userRole,
   isSystemAdmin,
   userAvatarUrl,
@@ -271,12 +276,23 @@ export default function AppShell({
 
   const headerPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  // Hak akses sub-modul Sparepart & Procurement
-  const allowPr = canAccessSparepartSubTab('PR', userRole, isSystemAdmin);
-  const allowPo = canAccessSparepartSubTab('PO', userRole, isSystemAdmin);
-  const allowPoDoc = canAccessSparepartSubTab('PO_DOC', userRole, isSystemAdmin);
-  const allowOpname = canAccessSparepartSubTab('OPNAME', userRole, isSystemAdmin);
-  const allowQrLabel = Boolean(isSystemAdmin) || isCmmsAdmin(userRole) || canManageInventory(userRole);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Konfigurasi permission bersama antara sidebar desktop & mobile More Menu
+  const navPerms = useMemo(
+    () => getNavigationPermissions(userRole, isSystemAdmin),
+    [userRole, isSystemAdmin]
+  );
+  const { allowPr, allowPo, allowPoDoc, allowOpname, allowQrLabel } = navPerms;
+  const { groups: moreMenuGroups, totalUniqueOutstanding: moreMenuBadgeCount } = useMemo(
+    () =>
+      buildMoreMenuGroups({
+        permissions: navPerms,
+        sparepartSubBadges,
+        shiftBadgeCount,
+      }),
+    [navPerms, sparepartSubBadges, shiftBadgeCount]
+  );
 
   const pengadaanSubs = useMemo(() => {
     const list: Array<{ key: SparepartSubTab; labelId: string; labelEn: string }> = [];
@@ -1412,168 +1428,25 @@ export default function AppShell({
         </main>
       </div>
 
-      {/* MOBILE BOTTOM SHEET: MENU LAINNYA */}
-      {moreSheetOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={tr('Menu Lainnya', 'More Menu')}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setMoreSheetOpen(false);
-          }}
-          className="fixed inset-0 z-50 flex items-end bg-slate-950/55 md:hidden"
-        >
-          <div className="safe-pb flex max-h-[82vh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[#E2E8F0] bg-white shadow-2xl">
-            <div className="flex flex-col items-center pt-2.5 pb-1">
-              <span className="h-1 w-10 rounded-full bg-slate-300" />
-            </div>
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-2.5">
-              <p className="text-sm font-bold text-[#0F172A]">{tr('Menu Lainnya', 'More Modules')}</p>
-              <button
-                type="button"
-                onClick={() => setMoreSheetOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              {/* Persediaan & Pengadaan */}
-              <div>
-                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {tr('Persediaan & Pengadaan', 'Inventory & Procurement')}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => chooseSparepart('KATALOG')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="sparepart" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span className="truncate">{tr('Katalog & Stok', 'Catalog & Stock')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chooseSparepart('TRANSAKSI')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="sparepart" className="h-4 w-4 shrink-0 text-emerald-600" />
-                    <span className="truncate">{tr('Masuk / Keluar', 'In / Out')}</span>
-                  </button>
-                  {pengadaanSubs.map((sub) => {
-                    const cnt = sparepartSubBadges?.[sub.key] ?? 0;
-                    return (
-                      <button
-                        key={sub.key}
-                        type="button"
-                        onClick={() => chooseSparepart(sub.key)}
-                        className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                      >
-                        <span className="truncate">{tr(sub.labelId, sub.labelEn)}</span>
-                        {cnt > 0 && (
-                          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
-                            {cnt > 99 ? '99+' : cnt}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                  {allowOpname && (
-                    <button
-                      type="button"
-                      onClick={() => chooseSparepart('OPNAME')}
-                      className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                    >
-                      <span className="truncate">Stock Opname</span>
-                      {opnameBadge > 0 && (
-                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
-                          {opnameBadge > 99 ? '99+' : opnameBadge}
-                        </span>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Modul Lain */}
-              <div>
-                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                  {tr('Operasional & Manajemen', 'Operations & Management')}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => chooseSection('analisis', 'AVAILABILITY')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="analisis" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span>{tr('Analisis', 'Analytics')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chooseSection('shift')}
-                    className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <NavIcon name="shift" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                      <span className="truncate">{tr('Jadwal Shift', 'Shift Schedule')}</span>
-                    </span>
-                    {shiftBadgeCount > 0 && (
-                      <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] px-1.5 text-[10px] font-bold text-white">
-                        {shiftBadgeCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chooseSection('mesin')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="mesin" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span className="truncate">{tr('Equipment & Assets', 'Equipment')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chooseSection('master')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="master" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span>Master Data</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chooseSection('laporan')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="laporan" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span>{tr('Laporan Maintenance', 'Maintenance Report')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chooseSection('pengaturan')}
-                    className="flex min-h-[48px] items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-left text-xs font-semibold text-[#0F172A]"
-                  >
-                    <NavIcon name="pengaturan" className="h-4 w-4 shrink-0 text-[#0369A1]" />
-                    <span>{tr('Pengaturan', 'Settings')}</span>
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreSheetOpen(false);
-                  onLogout();
-                }}
-                className="min-h-[44px] w-full rounded-xl border border-rose-200 bg-rose-50 text-xs font-bold text-[#DC2626]"
-              >
-                {tr(`Keluar (${userName})`, `Sign Out (${userName})`)}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* REDESIGNED MOBILE BOTTOM SHEET: MENU LAINNYA */}
+      <MobileMoreMenuSheet
+        open={moreSheetOpen}
+        onClose={() => setMoreSheetOpen(false)}
+        groups={moreMenuGroups}
+        activeSection={activeSection}
+        analisisSubTab={analisisSubTab}
+        sparepartSubTab={sparepartSubTab}
+        mesinSubTab={mesinSubTab}
+        userName={userName}
+        userFullName={userFullName}
+        userRole={userRole}
+        userAvatarUrl={userAvatarUrl}
+        onSelectSection={chooseSection}
+        onSelectSparepart={chooseSparepart}
+        onSelectMesin={chooseMesinSub}
+        onLogout={onLogout}
+        returnFocusRef={moreButtonRef}
+      />
 
       {/* MOBILE FIXED BOTTOM NAVIGATION (< 768px): Beranda | SPK | [SCAN QR] | PM | Lainnya */}
       <nav
@@ -1643,18 +1516,23 @@ export default function AppShell({
 
           {/* 5. Lainnya */}
           <button
+            ref={moreButtonRef}
             type="button"
+            aria-expanded={moreSheetOpen}
+            aria-haspopup="dialog"
             onClick={() => setMoreSheetOpen((p) => !p)}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
               moreSheetOpen || !['beranda', 'spk', 'pm'].includes(activeSection)
-                ? 'bg-sky-50 text-[#0369A1]'
-                : 'text-[#64748B]'
+                ? 'bg-sky-50 text-[#0284C7] dark:bg-sky-950/60 dark:text-sky-400'
+                : 'text-[#64748B] dark:text-slate-400'
             }`}
           >
             <NavIcon name="more" className="h-5 w-5" />
             <span>{tr('Lainnya', 'More')}</span>
-            {sparepartBadgeCount + shiftBadgeCount > 0 && (
-              <span className="absolute right-3 top-1.5 h-2 w-2 rounded-full bg-[#DC2626]" />
+            {moreMenuBadgeCount > 0 && (
+              <span className="absolute right-2 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D97706] px-1 text-[9px] font-bold tabular-nums text-white">
+                {moreMenuBadgeCount > 99 ? '99+' : moreMenuBadgeCount}
+              </span>
             )}
           </button>
         </div>
