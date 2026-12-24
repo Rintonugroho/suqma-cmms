@@ -32,6 +32,7 @@ interface TrendPoint {
   satuan_aktual?: string | null;
   hasil_eval: string | null;
   executed_by: string | null;
+  rpm_context?: number | string | null;
 }
 
 export default function PmTrendModal({
@@ -103,6 +104,7 @@ export default function PmTrendModal({
     history.length <= 1 ? W / 2 : pad + (i / (history.length - 1)) * (W - pad * 2);
   const toY = (v: number) => H - pad - ((v - minY) / spanY) * (H - pad * 2);
 
+  const showRpmCol = activePoint?.point_key !== 'ACTUAL_RPM' && history.some((h) => h.rpm_context !== null && h.rpm_context !== undefined && h.rpm_context !== '');
   const polylinePoints = history
     .map((h, i) => `${toX(i).toFixed(1)},${toY(Number(h.nilai_aktual)).toFixed(1)}`)
     .join(' ');
@@ -202,7 +204,7 @@ export default function PmTrendModal({
                       ? '#dc2626'
                       : h.hasil_eval === 'WARNING'
                         ? '#d97706'
-                        : h.hasil_eval === 'BELUM_DIEVALUASI'
+                        : h.hasil_eval === 'INFO' || h.hasil_eval === 'BELUM_DIEVALUASI'
                           ? '#0284c7'
                           : '#059669';
                   return (

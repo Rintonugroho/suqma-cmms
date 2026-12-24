@@ -486,7 +486,7 @@ export async function PATCH(req: NextRequest) {
           hasil_eval: ptEval,
           is_primary: Boolean(pt.is_primary),
         });
-        savedSummaries.push(`${label}: ${parsed} ${ptUnit} (${ptEval})`);
+        savedSummaries.push(ptEval === 'INFO' ? `${label}: ${parsed} ${ptUnit}` : `${label}: ${parsed} ${ptUnit} (${ptEval})`);
         if (ptEval === 'NG') {
           effectiveHasil = 'NG';
           ngPointSummaries.push(`${label}: ${parsed} ${ptUnit} [Standar: ${formatThresholdLabel(ptCfg)}]`);
@@ -511,6 +511,7 @@ export async function PATCH(req: NextRequest) {
       if (toPersist.some((m) => m.hasil_eval === 'NG')) evalStatus = 'NG';
       else if (toPersist.some((m) => m.hasil_eval === 'WARNING')) evalStatus = 'WARNING';
       else if (toPersist.some((m) => m.hasil_eval === 'NORMAL')) evalStatus = 'NORMAL';
+      else if (toPersist.some((m) => m.hasil_eval === 'INFO')) evalStatus = 'INFO';
       else if (toPersist.some((m) => m.hasil_eval === 'BELUM_DIEVALUASI')) evalStatus = 'BELUM_DIEVALUASI';
       else if (toPersist.every((m) => m.hasil_eval === 'NA')) evalStatus = 'NA';
     } else if (existing.is_predictive) {

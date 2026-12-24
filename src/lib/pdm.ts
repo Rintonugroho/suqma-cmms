@@ -1,4 +1,4 @@
-export type PdmEvalStatus = 'NORMAL' | 'WARNING' | 'NG' | 'BELUM_DIEVALUASI' | 'NA';
+export type PdmEvalStatus = 'NORMAL' | 'WARNING' | 'NG' | 'INFO' | 'BELUM_DIEVALUASI' | 'NA';
 
 export interface PdmThresholdConfig {
   aturan_eval?: string | null;
@@ -59,6 +59,11 @@ export function hasApprovedThreshold(cfg: PdmThresholdConfig): boolean {
 }
 
 export function evaluatePdmValue(value: number, cfg: PdmThresholdConfig): PdmEvalStatus {
+  const mode = String(cfg.aturan_eval || 'MAX_ONLY').toUpperCase();
+  if (mode === 'INFO_ONLY') {
+    return 'INFO';
+  }
+
   const minVal = toNum(cfg.batas_min);
   const warnVal = toNum(cfg.batas_warning);
   const maxVal = toNum(cfg.batas_max);
@@ -66,8 +71,6 @@ export function evaluatePdmValue(value: number, cfg: PdmThresholdConfig): PdmEva
   if (minVal === null && warnVal === null && maxVal === null) {
     return 'BELUM_DIEVALUASI';
   }
-
-  const mode = String(cfg.aturan_eval || 'MAX_ONLY').toUpperCase();
 
   if (mode === 'MIN_ONLY') {
     if (minVal !== null && value < minVal) return 'NG';
@@ -88,6 +91,11 @@ export function evaluatePdmValue(value: number, cfg: PdmThresholdConfig): PdmEva
 }
 
 export function formatThresholdLabel(cfg: PdmThresholdConfig): string {
+  const mode = String(cfg.aturan_eval || 'MAX_ONLY').toUpperCase();
+  if (mode === 'INFO_ONLY') {
+    return 'Konteks operasi (tanpa batas alarm)';
+  }
+
   const unit = cfg.satuan_ukur ? ` ${cfg.satuan_ukur}` : '';
   const minVal = toNum(cfg.batas_min);
   const warnVal = toNum(cfg.batas_warning);
@@ -96,8 +104,6 @@ export function formatThresholdLabel(cfg: PdmThresholdConfig): string {
   if (minVal === null && warnVal === null && maxVal === null) {
     return 'Batas belum ditetapkan (Belum dievaluasi)';
   }
-
-  const mode = String(cfg.aturan_eval || 'MAX_ONLY').toUpperCase();
 
   if (mode === 'RANGE' && minVal !== null && maxVal !== null) {
     return `Normal: ${minVal} – ${maxVal}${unit}`;
@@ -122,6 +128,8 @@ export function formatEvalLabel(status: string | null | undefined): string {
       return 'Warning';
     case 'NG':
       return 'NG';
+    case 'INFO':
+      return 'Tercatat';
     case 'NA':
       return 'N/A';
     case 'BELUM_DIEVALUASI':
