@@ -253,7 +253,14 @@ export function printMaintenanceReportPdf(
           <td class="center">${idx + 1}</td>
           <td class="nowrap">${esc(r.date)}</td>
           <td><strong>${esc(r.equipment)}</strong><div class="sub">${esc(r.sub_equipment)}</div></td>
-          <td>${esc(r.maintenance_task)}</td>
+          <td>
+            ${esc(r.maintenance_task)}
+            ${
+              r.measurements && r.measurements.length > 0
+                ? `<div class="sub">${esc(r.measurements.map((m) => `${m.point_name}: ${m.is_na ? `N/A (${m.na_reason || '-'})` : `${m.value ?? '-'} ${m.unit}`.trim()}`).join(' · '))}</div>`
+                : ''
+            }
+          </td>
           <td><strong class="${r.inspection_result === 'NG' ? 'danger' : ''}">${esc(r.result_display)}</strong></td>
           <td>${esc(r.executor)}</td>
           <td class="center"><strong>${esc(r.completion_label)}</strong></td>

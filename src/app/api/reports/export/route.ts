@@ -480,7 +480,7 @@ export async function GET(req: NextRequest) {
 
       const rows = await sql`
         SELECT
-          date, week_no, kode_equipment, equipment, sub_equipment, kode_task,
+          id_jadwal, date, week_no, kode_equipment, equipment, sub_equipment, kode_task,
           maintenance_task, frequency, responsible_party, status,
           executed_at, executed_by, nilai_aktual, satuan_aktual, hasil_eval
         FROM jadwal_pm
@@ -504,6 +504,28 @@ export async function GET(req: NextRequest) {
         LIMIT 5000
       `;
 
+      const jadwalIds = rows.map((r) => Number(r.id_jadwal)).filter((n) => Number.isFinite(n));
+      const mpMap = new Map<number, string[]>();
+      if (jadwalIds.length > 0) {
+        const mpRows = await sql`
+          SELECT id_jadwal, point_label, point_key, nilai_aktual, satuan, is_na, na_reason, hasil_eval
+          FROM jadwal_pm_measurements
+          WHERE id_jadwal = ANY(${jadwalIds}::bigint[])
+          ORDER BY id_jadwal ASC, id_measurement ASC
+        `.catch(() => []);
+        for (const m of mpRows) {
+          const jid = Number(m.id_jadwal);
+          const lbl = String(m.point_label || m.point_key || '');
+          const ev = String(m.hasil_eval || '').toUpperCase();
+          const valText = m.is_na
+            ? `N/A (${m.na_reason || '-'})`
+            : `${m.nilai_aktual ?? '-'} ${m.satuan || ''}`.trim() + (ev && ev !== 'INFO' ? ` [${ev}]` : '');
+          const arr = mpMap.get(jid) || [];
+          arr.push(`${lbl}: ${valText}`);
+          mpMap.set(jid, arr);
+        }
+      }
+
       const ws = wb.addWorksheet('Realisasi PM');
       ws.columns = [
         { header: 'Tanggal', key: 'date', width: 14 },
@@ -522,16 +544,19 @@ export async function GET(req: NextRequest) {
         { header: 'Satuan', key: 'satuan_aktual', width: 12 },
         { header: 'Evaluasi', key: 'hasil_eval', width: 14 },
         { header: 'Klasifikasi', key: 'klasifikasi', width: 14 },
+        { header: 'Detail Multi-Point', key: 'detail_multipoint', width: 48 },
       ];
       rows.forEach((r) => {
         const stUpper = String(r.status || 'Open').trim().toUpperCase();
         const evUpper = String(r.hasil_eval || '').trim().toUpperCase();
         const klasifikasi = stUpper.includes('NG') || evUpper === 'NG' ? 'NG' : stUpper === 'OPEN' ? 'Open' : 'OK';
+        const details = mpMap.get(Number(r.id_jadwal)) || [];
         ws.addRow({
           ...r,
           date: fmtDate(r.date),
           executed_at: fmtDateTimeWib(r.executed_at),
           klasifikasi,
+          detail_multipoint: safeExcelText(details.join('; ')),
         });
       });
     } else if (type === 'availability') {

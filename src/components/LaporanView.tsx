@@ -2098,7 +2098,9 @@ export default function LaporanView({
                         <p className={`font-extrabold tabular-nums ${m.eval_status === 'NG' ? 'text-[#DC2626]' : m.eval_status === 'WARNING' ? 'text-[#D97706]' : 'text-[#0F172A]'}`}>
                           {m.is_na ? 'N/A' : m.value !== null ? `${m.value} ${m.unit}`.trim() : '—'}
                         </p>
-                        <span className="text-[10.5px] font-bold text-[#64748B]">{m.eval_status}</span>
+                        <span className={`text-[10.5px] font-bold ${m.eval_status === 'INFO' ? 'text-[#0284C7]' : 'text-[#64748B]'}`}>
+                          {m.eval_status === 'INFO' ? 'Tercatat' : m.eval_status}
+                        </span>
                       </div>
                     </div>
                   ))}
