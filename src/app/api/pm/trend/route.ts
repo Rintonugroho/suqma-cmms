@@ -2,6 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 
+interface MultiHistoryValue {
+  nilai_aktual: number;
+  satuan: string;
+  hasil_eval: string;
+}
+
+interface MultiHistoryEntry {
+  id_jadwal: number;
+  date: string;
+  executed_by: string | null;
+  executed_at: string | null;
+  comment: string | null;
+  rpm_context: number | null;
+  values: Record<string, MultiHistoryValue>;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -44,57 +60,116 @@ export async function GET(req: NextRequest) {
         : null;
 
     let historyRows: Array<Record<string, unknown>> = [];
+    let multiHistory: MultiHistoryEntry[] = [];
 
-    if (activePoint) {
-      const pk = String(activePoint.point_key);
-      const pointHistory = await sql`
+    if (pointRows.length > 0) {
+      const allMeasRows = await sql`
+        WITH recent_jadwal AS (
+          SELECT DISTINCT j.id_jadwal, j.date
+          FROM jadwal_pm_measurements m
+          JOIN jadwal_pm j ON j.id_jadwal = m.id_jadwal
+          WHERE m.kode_task = ${kodeTask}
+            AND m.is_na = FALSE
+            AND m.nilai_aktual IS NOT NULL
+          ORDER BY j.date DESC, j.id_jadwal DESC
+          LIMIT 50
+        )
         SELECT
-          j.id_jadwal, j.date::text AS date,
+          j.id_jadwal,
+          j.date::text AS date,
+          m.point_key,
           m.nilai_aktual::float8 AS nilai_aktual,
           m.satuan AS satuan_aktual,
           m.hasil_eval,
           COALESCE(m.measured_by, j.executed_by) AS executed_by,
           COALESCE(m.measured_at, j.executed_at) AS executed_at,
-          j.comment,
-          rpm.nilai_aktual::float8 AS rpm_context
+          j.comment
         FROM jadwal_pm_measurements m
+        JOIN recent_jadwal rj ON rj.id_jadwal = m.id_jadwal
         JOIN jadwal_pm j ON j.id_jadwal = m.id_jadwal
-        LEFT JOIN jadwal_pm_measurements rpm
-          ON rpm.id_jadwal = j.id_jadwal
-         AND rpm.point_key = 'ACTUAL_RPM'
-         AND rpm.is_na = FALSE
         WHERE m.kode_task = ${kodeTask}
-          AND m.point_key = ${pk}
           AND m.is_na = FALSE
           AND m.nilai_aktual IS NOT NULL
         ORDER BY j.date ASC, j.id_jadwal ASC
-        LIMIT 50
       `.catch(() => []);
 
-      historyRows = pointHistory;
+      const byJadwal = new Map<number, MultiHistoryEntry>();
+      for (const r of allMeasRows) {
+        const jid = Number(r.id_jadwal);
+        let entry = byJadwal.get(jid);
+        if (!entry) {
+          entry = {
+            id_jadwal: jid,
+            date: String(r.date || '').slice(0, 10),
+            executed_by: r.executed_by ? String(r.executed_by) : null,
+            executed_at: r.executed_at ? String(r.executed_at) : null,
+            comment: r.comment ? String(r.comment) : null,
+            rpm_context: null,
+            values: {},
+          };
+          byJadwal.set(jid, entry);
+        }
+        const pk = String(r.point_key || '');
+        const numVal = Number(r.nilai_aktual);
+        if (pk && Number.isFinite(numVal)) {
+          entry.values[pk] = {
+            nilai_aktual: numVal,
+            satuan: String(r.satuan_aktual || ''),
+            hasil_eval: String(r.hasil_eval || ''),
+          };
+          if (pk === 'ACTUAL_RPM') {
+            entry.rpm_context = numVal;
+          }
+        }
+      }
 
-      // Sertakan histori lama jadwal_pm untuk titik primary dari task predictive eksisting (satuan sama)
-      if (activePoint.is_primary && meta?.is_predictive) {
-        const legacyRows = await sql`
-          SELECT
-            j.id_jadwal, j.date::text AS date,
-            j.nilai_aktual::float8 AS nilai_aktual,
-            COALESCE(j.satuan_aktual, ${String(activePoint.unit)}) AS satuan_aktual,
-            j.hasil_eval, j.executed_by, j.executed_at, j.comment
-          FROM jadwal_pm j
-          WHERE j.kode_task = ${kodeTask}
-            AND j.nilai_aktual IS NOT NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM jadwal_pm_measurements m
-              WHERE m.id_jadwal = j.id_jadwal AND m.point_key = ${pk}
-            )
-          ORDER BY j.date ASC, j.id_jadwal ASC
-          LIMIT 50
-        `;
-        if (legacyRows.length > 0) {
-          historyRows = [...legacyRows, ...pointHistory]
-            .sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.id_jadwal) - Number(b.id_jadwal))
-            .slice(-50);
+      multiHistory = Array.from(byJadwal.values()).sort(
+        (a, b) => a.date.localeCompare(b.date) || a.id_jadwal - b.id_jadwal
+      );
+
+      if (activePoint) {
+        const pk = String(activePoint.point_key);
+        const pointHistory: Array<Record<string, unknown>> = multiHistory
+          .filter((row) => row.values[pk] !== undefined)
+          .map((row) => ({
+            id_jadwal: row.id_jadwal,
+            date: row.date,
+            nilai_aktual: row.values[pk].nilai_aktual,
+            satuan_aktual: row.values[pk].satuan,
+            hasil_eval: row.values[pk].hasil_eval,
+            executed_by: row.executed_by,
+            executed_at: row.executed_at,
+            comment: row.comment,
+            rpm_context: row.rpm_context,
+          }));
+
+        historyRows = pointHistory;
+
+        if (activePoint.is_primary && meta?.is_predictive) {
+          const legacyRows = await sql`
+            SELECT
+              j.id_jadwal, j.date::text AS date,
+              j.nilai_aktual::float8 AS nilai_aktual,
+              COALESCE(j.satuan_aktual, ${String(activePoint.unit)}) AS satuan_aktual,
+              j.hasil_eval, j.executed_by, j.executed_at, j.comment
+            FROM jadwal_pm j
+            WHERE j.kode_task = ${kodeTask}
+              AND j.nilai_aktual IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM jadwal_pm_measurements m
+                WHERE m.id_jadwal = j.id_jadwal AND m.point_key = ${pk}
+              )
+            ORDER BY j.date ASC, j.id_jadwal ASC
+            LIMIT 50
+          `;
+          if (legacyRows.length > 0) {
+            historyRows = [...legacyRows, ...pointHistory]
+              .sort(
+                (a, b) =>
+                  String(a.date).localeCompare(String(b.date)) || Number(a.id_jadwal) - Number(b.id_jadwal)
+              )
+              .slice(-50);
+          }
         }
       }
     } else {
@@ -110,12 +185,16 @@ export async function GET(req: NextRequest) {
       `;
     }
 
-    return NextResponse.json({
-      meta,
-      points: pointRows,
-      activePoint,
-      history: historyRows,
-    });
+    return NextResponse.json(
+      {
+        meta,
+        points: pointRows,
+        activePoint,
+        history: historyRows,
+        multiHistory,
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memuat riwayat tren PM';
     return NextResponse.json({ error: message }, { status: 500 });
