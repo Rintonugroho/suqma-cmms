@@ -651,26 +651,30 @@ export async function buildMaintenanceReportData(
     sql`
       SELECT
         m.id_jadwal,
-        m.point_id,
+        m.kode_task,
+        m.point_key,
+        m.point_label,
+        m.group_label,
         m.nilai_aktual,
         m.satuan,
-        m.eval_status,
+        m.hasil_eval,
         COALESCE(m.is_na, FALSE) AS is_na,
         m.na_reason
       FROM jadwal_pm_measurements m
       INNER JOIN jadwal_pm j ON j.id_jadwal = m.id_jadwal
       WHERE j.date >= ${win.from}::date
         AND j.date <= ${win.to}::date
-      ORDER BY m.id_jadwal ASC, m.point_id ASC
+      ORDER BY m.id_jadwal ASC, m.id_measurement ASC
     `.catch((err) => {
       if (isMissingRelation(err)) return [];
       console.error('Maintenance report pm measurements error:', err);
       return [];
     }),
     sql`
-      SELECT id_point, kode_task, point_name, parameter_ukur, satuan_ukur, batas_min, batas_warning, batas_max
+      SELECT id_point, kode_task, point_key, point_label, group_label, unit,
+             batas_min, batas_warning, batas_max, aturan_eval, sort_order
       FROM pm_measurement_points
-      WHERE COALESCE(aktif, TRUE) = TRUE
+      ORDER BY kode_task ASC, sort_order ASC, id_point ASC
     `.catch((err) => {
       if (isMissingRelation(err)) return [];
       return [];
@@ -966,8 +970,8 @@ export async function buildMaintenanceReportData(
   backlogInProgress.sort(sortBacklog);
 
   // 6. Realisasi Preventive Maintenance + multi-point measurements (0 valid, NG tetap Complete)
-  const pointMetaById = new Map<
-    number,
+  const pointMetaByKey = new Map<
+    string,
     {
       point_name: string;
       parameter_ukur: string;
@@ -978,10 +982,11 @@ export async function buildMaintenanceReportData(
     }
   >();
   for (const pt of pmPointRows) {
-    pointMetaById.set(Number(pt.id_point), {
-      point_name: String(pt.point_name || ''),
-      parameter_ukur: String(pt.parameter_ukur || ''),
-      satuan_ukur: String(pt.satuan_ukur || ''),
+    const k = `${String(pt.kode_task || '')}::${String(pt.point_key || '')}`;
+    pointMetaByKey.set(k, {
+      point_name: String(pt.point_label || pt.point_key || ''),
+      parameter_ukur: String(pt.group_label || pt.point_label || 'Parameter'),
+      satuan_ukur: String(pt.unit || ''),
       batas_min: pt.batas_min != null ? Number(pt.batas_min) : null,
       batas_warning: pt.batas_warning != null ? Number(pt.batas_warning) : null,
       batas_max: pt.batas_max != null ? Number(pt.batas_max) : null,
@@ -991,16 +996,18 @@ export async function buildMaintenanceReportData(
   const measByJadwal = new Map<number, PmMeasurementDetail[]>();
   for (const m of pmMeasRows) {
     const jid = Number(m.id_jadwal);
-    const meta = pointMetaById.get(Number(m.point_id));
+    const pk = String(m.point_key || '');
+    const meta = pointMetaByKey.get(`${String(m.kode_task || '')}::${pk}`);
     const rawVal = m.nilai_aktual !== null && m.nilai_aktual !== undefined && m.nilai_aktual !== '' ? Number(m.nilai_aktual) : null;
-    const isNa = Boolean(m.is_na) || String(m.eval_status || '').toUpperCase() === 'NA';
+    const rawEval = String(m.hasil_eval || '').toUpperCase();
+    const isNa = Boolean(m.is_na) || rawEval === 'NA';
     const arr = measByJadwal.get(jid) ?? [];
     arr.push({
-      point_name: meta?.point_name || `Titik #${m.point_id}`,
-      parameter: meta?.parameter_ukur || meta?.point_name || 'Parameter',
+      point_name: String(m.point_label || meta?.point_name || pk || 'Titik Ukur'),
+      parameter: String(m.group_label || meta?.parameter_ukur || 'Parameter'),
       value: rawVal !== null && Number.isFinite(rawVal) ? rawVal : null,
       unit: String(m.satuan || meta?.satuan_ukur || ''),
-      eval_status: isNa ? 'NA' : String(m.eval_status || 'NORMAL').toUpperCase(),
+      eval_status: isNa ? 'NA' : rawEval || 'NORMAL',
       is_na: isNa,
       na_reason: m.na_reason ? String(m.na_reason) : null,
       batas_min: meta?.batas_min ?? null,

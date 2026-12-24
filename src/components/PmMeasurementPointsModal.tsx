@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { formatThresholdLabel, type PmMeasurementPoint } from '@/lib/pdm';
 
+type EvalRule = 'MAX_ONLY' | 'MIN_ONLY' | 'RANGE' | 'INFO_ONLY';
+
 interface PointFormState {
   mode: 'ADD' | 'EDIT';
   id_point?: number;
@@ -10,7 +12,7 @@ interface PointFormState {
   point_label: string;
   group_label: string;
   unit: string;
-  aturan_eval: 'MAX_ONLY' | 'MIN_ONLY' | 'RANGE';
+  aturan_eval: EvalRule;
   batas_min: string;
   batas_warning: string;
   batas_max: string;
@@ -19,6 +21,73 @@ interface PointFormState {
   allow_na: boolean;
   sort_order: string;
 }
+
+interface PresetPointDef {
+  point_key: string;
+  point_label: string;
+  group_label: string;
+  unit: string;
+  aturan_eval: EvalRule;
+  batas_min: string;
+  batas_warning: string;
+  batas_max: string;
+  is_primary: boolean;
+  sort_order: number;
+}
+
+interface PresetTemplate {
+  id: string;
+  label: string;
+  desc: string;
+  points: PresetPointDef[];
+}
+
+const PRESET_TEMPLATES: PresetTemplate[] = [
+  {
+    id: 'VIB_DE_NDE_HEAVY',
+    label: 'Vibrasi 9-Titik DE/NDE (Heavy)',
+    desc: 'RPM + DE/NDE V,H,A (Warn 4.5 / NG 7.1 mm/s) + Suhu (75/85 °C)',
+    points: [
+      { point_key: 'ACTUAL_RPM', point_label: 'Actual RPM', group_label: 'Kondisi Operasi', unit: 'RPM', aturan_eval: 'INFO_ONLY', batas_min: '', batas_warning: '', batas_max: '', is_primary: false, sort_order: 10 },
+      { point_key: 'DE_V', point_label: 'DE · Vertical (V)', group_label: 'DE (Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '4.5', batas_max: '7.1', is_primary: true, sort_order: 20 },
+      { point_key: 'DE_H', point_label: 'DE · Horizontal (H)', group_label: 'DE (Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '4.5', batas_max: '7.1', is_primary: true, sort_order: 30 },
+      { point_key: 'DE_A', point_label: 'DE · Axial (A)', group_label: 'DE (Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '4.5', batas_max: '7.1', is_primary: true, sort_order: 40 },
+      { point_key: 'DE_TEMP', point_label: 'DE · Suhu Bearing', group_label: 'DE (Drive End)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '75', batas_max: '85', is_primary: false, sort_order: 50 },
+      { point_key: 'NDE_V', point_label: 'NDE · Vertical (V)', group_label: 'NDE (Non-Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '4.5', batas_max: '7.1', is_primary: true, sort_order: 60 },
+      { point_key: 'NDE_H', point_label: 'NDE · Horizontal (H)', group_label: 'NDE (Non-Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '4.5', batas_max: '7.1', is_primary: true, sort_order: 70 },
+      { point_key: 'NDE_A', point_label: 'NDE · Axial (A)', group_label: 'NDE (Non-Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '4.5', batas_max: '7.1', is_primary: true, sort_order: 80 },
+      { point_key: 'NDE_TEMP', point_label: 'NDE · Suhu Bearing', group_label: 'NDE (Non-Drive End)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '75', batas_max: '85', is_primary: false, sort_order: 90 },
+    ],
+  },
+  {
+    id: 'VIB_DE_NDE_UTILITY',
+    label: 'Vibrasi 9-Titik DE/NDE (Utility)',
+    desc: 'RPM + DE/NDE V,H,A (Warn 2.8 / NG 4.5 mm/s) + Suhu (65/75 °C)',
+    points: [
+      { point_key: 'ACTUAL_RPM', point_label: 'Actual RPM', group_label: 'Kondisi Operasi', unit: 'RPM', aturan_eval: 'INFO_ONLY', batas_min: '', batas_warning: '', batas_max: '', is_primary: false, sort_order: 10 },
+      { point_key: 'DE_V', point_label: 'DE · Vertical (V)', group_label: 'DE (Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '2.8', batas_max: '4.5', is_primary: true, sort_order: 20 },
+      { point_key: 'DE_H', point_label: 'DE · Horizontal (H)', group_label: 'DE (Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '2.8', batas_max: '4.5', is_primary: true, sort_order: 30 },
+      { point_key: 'DE_A', point_label: 'DE · Axial (A)', group_label: 'DE (Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '2.8', batas_max: '4.5', is_primary: true, sort_order: 40 },
+      { point_key: 'DE_TEMP', point_label: 'DE · Suhu Bearing', group_label: 'DE (Drive End)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '65', batas_max: '75', is_primary: false, sort_order: 50 },
+      { point_key: 'NDE_V', point_label: 'NDE · Vertical (V)', group_label: 'NDE (Non-Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '2.8', batas_max: '4.5', is_primary: true, sort_order: 60 },
+      { point_key: 'NDE_H', point_label: 'NDE · Horizontal (H)', group_label: 'NDE (Non-Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '2.8', batas_max: '4.5', is_primary: true, sort_order: 70 },
+      { point_key: 'NDE_A', point_label: 'NDE · Axial (A)', group_label: 'NDE (Non-Drive End)', unit: 'mm/s', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '2.8', batas_max: '4.5', is_primary: true, sort_order: 80 },
+      { point_key: 'NDE_TEMP', point_label: 'NDE · Suhu Bearing', group_label: 'NDE (Non-Drive End)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '65', batas_max: '75', is_primary: false, sort_order: 90 },
+    ],
+  },
+  {
+    id: 'BUNCHING_HMI_5',
+    label: 'HMI Bunching 5-Titik',
+    desc: 'Actual RPM + CH1–CH4 Suhu Main Bearing (Warn 80 / NG 90 °C)',
+    points: [
+      { point_key: 'ACTUAL_RPM', point_label: 'Actual RPM', group_label: 'Kondisi Operasi (HMI)', unit: 'RPM', aturan_eval: 'INFO_ONLY', batas_min: '', batas_warning: '', batas_max: '', is_primary: false, sort_order: 10 },
+      { point_key: 'TEMP_CH1', point_label: 'CH1 · Left Bearing (Left)', group_label: 'Suhu Main Bearing (HMI)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '80', batas_max: '90', is_primary: true, sort_order: 20 },
+      { point_key: 'TEMP_CH2', point_label: 'CH2 · Left Bearing (Right)', group_label: 'Suhu Main Bearing (HMI)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '80', batas_max: '90', is_primary: true, sort_order: 30 },
+      { point_key: 'TEMP_CH3', point_label: 'CH3 · Right Bearing (Left)', group_label: 'Suhu Main Bearing (HMI)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '80', batas_max: '90', is_primary: true, sort_order: 40 },
+      { point_key: 'TEMP_CH4', point_label: 'CH4 · Right Bearing (Right)', group_label: 'Suhu Main Bearing (HMI)', unit: '°C', aturan_eval: 'MAX_ONLY', batas_min: '', batas_warning: '80', batas_max: '90', is_primary: true, sort_order: 50 },
+    ],
+  },
+];
 
 const EMPTY_FORM: PointFormState = {
   mode: 'ADD',
@@ -35,6 +104,12 @@ const EMPTY_FORM: PointFormState = {
   allow_na: true,
   sort_order: '50',
 };
+
+function normalizeEvalRule(raw: string | null | undefined): EvalRule {
+  const u = String(raw || '').toUpperCase();
+  if (u === 'MIN_ONLY' || u === 'RANGE' || u === 'INFO_ONLY') return u;
+  return 'MAX_ONLY';
+}
 
 export default function PmMeasurementPointsModal({
   kodeTask,
@@ -76,6 +151,7 @@ export default function PmMeasurementPointsModal({
     setBusy(true);
     setMsg(null);
     try {
+      const isInfo = form.aturan_eval === 'INFO_ONLY';
       const res = await fetch('/api/master/measurement-points', {
         method: form.mode === 'ADD' ? 'POST' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -87,10 +163,10 @@ export default function PmMeasurementPointsModal({
           group_label: form.group_label || null,
           unit: form.unit,
           aturan_eval: form.aturan_eval,
-          batas_min: form.batas_min,
-          batas_warning: form.batas_warning,
-          batas_max: form.batas_max,
-          is_primary: form.is_primary,
+          batas_min: isInfo ? '' : form.batas_min,
+          batas_warning: isInfo ? '' : form.batas_warning,
+          batas_max: isInfo ? '' : form.batas_max,
+          is_primary: isInfo ? false : form.is_primary,
           is_required: form.is_required,
           allow_na: form.allow_na,
           sort_order: Number(form.sort_order) || 50,
@@ -103,6 +179,70 @@ export default function PmMeasurementPointsModal({
       }
       setForm(null);
       setMsg({ type: 'ok', text: d.message || 'Titik ukur tersimpan.' });
+      setReloadKey((k) => k + 1);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplyPreset(preset: PresetTemplate) {
+    const note =
+      points.length > 0
+        ? `Terapkan "${preset.label}" ke ${kodeTask}? Titik dengan key yang sama akan diperbarui, titik baru akan ditambahkan (key lama lain tetap dipertahankan).`
+        : `Terapkan "${preset.label}" (${preset.points.length} titik ukur) ke ${kodeTask}?`;
+    if (!window.confirm(note)) return;
+
+    setBusy(true);
+    setMsg(null);
+    let applied = 0;
+    const errors: string[] = [];
+
+    try {
+      const existingByKey = new Map<string, PmMeasurementPoint>();
+      for (const p of points) existingByKey.set(String(p.point_key).toUpperCase(), p);
+
+      for (const def of preset.points) {
+        const ex = existingByKey.get(def.point_key.toUpperCase());
+        const payload = {
+          kode_task: kodeTask,
+          id_point: ex?.id_point,
+          point_key: def.point_key,
+          point_label: def.point_label,
+          group_label: def.group_label,
+          unit: def.unit,
+          aturan_eval: def.aturan_eval,
+          batas_min: def.batas_min,
+          batas_warning: def.batas_warning,
+          batas_max: def.batas_max,
+          is_primary: def.is_primary,
+          is_required: true,
+          allow_na: true,
+          sort_order: def.sort_order,
+        };
+        const res = await fetch('/api/master/measurement-points', {
+          method: ex?.id_point ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errors.push(`${def.point_key}: ${d.error || 'gagal'}`);
+        } else {
+          applied += 1;
+        }
+      }
+
+      if (errors.length > 0) {
+        setMsg({
+          type: 'err',
+          text: `Preset "${preset.label}" selesai sebagian (${applied}/${preset.points.length}): ${errors.join('; ')}`,
+        });
+      } else {
+        setMsg({
+          type: 'ok',
+          text: `Preset "${preset.label}" berhasil diterapkan (${applied} titik ukur aktif).`,
+        });
+      }
       setReloadKey((k) => k + 1);
     } finally {
       setBusy(false);
@@ -166,6 +306,26 @@ export default function PmMeasurementPointsModal({
           </div>
         )}
 
+        <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+            Preset Template Cepat (1-Klik)
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {PRESET_TEMPLATES.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={busy}
+                onClick={() => void handleApplyPreset(preset)}
+                className="rounded-lg border border-indigo-200 bg-white p-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-50/60 disabled:opacity-50"
+              >
+                <p className="text-xs font-bold text-indigo-950">{preset.label}</p>
+                <p className="mt-0.5 text-[10.5px] leading-snug text-slate-600">{preset.desc}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-semibold text-slate-600">
             Total titik ukur aktif: <strong className="text-slate-900">{points.length}</strong> (Kosongkan batas untuk status <em>Belum dievaluasi</em>)
@@ -200,7 +360,7 @@ export default function PmMeasurementPointsModal({
                   onChange={(e) =>
                     setForm({ ...form, point_key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]+/g, '_') })
                   }
-                  placeholder="Misal: V_RS / I_R / VIB_DE_V"
+                  placeholder="Misal: ACTUAL_RPM / DE_V / TEMP_CH1"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs read-only:bg-slate-100"
                 />
               </div>
@@ -210,7 +370,7 @@ export default function PmMeasurementPointsModal({
                   required
                   value={form.point_label}
                   onChange={(e) => setForm({ ...form, point_label: e.target.value })}
-                  placeholder="Misal: Tegangan R–S / DE Vertical (RMS)"
+                  placeholder="Misal: Actual RPM / DE · Vertical (V)"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -219,7 +379,7 @@ export default function PmMeasurementPointsModal({
                 <input
                   value={form.group_label}
                   onChange={(e) => setForm({ ...form, group_label: e.target.value })}
-                  placeholder="Misal: Tegangan Panel"
+                  placeholder="Misal: DE (Drive End)"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -229,7 +389,7 @@ export default function PmMeasurementPointsModal({
                   required
                   value={form.unit}
                   onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                  placeholder="VAC / A / °C / mm/s RMS / RPM"
+                  placeholder="RPM / mm/s / °C / bar / MΩ"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -237,14 +397,13 @@ export default function PmMeasurementPointsModal({
                 <label className="block text-[11px] font-semibold text-slate-700">Aturan Evaluasi</label>
                 <select
                   value={form.aturan_eval}
-                  onChange={(e) =>
-                    setForm({ ...form, aturan_eval: e.target.value as 'MAX_ONLY' | 'MIN_ONLY' | 'RANGE' })
-                  }
+                  onChange={(e) => setForm({ ...form, aturan_eval: normalizeEvalRule(e.target.value) })}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 >
                   <option value="MAX_ONLY">MAX_ONLY (NG jika &gt; Max)</option>
                   <option value="MIN_ONLY">MIN_ONLY (NG jika &lt; Min)</option>
                   <option value="RANGE">RANGE (Normal antara Min – Max)</option>
+                  <option value="INFO_ONLY">INFO_ONLY (Konteks / Tanpa batas NG)</option>
                 </select>
               </div>
               <div>
@@ -252,10 +411,11 @@ export default function PmMeasurementPointsModal({
                 <input
                   type="text"
                   inputMode="decimal"
-                  value={form.batas_min}
+                  disabled={form.aturan_eval === 'INFO_ONLY'}
+                  value={form.aturan_eval === 'INFO_ONLY' ? '' : form.batas_min}
                   onChange={(e) => setForm({ ...form, batas_min: e.target.value })}
                   placeholder="Kosong = NULL"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums disabled:bg-slate-100"
                 />
               </div>
               <div>
@@ -263,10 +423,11 @@ export default function PmMeasurementPointsModal({
                 <input
                   type="text"
                   inputMode="decimal"
-                  value={form.batas_warning}
+                  disabled={form.aturan_eval === 'INFO_ONLY'}
+                  value={form.aturan_eval === 'INFO_ONLY' ? '' : form.batas_warning}
                   onChange={(e) => setForm({ ...form, batas_warning: e.target.value })}
                   placeholder="Kosong = NULL"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums disabled:bg-slate-100"
                 />
               </div>
               <div>
@@ -274,10 +435,11 @@ export default function PmMeasurementPointsModal({
                 <input
                   type="text"
                   inputMode="decimal"
-                  value={form.batas_max}
+                  disabled={form.aturan_eval === 'INFO_ONLY'}
+                  value={form.aturan_eval === 'INFO_ONLY' ? '' : form.batas_max}
                   onChange={(e) => setForm({ ...form, batas_max: e.target.value })}
                   placeholder="Kosong = NULL"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums disabled:bg-slate-100"
                 />
               </div>
             </div>
@@ -302,7 +464,8 @@ export default function PmMeasurementPointsModal({
               <label className="inline-flex items-center gap-1.5">
                 <input
                   type="checkbox"
-                  checked={form.is_primary}
+                  disabled={form.aturan_eval === 'INFO_ONLY'}
+                  checked={form.aturan_eval !== 'INFO_ONLY' && form.is_primary}
                   onChange={(e) => setForm({ ...form, is_primary: e.target.checked })}
                 />
                 Titik Utama (Primary)
@@ -342,7 +505,7 @@ export default function PmMeasurementPointsModal({
           <p className="py-8 text-center text-xs text-slate-500">Memuat daftar titik ukur...</p>
         ) : points.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
-            Belum ada titik ukur multi-point untuk task ini. Klik <strong>+ Tambah Titik Ukur</strong> untuk menambahkan.
+            Belum ada titik ukur multi-point untuk task ini. Pilih <strong>Preset Template Cepat</strong> di atas atau klik <strong>+ Tambah Titik Ukur</strong>.
           </div>
         ) : (
           <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
@@ -387,9 +550,7 @@ export default function PmMeasurementPointsModal({
                         point_label: pt.point_label,
                         group_label: pt.group_label || '',
                         unit: pt.unit,
-                        aturan_eval: (['MAX_ONLY', 'MIN_ONLY', 'RANGE'].includes(String(pt.aturan_eval || '').toUpperCase())
-                          ? String(pt.aturan_eval).toUpperCase()
-                          : 'MAX_ONLY') as 'MAX_ONLY' | 'MIN_ONLY' | 'RANGE',
+                        aturan_eval: normalizeEvalRule(pt.aturan_eval),
                         batas_min: pt.batas_min !== null && pt.batas_min !== undefined ? String(pt.batas_min) : '',
                         batas_warning:
                           pt.batas_warning !== null && pt.batas_warning !== undefined ? String(pt.batas_warning) : '',
