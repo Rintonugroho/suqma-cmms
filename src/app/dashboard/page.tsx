@@ -89,6 +89,8 @@ interface EquipRow {
   kode_equipment: string;
   equipment: string;
   grup_equipment: string;
+  kode_sub_equipment: string;
+  sub_equipment: string;
 }
 
 interface DashboardBadge extends SpkBadge {
@@ -309,6 +311,8 @@ export default function DashboardPage() {
     return () => window.clearTimeout(timer);
   }, [pmSearch]);
   const [reassignEquip, setReassignEquip] = useState('');
+  const [reassignSubEquip, setReassignSubEquip] = useState('ALL');
+  const [reassignFreq, setReassignFreq] = useState('ALL');
   const [reassignPic, setReassignPic] = useState('');
   const [reassignBusy, setReassignBusy] = useState(false);
 
@@ -329,6 +333,19 @@ export default function DashboardPage() {
     });
     return Array.from(map.values());
   }, [equipRows]);
+
+  const reassignSubEquipOptions = useMemo(() => {
+    if (!reassignEquip || reassignEquip === 'ALL') return [];
+    const map = new Map<string, EquipRow>();
+    equipRows.forEach((r) => {
+      if (r.kode_equipment === reassignEquip && r.kode_sub_equipment && !map.has(r.kode_sub_equipment)) {
+        map.set(r.kode_sub_equipment, r);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      String(a.sub_equipment || '').localeCompare(String(b.sub_equipment || ''))
+    );
+  }, [equipRows, reassignEquip]);
 
   const unlinkedMasterList = useMemo(
     () => adminUsers.filter((u) => !u.username || u.status_akun === 'BELUM_DAFTAR'),
@@ -1237,9 +1254,29 @@ export default function DashboardPage() {
   async function handleReassignEquipmentPm(e: React.FormEvent) {
     e.preventDefault();
     if (!reassignEquip || !reassignPic) return;
+    if (reassignEquip === 'ALL' && reassignFreq === 'ALL') {
+      setBanner('Pilih minimal Equipment tertentu atau Frekuensi spesifik agar tidak mengubah seluruh jadwal pabrik sekaligus.');
+      return;
+    }
+
+    const eqObj = uniqueEquipments.find((eq) => eq.kode_equipment === reassignEquip);
+    const subObj = reassignSubEquipOptions.find((s) => s.kode_sub_equipment === reassignSubEquip);
+    const eqLabel = reassignEquip === 'ALL' ? 'Semua Equipment' : eqObj ? `[${eqObj.kode_equipment}] ${eqObj.equipment}` : reassignEquip;
+    const subLabel = reassignSubEquip === 'ALL' ? 'Semua Sub-Equipment' : subObj ? subObj.sub_equipment : reassignSubEquip;
+    const freqLabel =
+      reassignFreq === 'ALL'
+        ? 'Semua Frekuensi'
+        : reassignFreq === 'NON_HARIAN'
+          ? 'Non-Harian (Mingguan s/d 2 Tahunan)'
+          : reassignFreq;
+
     if (!(await askPm({
-      title: 'Ubah alokasi PIC?', action: 'Ubah PIC',
-      description: 'Master Task List dan semua jadwal terbuka untuk ' + reassignEquip + ' akan dialihkan ke ' + reassignPic + '.',
+      title: 'Ubah alokasi PIC PM?',
+      action: 'Ubah PIC',
+      description:
+        'Master Task List & seluruh jadwal Open untuk ' +
+        eqLabel + ' · ' + subLabel + ' · ' + freqLabel +
+        ' akan dialihkan ke ' + reassignPic + '.',
     }))) return;
 
     setReassignBusy(true);
@@ -1249,6 +1286,8 @@ export default function DashboardPage() {
       body: JSON.stringify({
         mode: 'REASSIGN_EQUIPMENT',
         kode_equipment: reassignEquip,
+        kode_sub_equipment: reassignEquip === 'ALL' ? 'ALL' : reassignSubEquip,
+        frequency: reassignFreq,
         new_pic: reassignPic,
       }),
     });
@@ -1259,7 +1298,7 @@ export default function DashboardPage() {
       setBanner(d.message);
       loadPm();
     } else {
-      setBanner(d.error || 'Gagal memperbarui PIC mesin');
+      setBanner(d.error || 'Gagal memperbarui PIC PM');
     }
   }
 
@@ -2313,18 +2352,22 @@ export default function DashboardPage() {
                     className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5"
                   >
                     <p className="text-xs font-bold text-indigo-900">
-                      Update Alokasi PIC PM per Mesin (Berlaku ke Master Task List &amp; Jadwal Open)
+                      Update Alokasi PIC PM (Equipment, Sub-Equipment &amp; Frekuensi — Berlaku ke Master Task List &amp; Jadwal Open)
                     </p>
-                    <div className="mt-2 flex flex-wrap items-end gap-2">
-                      <div className="min-w-[200px] flex-1">
-                        <label className="block text-[11px] font-semibold text-slate-600">Pilih Mesin</label>
+                    <div className="mt-2 grid grid-cols-1 items-end gap-2 sm:grid-cols-2 lg:grid-cols-12">
+                      <div className="lg:col-span-3">
+                        <label className="block text-[11px] font-semibold text-slate-600">Equipment (Mesin)</label>
                         <select
                           required
                           value={reassignEquip}
-                          onChange={(e) => setReassignEquip(e.target.value)}
+                          onChange={(e) => {
+                            setReassignEquip(e.target.value);
+                            setReassignSubEquip('ALL');
+                          }}
                           className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
                         >
                           <option value="">-- Pilih Equipment --</option>
+                          <option value="ALL">Semua Equipment (Filter Frekuensi)</option>
                           {uniqueEquipments.map((eq) => (
                             <option key={eq.kode_equipment} value={eq.kode_equipment}>
                               [{eq.kode_equipment}] {eq.equipment}
@@ -2332,7 +2375,43 @@ export default function DashboardPage() {
                           ))}
                         </select>
                       </div>
-                      <div className="min-w-[160px]">
+                      <div className="lg:col-span-3">
+                        <label className="block text-[11px] font-semibold text-slate-600">Sub-Equipment</label>
+                        <select
+                          disabled={!reassignEquip || reassignEquip === 'ALL'}
+                          value={reassignSubEquip}
+                          onChange={(e) => setReassignSubEquip(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs disabled:bg-slate-100 disabled:text-slate-400"
+                        >
+                          <option value="ALL">
+                            {!reassignEquip || reassignEquip === 'ALL' ? 'Semua Sub-Equipment' : `Semua Sub-Equipment (${reassignSubEquipOptions.length})`}
+                          </option>
+                          {reassignSubEquipOptions.map((sub) => (
+                            <option key={sub.kode_sub_equipment} value={sub.kode_sub_equipment}>
+                              {sub.sub_equipment}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="lg:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-600">Frekuensi</label>
+                        <select
+                          value={reassignFreq}
+                          onChange={(e) => setReassignFreq(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-xs"
+                        >
+                          <option value="ALL">Semua Frekuensi</option>
+                          <option value="Harian">Harian</option>
+                          <option value="NON_HARIAN">Non-Harian</option>
+                          <option value="Mingguan">Mingguan</option>
+                          <option value="Bulanan">Bulanan</option>
+                          <option value="3 Bulanan">3 Bulanan</option>
+                          <option value="Semester">Semester</option>
+                          <option value="Tahunan">Tahunan</option>
+                          <option value="2 Tahunan">2 Tahunan</option>
+                        </select>
+                      </div>
+                      <div className="lg:col-span-2">
                         <label className="block text-[11px] font-semibold text-slate-600">Teknisi PIC Baru</label>
                         <select
                           required
@@ -2348,13 +2427,15 @@ export default function DashboardPage() {
                           ))}
                         </select>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={reassignBusy}
-                        className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:bg-slate-400"
-                      >
-                        {reassignBusy ? 'Memproses...' : 'Update PIC Mesin'}
-                      </button>
+                      <div className="lg:col-span-2">
+                        <button
+                          type="submit"
+                          disabled={reassignBusy}
+                          className="w-full rounded-lg bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:bg-slate-400"
+                        >
+                          {reassignBusy ? 'Memproses...' : 'Update PIC PM'}
+                        </button>
+                      </div>
                     </div>
                   </form>
 

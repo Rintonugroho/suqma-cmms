@@ -294,6 +294,8 @@ export async function PATCH(req: NextRequest) {
       mode,
       id_jadwal,
       kode_equipment,
+      kode_sub_equipment,
+      frequency,
       new_pic,
       hasil,
       comment,
@@ -318,26 +320,80 @@ export async function PATCH(req: NextRequest) {
       if (!isCmmsAdmin(user.role_akses)) {
         return NextResponse.json({ error: 'Hanya Admin yang dapat mengalokasikan PIC mesin.' }, { status: 403 });
       }
-      if (!kode_equipment || !new_pic) {
-        return NextResponse.json({ error: 'Pilih equipment dan teknisi PIC tujuan.' }, { status: 400 });
+
+      const targetPic = String(new_pic || '').trim();
+      const targetEquip = String(kode_equipment || '').trim();
+      const targetSubEquip = String(kode_sub_equipment || 'ALL').trim() || 'ALL';
+      const targetFreq = String(frequency || 'ALL').trim() || 'ALL';
+      const targetFreqUpper = targetFreq.toUpperCase();
+
+      if (!targetPic) {
+        return NextResponse.json({ error: 'Pilih teknisi PIC tujuan.' }, { status: 400 });
+      }
+      if (!targetEquip) {
+        return NextResponse.json({ error: 'Pilih equipment (atau Semua Equipment dengan filter frekuensi).' }, { status: 400 });
+      }
+      const isAllEquip = targetEquip.toUpperCase() === 'ALL';
+      const isAllSub = targetSubEquip.toUpperCase() === 'ALL';
+      const isAllFreq = targetFreqUpper === 'ALL';
+      const isNonHarian = targetFreqUpper === 'NON_HARIAN';
+
+      if (isAllEquip && isAllSub && isAllFreq) {
+        return NextResponse.json(
+          { error: 'Pilih minimal Equipment atau Frekuensi spesifik agar tidak mengubah seluruh jadwal pabrik sekaligus.' },
+          { status: 400 }
+        );
       }
 
-      await sql`
-        UPDATE master_task_list
-        SET pelaksana_usulan = ${String(new_pic)}
-        WHERE kode_equipment = ${String(kode_equipment)}
-      `;
-      const updatedJadwal = await sql`
-        UPDATE jadwal_pm
-        SET responsible_party = ${String(new_pic)}
-        WHERE kode_equipment = ${String(kode_equipment)}
-          AND LOWER(TRIM(COALESCE(status, 'open'))) = 'open'
-        RETURNING id_jadwal
-      `;
+      const [taskRes, jadwalRes] = await sql.transaction((txn) => [
+        txn`
+          WITH upd AS (
+            UPDATE master_task_list
+            SET pelaksana_usulan = ${targetPic}
+            WHERE (${isAllEquip}::boolean OR kode_equipment = ${targetEquip})
+              AND (${isAllSub}::boolean OR kode_sub_equipment = ${targetSubEquip})
+              AND (
+                ${isAllFreq}::boolean
+                OR (${isNonHarian}::boolean AND LOWER(TRIM(COALESCE(frekuensi, ''))) <> 'harian')
+                OR (NOT ${isNonHarian}::boolean AND LOWER(TRIM(COALESCE(frekuensi, ''))) = LOWER(${targetFreq}))
+              )
+            RETURNING 1
+          )
+          SELECT COUNT(*)::int AS cnt FROM upd
+        `,
+        txn`
+          WITH upd AS (
+            UPDATE jadwal_pm
+            SET responsible_party = ${targetPic}
+            WHERE (${isAllEquip}::boolean OR kode_equipment = ${targetEquip})
+              AND (${isAllSub}::boolean OR kode_sub_equipment = ${targetSubEquip})
+              AND (
+                ${isAllFreq}::boolean
+                OR (${isNonHarian}::boolean AND LOWER(TRIM(COALESCE(frequency, ''))) <> 'harian')
+                OR (NOT ${isNonHarian}::boolean AND LOWER(TRIM(COALESCE(frequency, ''))) = LOWER(${targetFreq}))
+              )
+              AND LOWER(TRIM(COALESCE(status, 'open'))) = 'open'
+            RETURNING 1
+          )
+          SELECT COUNT(*)::int AS cnt FROM upd
+        `,
+      ]);
+
+      const updatedTasks = Number(taskRes?.[0]?.cnt ?? 0);
+      const updatedJadwal = Number(jadwalRes?.[0]?.cnt ?? 0);
+
+      const scopeParts: string[] = [isAllEquip ? 'Semua Equipment' : targetEquip];
+      if (!isAllSub) scopeParts.push(`Sub: ${targetSubEquip}`);
+      if (!isAllFreq) scopeParts.push(`Frekuensi: ${isNonHarian ? 'Non-Harian' : targetFreq}`);
 
       return NextResponse.json({
         success: true,
-        message: `PIC mesin ${kode_equipment} berhasil diubah ke ${new_pic} (${updatedJadwal.length} jadwal Open diperbarui).`,
+        updatedTasks,
+        updatedJadwal,
+        message:
+          updatedTasks === 0 && updatedJadwal === 0
+            ? `Tidak ada task PM yang cocok dengan filter (${scopeParts.join(' · ')}).`
+            : `PIC (${scopeParts.join(' · ')}) diubah ke ${targetPic} — ${updatedTasks} Master Task & ${updatedJadwal.toLocaleString('id-ID')} jadwal Open diperbarui.`,
       });
     }
 
