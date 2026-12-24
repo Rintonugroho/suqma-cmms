@@ -33,6 +33,8 @@ function evalBadgeCls(status: string | null | undefined): string {
       return 'bg-amber-100 text-amber-800 border-amber-300';
     case 'NORMAL':
       return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+    case 'INFO':
+      return 'bg-sky-50 text-sky-700 border-sky-200';
     case 'NA':
       return 'bg-slate-200 text-slate-700 border-slate-300';
     case 'BELUM_DIEVALUASI':
@@ -147,24 +149,66 @@ export default function PmNumericInput({
       onChangeDrafts?.(nextMap);
     };
 
+    const allAllowNa = points.length >= 2 && points.every((pt) => pt.allow_na);
+    const allMarkedNa =
+      allAllowNa && points.every((pt) => Boolean(currentDrafts[pt.point_key]?.is_na));
+
+    const toggleAllNa = () => {
+      const nextMap: Record<string, PmMeasurementDraft> = { ...currentDrafts };
+      if (allMarkedNa) {
+        for (const pt of points) {
+          const prev = nextMap[pt.point_key] || { value: '', is_na: false, na_reason: '' };
+          nextMap[pt.point_key] = { ...prev, is_na: false, na_reason: '' };
+        }
+      } else {
+        for (const pt of points) {
+          const prev = nextMap[pt.point_key] || { value: '', is_na: false, na_reason: '' };
+          nextMap[pt.point_key] = {
+            ...prev,
+            value: '',
+            is_na: true,
+            na_reason: prev.na_reason || 'Mesin standby / tidak beroperasi',
+          };
+        }
+      }
+      onChangeDrafts?.(nextMap);
+    };
+
     return (
       <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <p className="text-xs font-bold text-slate-900">
-            Input Pengukuran Aktual ({points.length} titik ukur)
-          </p>
-          <span className="text-[11px] font-medium text-slate-600">
-            Desimal diterima · Kosong ≠ 0 · Gunakan N/A + alasan jika tidak berlaku
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold text-slate-900">
+              Input Pengukuran Aktual ({points.length} titik ukur)
+            </p>
+            <p className="text-[11px] font-medium text-slate-600">
+              Desimal diterima · Kosong ≠ 0 · Gunakan N/A + alasan jika mesin stop/tidak berlaku
+            </p>
+          </div>
+          {allAllowNa && (
+            <button
+              type="button"
+              onClick={toggleAllNa}
+              className={`min-h-9 shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                allMarkedNa
+                  ? 'border-slate-700 bg-slate-800 text-white hover:bg-slate-700'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {allMarkedNa ? 'Batalkan Semua N/A' : 'Mesin Stop / Standby (Semua N/A)'}
+            </button>
+          )}
         </div>
 
         {Array.from(grouped.entries()).map(([grp, pts]) => {
           const gridCls =
-            pts.length >= 3
-              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-              : pts.length === 2
-                ? 'grid-cols-1 sm:grid-cols-2'
-                : 'grid-cols-1';
+            pts.length === 4
+              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+              : pts.length >= 3
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                : pts.length === 2
+                  ? 'grid-cols-1 sm:grid-cols-2'
+                  : 'grid-cols-1';
 
           return (
             <div key={grp} className="space-y-2 rounded-lg border border-sky-200/80 bg-white p-2.5">

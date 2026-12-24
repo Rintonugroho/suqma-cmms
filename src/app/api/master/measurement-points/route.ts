@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
     const pointLabel = String(body.point_label || '').trim();
     const groupLabel = body.group_label ? String(body.group_label).trim() : null;
     const unit = String(body.unit || '').trim();
-    const aturanEval = ['MAX_ONLY', 'MIN_ONLY', 'RANGE'].includes(String(body.aturan_eval || '').toUpperCase())
+    const aturanEval = ['MAX_ONLY', 'MIN_ONLY', 'RANGE', 'INFO_ONLY'].includes(String(body.aturan_eval || '').toUpperCase())
       ? String(body.aturan_eval).toUpperCase()
       : 'MAX_ONLY';
 
@@ -146,7 +146,7 @@ export async function PATCH(req: NextRequest) {
     const pointLabel = String(body.point_label || '').trim();
     const groupLabel = body.group_label ? String(body.group_label).trim() : null;
     const unit = String(body.unit || '').trim();
-    const aturanEval = ['MAX_ONLY', 'MIN_ONLY', 'RANGE'].includes(String(body.aturan_eval || '').toUpperCase())
+    const aturanEval = ['MAX_ONLY', 'MIN_ONLY', 'RANGE', 'INFO_ONLY'].includes(String(body.aturan_eval || '').toUpperCase())
       ? String(body.aturan_eval).toUpperCase()
       : 'MAX_ONLY';
 

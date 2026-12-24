@@ -55,9 +55,14 @@ export async function GET(req: NextRequest) {
           m.hasil_eval,
           COALESCE(m.measured_by, j.executed_by) AS executed_by,
           COALESCE(m.measured_at, j.executed_at) AS executed_at,
-          j.comment
+          j.comment,
+          rpm.nilai_aktual::float8 AS rpm_context
         FROM jadwal_pm_measurements m
         JOIN jadwal_pm j ON j.id_jadwal = m.id_jadwal
+        LEFT JOIN jadwal_pm_measurements rpm
+          ON rpm.id_jadwal = j.id_jadwal
+         AND rpm.point_key = 'ACTUAL_RPM'
+         AND rpm.is_na = FALSE
         WHERE m.kode_task = ${kodeTask}
           AND m.point_key = ${pk}
           AND m.is_na = FALSE
