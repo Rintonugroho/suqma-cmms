@@ -487,6 +487,11 @@ export async function GET(req: NextRequest) {
         WHERE date >= ${fromDate}::date
           AND date <= ${toDate}::date
           AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
+          AND NOT EXISTS (
+            SELECT 1 FROM master_equipment_sub me
+            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
+              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          )
           AND (
             ${freq} = 'ALL'
             OR (${freq} = 'NON_HARIAN' AND LOWER(frequency) <> 'harian')
