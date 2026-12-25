@@ -13,6 +13,7 @@ interface TrendMeta {
   batas_min: number | string | null;
   batas_warning: number | string | null;
   batas_max: number | string | null;
+  aturan_eval?: string | null;
 }
 
 interface TrendPointDef {
@@ -281,6 +282,8 @@ export default function PmTrendModal({
 
   // Reference thresholds
   const refDef = isMultiMode ? activeSeriesDefs[0] : singlePointDef;
+  const refRule = String(refDef?.aturan_eval || meta?.aturan_eval || '').toUpperCase();
+  const isMinOnlyRule = refRule === 'MIN_ONLY';
   const refMin = toFinite(refDef ? refDef.batas_min : meta?.batas_min);
   const refWarn = toFinite(refDef ? refDef.batas_warning : meta?.batas_warning);
   const refMax = toFinite(refDef ? refDef.batas_max : meta?.batas_max);
@@ -509,12 +512,18 @@ export default function PmTrendModal({
                       x2={W - padR}
                       y1={toY(refMin)}
                       y2={toY(refMin)}
-                      stroke="#0284c7"
+                      stroke={isMinOnlyRule ? '#dc2626' : '#0284c7'}
                       strokeDasharray="4 4"
                       strokeWidth="1.4"
                     />
-                    <text x={W - padR} y={toY(refMin) - 3} textAnchor="end" fontSize="9" fill="#0369a1">
-                      Min {refMin}
+                    <text
+                      x={W - padR}
+                      y={toY(refMin) - 3}
+                      textAnchor="end"
+                      fontSize="9"
+                      fill={isMinOnlyRule ? '#b91c1c' : '#0369a1'}
+                    >
+                      {isMinOnlyRule ? `NG < ${refMin}` : `Min ${refMin}`}
                     </text>
                   </g>
                 )}

@@ -159,7 +159,7 @@ export async function GET(req: NextRequest) {
                 SELECT 1 FROM jadwal_pm_measurements m
                 WHERE m.id_jadwal = j.id_jadwal AND m.point_key = ${pk}
               )
-            ORDER BY j.date ASC, j.id_jadwal ASC
+            ORDER BY j.date DESC, j.id_jadwal DESC
             LIMIT 50
           `;
           if (legacyRows.length > 0) {
@@ -174,14 +174,17 @@ export async function GET(req: NextRequest) {
       }
     } else {
       historyRows = await sql`
-        SELECT
-          id_jadwal, date::text AS date, nilai_aktual::float8 AS nilai_aktual,
-          satuan_aktual, hasil_eval, executed_by, executed_at, comment
-        FROM jadwal_pm
-        WHERE kode_task = ${kodeTask}
-          AND nilai_aktual IS NOT NULL
-        ORDER BY date ASC, id_jadwal ASC
-        LIMIT 50
+        SELECT * FROM (
+          SELECT
+            id_jadwal, date::text AS date, nilai_aktual::float8 AS nilai_aktual,
+            satuan_aktual, hasil_eval, executed_by, executed_at, comment
+          FROM jadwal_pm
+          WHERE kode_task = ${kodeTask}
+            AND nilai_aktual IS NOT NULL
+          ORDER BY date DESC, id_jadwal DESC
+          LIMIT 50
+        ) sub
+        ORDER BY sub.date ASC, sub.id_jadwal ASC
       `;
     }
 

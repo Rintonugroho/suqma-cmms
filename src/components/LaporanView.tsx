@@ -2087,8 +2087,9 @@ export default function LaporanView({
                         <p className="font-bold text-[#0F172A]">{m.point_name}</p>
                         <p className="text-[11px] text-[#64748B]">
                           {m.parameter}
-                          {m.batas_max !== null ? ` · Max: ${m.batas_max} ${m.unit}` : ''}
+                          {m.batas_min !== null ? ` · Min: ${m.batas_min} ${m.unit}` : ''}
                           {m.batas_warning !== null ? ` · Warn: ${m.batas_warning}` : ''}
+                          {m.batas_max !== null ? ` · Max: ${m.batas_max} ${m.unit}` : ''}
                         </p>
                         {m.is_na && m.na_reason && (
                           <p className="text-[11px] italic text-[#64748B]">{tr('Alasan N/A', 'N/A Reason')}: {m.na_reason}</p>

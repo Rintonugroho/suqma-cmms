@@ -1047,12 +1047,21 @@ export async function buildMaintenanceReportData(
       const allNa = measurements.every((m) => m.is_na);
       inspectionResult = hasNg ? 'NG' : hasWarn ? 'WARNING' : allNa ? 'NA' : 'NORMAL';
 
-      const parts = measurements.slice(0, 2).map((m) => {
-        if (m.is_na) return `N/A${m.na_reason ? ` (${m.na_reason})` : ''}`;
+      const rankEval = (m: PmMeasurementDetail) => {
+        if (m.eval_status === 'NG') return 0;
+        if (m.eval_status === 'WARNING') return 1;
+        if (m.eval_status === 'INFO') return 4;
+        if (m.is_na) return 3;
+        return 2;
+      };
+      const prioritized = [...measurements].sort((a, b) => rankEval(a) - rankEval(b));
+      const parts = prioritized.slice(0, 2).map((m) => {
+        if (m.is_na) return `${measurements.length > 1 ? m.point_name + ': ' : ''}N/A${m.na_reason ? ` (${m.na_reason})` : ''}`;
         const vStr = m.value !== null ? `${formatNumericValue(m.value)}${m.unit ? ' ' + m.unit : ''}` : '—';
+        const badge = m.eval_status === 'NG' ? 'NG · ' : m.eval_status === 'WARNING' ? 'Warn · ' : '';
         return measurements.length === 1
-          ? `${m.eval_status === 'NG' ? 'NG · ' : m.eval_status === 'WARNING' ? 'Warn · ' : ''}${vStr}`
-          : `${m.point_name}: ${vStr}`;
+          ? `${badge}${vStr}`
+          : `${badge}${m.point_name}: ${vStr}`;
       });
       resultDisplay = parts.join(' | ') + (measurements.length > 2 ? ` (+${measurements.length - 2})` : '');
     } else if (hasNumeric) {
