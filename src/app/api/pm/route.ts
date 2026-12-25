@@ -345,11 +345,27 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
+      const validTech = await sql`
+        SELECT nama_panggilan
+        FROM master_teknisi
+        WHERE LOWER(TRIM(nama_panggilan)) = LOWER(${targetPic})
+          AND aktif = TRUE
+          AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
+        LIMIT 1
+      `;
+      if (!validTech[0]) {
+        return NextResponse.json(
+          { error: `Teknisi "${targetPic}" tidak terdaftar atau tidak aktif di master_teknisi.` },
+          { status: 400 }
+        );
+      }
+      const canonicalPic = String(validTech[0].nama_panggilan);
+
       const [taskRes, jadwalRes] = await sql.transaction((txn) => [
         txn`
           WITH upd AS (
             UPDATE master_task_list
-            SET pelaksana_usulan = ${targetPic}
+            SET pelaksana_usulan = ${canonicalPic}
             WHERE (${isAllEquip}::boolean OR kode_equipment = ${targetEquip})
               AND (${isAllSub}::boolean OR kode_sub_equipment = ${targetSubEquip})
               AND (
@@ -364,7 +380,7 @@ export async function PATCH(req: NextRequest) {
         txn`
           WITH upd AS (
             UPDATE jadwal_pm
-            SET responsible_party = ${targetPic}
+            SET responsible_party = ${canonicalPic}
             WHERE (${isAllEquip}::boolean OR kode_equipment = ${targetEquip})
               AND (${isAllSub}::boolean OR kode_sub_equipment = ${targetSubEquip})
               AND (
@@ -393,7 +409,7 @@ export async function PATCH(req: NextRequest) {
         message:
           updatedTasks === 0 && updatedJadwal === 0
             ? `Tidak ada task PM yang cocok dengan filter (${scopeParts.join(' · ')}).`
-            : `PIC (${scopeParts.join(' · ')}) diubah ke ${targetPic} — ${updatedTasks} Master Task & ${updatedJadwal.toLocaleString('id-ID')} jadwal Open diperbarui.`,
+            : `PIC (${scopeParts.join(' · ')}) diubah ke ${canonicalPic} — ${updatedTasks} Master Task & ${updatedJadwal.toLocaleString('id-ID')} jadwal Open diperbarui.`,
       });
     }
 

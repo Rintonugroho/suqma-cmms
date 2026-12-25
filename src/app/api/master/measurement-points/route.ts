@@ -91,9 +91,10 @@ export async function POST(req: NextRequest) {
       ? String(body.aturan_eval).toUpperCase()
       : 'MAX_ONLY';
 
-    const batasMin = parseOptionalNumber(body.batas_min);
-    const batasWarn = parseOptionalNumber(body.batas_warning);
-    const batasMax = parseOptionalNumber(body.batas_max);
+    const isInfoOnly = aturanEval === 'INFO_ONLY';
+    const batasMin = isInfoOnly ? null : parseOptionalNumber(body.batas_min);
+    const batasWarn = isInfoOnly ? null : parseOptionalNumber(body.batas_warning);
+    const batasMax = isInfoOnly ? null : parseOptionalNumber(body.batas_max);
 
     if (!kodeTask || !rawKey || !pointLabel || !unit) {
       return NextResponse.json(
@@ -105,7 +106,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Batas Min / Warning / Max harus berupa angka valid atau kosong.' }, { status: 400 });
     }
 
-    const isPrimary = Boolean(body.is_primary);
+    const isPrimary = isInfoOnly ? false : Boolean(body.is_primary);
     const isRequired = body.is_required !== false;
     const allowNa = body.allow_na !== false;
     const sortOrder = Number.isFinite(Number(body.sort_order)) ? Math.round(Number(body.sort_order)) : 50;
@@ -121,6 +122,13 @@ export async function POST(req: NextRequest) {
         ${isPrimary}, ${isRequired}, ${allowNa}, ${sortOrder}
       )
       RETURNING *
+    `;
+
+    await sql`
+      UPDATE master_task_list
+      SET is_predictive = TRUE
+      WHERE kode_task = ${kodeTask}
+        AND COALESCE(is_predictive, FALSE) = FALSE
     `;
 
     return NextResponse.json(
@@ -150,9 +158,10 @@ export async function PATCH(req: NextRequest) {
       ? String(body.aturan_eval).toUpperCase()
       : 'MAX_ONLY';
 
-    const batasMin = parseOptionalNumber(body.batas_min);
-    const batasWarn = parseOptionalNumber(body.batas_warning);
-    const batasMax = parseOptionalNumber(body.batas_max);
+    const isInfoOnly = aturanEval === 'INFO_ONLY';
+    const batasMin = isInfoOnly ? null : parseOptionalNumber(body.batas_min);
+    const batasWarn = isInfoOnly ? null : parseOptionalNumber(body.batas_warning);
+    const batasMax = isInfoOnly ? null : parseOptionalNumber(body.batas_max);
 
     if (!idPoint || !pointLabel || !unit) {
       return NextResponse.json({ error: 'ID Titik, Label Titik, dan Satuan wajib diisi.' }, { status: 400 });
@@ -161,7 +170,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Batas Min / Warning / Max harus berupa angka valid atau kosong.' }, { status: 400 });
     }
 
-    const isPrimary = Boolean(body.is_primary);
+    const isPrimary = isInfoOnly ? false : Boolean(body.is_primary);
     const isRequired = body.is_required !== false;
     const allowNa = body.allow_na !== false;
     const sortOrder = Number.isFinite(Number(body.sort_order)) ? Math.round(Number(body.sort_order)) : 50;
