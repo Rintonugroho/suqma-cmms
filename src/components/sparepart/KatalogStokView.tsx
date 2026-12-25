@@ -19,6 +19,13 @@ import {
   type SummaryData,
   type TxRow,
 } from '@/components/sparepart/SparepartUiKit';
+import {
+  NextcloudPhotoSyncModal,
+  PartPhotoLightbox,
+  PartPhotoPanel,
+  PartThumb,
+  type PartPhotoMetaUpdate,
+} from '@/components/sparepart/PartPhotoWidgets';
 
 export interface KatalogStokViewProps {
   parts: PartRow[];
@@ -56,6 +63,8 @@ export interface KatalogStokViewProps {
   onOpenScanner: () => void;
   selectedDetailPart: PartRow | null;
   onSelectDetailPart: (part: PartRow | null) => void;
+  onPartPhotoChanged: (itemId: string, meta: PartPhotoMetaUpdate) => void;
+  onPhotosSynced: () => void;
 }
 
 function getStockVisual(p: PartRow, tr: (id: string, en: string) => string): {
@@ -120,12 +129,21 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
     onOpenScanner,
     selectedDetailPart,
     onSelectDetailPart,
+    onPartPhotoChanged,
+    onPhotosSynced,
   } = props;
+  const canManagePhoto = allowInv || allowRegisterPart || allowEditPart;
 
   const [moreFilterOpen, setMoreFilterOpen] = useState(false);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [expandedMobileId, setExpandedMobileId] = useState<string | null>(null);
+  const [lightboxPart, setLightboxPart] = useState<PartRow | null>(null);
+  const [syncPhotoOpen, setSyncPhotoOpen] = useState(false);
+  const activeLightboxPart = lightboxPart
+    ? parts.find((x) => x.item_id === lightboxPart.item_id) ||
+      (selectedDetailPart?.item_id === lightboxPart.item_id ? selectedDetailPart : lightboxPart)
+    : null;
 
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTx, setDetailTx] = useState<TxRow[]>([]);
@@ -213,6 +231,17 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
                 <SpIcon name="qr" className="h-4 w-4 text-[#0284C7]" />
                 <span>{tr('Scan QR', 'Scan QR')}</span>
               </button>
+              {canManagePhoto && (
+                <button
+                  type="button"
+                  onClick={() => setSyncPhotoOpen(true)}
+                  className={SP_TYPO.btnSecondary}
+                  title={tr('Tautkan foto massal dari folder Nextcloud', 'Link bulk photos from Nextcloud folder')}
+                >
+                  <span>☁️</span>
+                  <span>{tr('Sync Foto', 'Sync Photos')}</span>
+                </button>
+              )}
               {allowPartExcelAdmin && (
                 <button
                   type="button"
@@ -348,6 +377,14 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
               <option value="LOW">{tr('Stok Menipis', 'Low Stock')}</option>
               <option value="OUT">{tr('Stok Habis (0)', 'Out of Stock (0)')}</option>
               <option value="CRITICAL">{tr('Part Kritis', 'Critical Parts')}</option>
+              <option value="NO_PHOTO">
+                {tr('Belum Ada Foto', 'No Photo')}
+                {typeof summary.without_photo === 'number' ? ` (${summary.without_photo})` : ''}
+              </option>
+              <option value="HAS_PHOTO">
+                {tr('Sudah Ada Foto', 'Has Photo')}
+                {typeof summary.with_photo === 'number' ? ` (${summary.with_photo})` : ''}
+              </option>
             </select>
 
             <button
@@ -458,26 +495,34 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
                       className={`transition hover:bg-[#F8FAFC] ${isInactive ? 'opacity-65' : ''}`}
                     >
                       <td className="px-5 py-3 align-middle">
-                        <button
-                          type="button"
-                          onClick={() => onSelectDetailPart(p)}
-                          className="group block max-w-[360px] text-left"
-                        >
-                          <p className={`line-clamp-2 group-hover:text-[#0284C7] ${SP_TYPO.partName}`}>
-                            {p.descriptions}
-                          </p>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className={`font-mono ${SP_TYPO.itemId}`}>{p.item_id}</span>
-                            {p.location && (
-                              <span className="text-[11.5px] text-[#64748B]">· Rak {p.location}</span>
-                            )}
-                            {!st.isService && p.is_critical && (
-                              <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.2 text-[10.5px] font-bold text-[#DC2626]">
-                                {tr('Kritis', 'Critical')}
-                              </span>
-                            )}
-                          </div>
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <PartThumb
+                            part={p}
+                            size="sm"
+                            canManagePhoto={canManagePhoto}
+                            onClick={() => setLightboxPart(p)}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onSelectDetailPart(p)}
+                            className="group block min-w-0 max-w-[320px] text-left"
+                          >
+                            <p className={`line-clamp-2 group-hover:text-[#0284C7] ${SP_TYPO.partName}`}>
+                              {p.descriptions}
+                            </p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                              <span className={`font-mono ${SP_TYPO.itemId}`}>{p.item_id}</span>
+                              {p.location && (
+                                <span className="text-[11.5px] text-[#64748B]">· Rak {p.location}</span>
+                              )}
+                              {!st.isService && p.is_critical && (
+                                <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.2 text-[10.5px] font-bold text-[#DC2626]">
+                                  {tr('Kritis', 'Critical')}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        </div>
                       </td>
 
                       <td className={`px-4 py-3 align-middle ${SP_TYPO.tableCell}`}>
@@ -551,6 +596,17 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
                               >
                                 <SpIcon name="eye" className="h-4 w-4 text-[#64748B]" />
                                 <span>{tr('Detail & Riwayat', 'Detail & History')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setLightboxPart(p);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium text-[#0369A1] hover:bg-sky-50"
+                              >
+                                <span className="w-4 text-center">📷</span>
+                                <span>{p.photo_path ? tr('Lihat / Ganti Foto', 'View / Replace Photo') : tr('Tambah Foto', 'Add Photo')}</span>
                               </button>
                               {!isInactive && !st.isService && allowInv && (
                                 <button
@@ -677,6 +733,8 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
             { key: 'LOW', label: tr('Menipis', 'Low') },
             { key: 'OUT', label: tr('Habis', 'Out') },
             { key: 'CRITICAL', label: tr('Kritis', 'Critical') },
+            { key: 'NO_PHOTO', label: tr('Tanpa Foto', 'No Photo') },
+            { key: 'HAS_PHOTO', label: tr('Ada Foto', 'Has Photo') },
           ].map((pill) => {
             const active = partStatus === pill.key;
             return (
@@ -723,37 +781,45 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
                     isInactive ? 'opacity-65' : ''
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setExpandedMobileId(isOpen ? null : p.item_id)}
-                    className="flex w-full items-start justify-between gap-3 p-3.5 text-left"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-[15px] font-bold leading-snug text-[#0F172A]">
-                        {p.descriptions}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[12px] font-medium text-[#64748B]">
-                        {p.item_id}
-                        {p.location ? ` · Rak ${p.location}` : ''}
-                      </p>
-                      <p className="mt-0.5 truncate text-[12.5px] text-[#475569]">
-                        {p.equipment || 'GENERAL'}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[16px] font-extrabold tabular-nums text-[#0F172A]">
-                          {st.isService ? 'Jasa' : `${fmtNum(p.current_stock, lang)} ${p.unit}`}
-                        </span>
-                        <SpIcon
-                          name={isOpen ? 'chevronDown' : 'chevronRight'}
-                          className="h-4 w-4 text-[#94A3B8]"
-                        />
+                  <div className="flex w-full items-start gap-3 p-3.5">
+                    <PartThumb
+                      part={p}
+                      size="md"
+                      canManagePhoto={canManagePhoto}
+                      onClick={() => setLightboxPart(p)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setExpandedMobileId(isOpen ? null : p.item_id)}
+                      className="flex min-w-0 flex-1 items-start justify-between gap-2 text-left"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-[15px] font-bold leading-snug text-[#0F172A]">
+                          {p.descriptions}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[12px] font-medium text-[#64748B]">
+                          {p.item_id}
+                          {p.location ? ` · Rak ${p.location}` : ''}
+                        </p>
+                        <p className="mt-0.5 truncate text-[12.5px] text-[#475569]">
+                          {p.equipment || 'GENERAL'}
+                        </p>
                       </div>
-                      <StatusPill label={st.label} tone={st.tone} icon={st.icon} />
-                    </div>
-                  </button>
+
+                      <div className="flex shrink-0 flex-col items-end gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[16px] font-extrabold tabular-nums text-[#0F172A]">
+                            {st.isService ? 'Jasa' : `${fmtNum(p.current_stock, lang)} ${p.unit}`}
+                          </span>
+                          <SpIcon
+                            name={isOpen ? 'chevronDown' : 'chevronRight'}
+                            className="h-4 w-4 text-[#94A3B8]"
+                          />
+                        </div>
+                        <StatusPill label={st.label} tone={st.tone} icon={st.icon} />
+                      </div>
+                    </button>
+                  </div>
 
                   {isOpen && (
                     <div className="space-y-3 border-t border-[#EEF2F6] bg-[#FAFCFE] px-3.5 py-3">
@@ -967,6 +1033,12 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
           const st = getStockVisual(selectedDetailPart, tr);
           return (
             <div className="space-y-4">
+              <PartPhotoPanel
+                part={selectedDetailPart}
+                canManagePhoto={canManagePhoto}
+                onPhotoChanged={onPartPhotoChanged}
+                onOpenZoom={() => setLightboxPart(selectedDetailPart)}
+              />
               <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
                 <div>
                   <p className="text-[12px] font-semibold text-[#64748B]">{tr('Stok Aktual', 'Current Stock')}</p>
@@ -1127,6 +1199,19 @@ export default function KatalogStokView(props: KatalogStokViewProps) {
           );
         })()}
       </ModalDrawer>
+
+      <PartPhotoLightbox
+        part={activeLightboxPart}
+        canManagePhoto={canManagePhoto}
+        onClose={() => setLightboxPart(null)}
+        onPhotoChanged={onPartPhotoChanged}
+      />
+
+      <NextcloudPhotoSyncModal
+        open={syncPhotoOpen}
+        onClose={() => setSyncPhotoOpen(false)}
+        onSynced={onPhotosSynced}
+      />
     </div>
   );
 }

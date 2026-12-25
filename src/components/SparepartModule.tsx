@@ -59,6 +59,10 @@ interface PartRow {
   current_stock: number;
   is_critical: boolean;
   aktif: boolean;
+  photo_path?: string | null;
+  photo_thumb_path?: string | null;
+  photo_updated_at?: string | null;
+  photo_updated_by?: string | null;
 }
 
 interface SummaryData {
@@ -72,6 +76,8 @@ interface SummaryData {
   approved_plant_mgr?: number;
   siap_po?: number;
   dalam_proses_po?: number;
+  with_photo?: number;
+  without_photo?: number;
 }
 
 interface TeknisiOption {
@@ -2554,6 +2560,14 @@ export default function SparepartModule({
           }}
           selectedDetailPart={selectedDetailPart}
           onSelectDetailPart={setSelectedDetailPart}
+          onPartPhotoChanged={(itemId, meta) => {
+            setParts((prev) => prev.map((it) => (it.item_id === itemId ? { ...it, ...meta } : it)));
+            setSelectedDetailPart((prev) => (prev && prev.item_id === itemId ? { ...prev, ...meta } : prev));
+            void loadParts(false);
+          }}
+          onPhotosSynced={() => {
+            void loadParts(false);
+          }}
         />
       )}
 
