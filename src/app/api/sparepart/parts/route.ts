@@ -191,6 +191,7 @@ export async function GET(req: NextRequest) {
           p.lead_time_days, p.local_import, p.risk_level, p.default_supplier,
           p.current_stock::float8 AS current_stock,
           p.is_critical, p.aktif, p.updated_at,
+          p.photo_path, p.photo_thumb_path, p.photo_updated_at, p.photo_updated_by,
           COALESCE(
             (
               SELECT json_agg(
@@ -225,6 +226,8 @@ export async function GET(req: NextRequest) {
             OR (${status} = 'LOW' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND p.current_stock <= p.min_stock AND p.min_stock > 0)
             OR (${status} = 'OUT' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= 0)
             OR (${status} = 'NORMAL' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND (p.min_stock <= 0 OR p.current_stock > p.min_stock))
+            OR (${status} = 'NO_PHOTO' AND NULLIF(TRIM(COALESCE(p.photo_path, '')), '') IS NULL)
+            OR (${status} = 'HAS_PHOTO' AND NULLIF(TRIM(COALESCE(p.photo_path, '')), '') IS NOT NULL)
           )
           AND (
             ${qPattern}::text IS NULL
@@ -272,6 +275,8 @@ export async function GET(req: NextRequest) {
             OR (${status} = 'LOW' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND p.current_stock <= p.min_stock AND p.min_stock > 0)
             OR (${status} = 'OUT' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock <= 0)
             OR (${status} = 'NORMAL' AND UPPER(p.category) <> 'SERVICE' AND p.current_stock > 0 AND (p.min_stock <= 0 OR p.current_stock > p.min_stock))
+            OR (${status} = 'NO_PHOTO' AND NULLIF(TRIM(COALESCE(p.photo_path, '')), '') IS NULL)
+            OR (${status} = 'HAS_PHOTO' AND NULLIF(TRIM(COALESCE(p.photo_path, '')), '') IS NOT NULL)
           )
           AND (
             ${qPattern}::text IS NULL
@@ -296,7 +301,9 @@ export async function GET(req: NextRequest) {
           COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND current_stock <= 0)::int AS out_of_stock,
           COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND current_stock > 0 AND (min_stock <= 0 OR current_stock > min_stock))::int AS normal_stock,
           COUNT(*) FILTER (WHERE is_critical = TRUE)::int AS critical_items,
-          COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND is_critical = TRUE AND current_stock <= min_stock)::int AS critical_reorder
+          COUNT(*) FILTER (WHERE UPPER(category) <> 'SERVICE' AND is_critical = TRUE AND current_stock <= min_stock)::int AS critical_reorder,
+          COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(photo_path, '')), '') IS NOT NULL)::int AS with_photo,
+          COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(photo_path, '')), '') IS NULL)::int AS without_photo
         FROM master_parts
         WHERE aktif = TRUE
       `,

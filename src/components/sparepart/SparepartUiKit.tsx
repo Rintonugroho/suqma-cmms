@@ -37,6 +37,10 @@ export interface PartRow {
   current_stock: number;
   is_critical: boolean;
   aktif: boolean;
+  photo_path?: string | null;
+  photo_thumb_path?: string | null;
+  photo_updated_at?: string | null;
+  photo_updated_by?: string | null;
 }
 
 export interface SummaryData {
@@ -50,6 +54,8 @@ export interface SummaryData {
   approved_plant_mgr?: number;
   siap_po?: number;
   dalam_proses_po?: number;
+  with_photo?: number;
+  without_photo?: number;
 }
 
 export interface TeknisiOption {
