@@ -970,41 +970,123 @@ export async function getNotificationsForUser(
   const candidates = await collectRoleEventCandidates(user);
 
   try {
-    // Upsert event & penerima ke tabel notification_events / notification_recipients
-    const activeKeys: string[] = [];
-    for (const c of candidates) {
-      activeKeys.push(c.dedup_key);
-      const inserted = await sql`
-        INSERT INTO notification_events (
-          dedup_key, module, priority, event_type, title, body,
-          reference_type, reference_id, reference_label, equipment,
-          status_badge, metadata, action_required, target_url, event_at, resolved_at, updated_at
-        ) VALUES (
-          ${c.dedup_key}, ${c.module}, ${c.priority}, ${c.event_type}, ${c.title}, ${c.body},
-          ${c.reference_type}, ${c.reference_id}, ${c.reference_label}, ${c.equipment},
-          ${c.status_badge}, ${JSON.stringify(c.metadata)}::jsonb, ${c.action_required}, ${c.target_url},
-          ${c.event_at}::timestamptz, NULL, NOW()
+    // Bulk upsert event & penerima secara kondisional (2 query total, 0 UPDATE jika tidak ada perubahan)
+    const activeKeys = Array.from(new Set(candidates.map((c) => c.dedup_key)));
+    if (candidates.length > 0) {
+      const candidatesJson = JSON.stringify(
+        candidates.map((c) => ({
+          dedup_key: c.dedup_key,
+          module: c.module,
+          priority: c.priority,
+          event_type: c.event_type,
+          title: c.title,
+          body: c.body,
+          reference_type: c.reference_type,
+          reference_id: c.reference_id,
+          reference_label: c.reference_label,
+          equipment: c.equipment,
+          status_badge: c.status_badge,
+          metadata: c.metadata,
+          action_required: c.action_required,
+          target_url: c.target_url,
+          event_at: c.event_at,
+        }))
+      );
+
+      await sql`
+        WITH incoming AS (
+          SELECT DISTINCT ON (x.dedup_key)
+            x.dedup_key,
+            x.module,
+            x.priority,
+            x.event_type,
+            x.title,
+            x.body,
+            x.reference_type,
+            x.reference_id,
+            x.reference_label,
+            x.equipment,
+            x.status_badge,
+            x.metadata,
+            x.action_required,
+            x.target_url,
+            x.event_at
+          FROM jsonb_to_recordset(${candidatesJson}::jsonb) AS x(
+            dedup_key TEXT,
+            module TEXT,
+            priority TEXT,
+            event_type TEXT,
+            title TEXT,
+            body TEXT,
+            reference_type TEXT,
+            reference_id TEXT,
+            reference_label TEXT,
+            equipment TEXT,
+            status_badge TEXT,
+            metadata JSONB,
+            action_required BOOLEAN,
+            target_url TEXT,
+            event_at TIMESTAMPTZ
+          )
+          ORDER BY x.dedup_key
+        ),
+        ins_new AS (
+          INSERT INTO notification_events (
+            dedup_key, module, priority, event_type, title, body,
+            reference_type, reference_id, reference_label, equipment,
+            status_badge, metadata, action_required, target_url, event_at, resolved_at, updated_at
+          )
+          SELECT
+            i.dedup_key, i.module, i.priority, i.event_type, i.title, i.body,
+            i.reference_type, i.reference_id, i.reference_label, i.equipment,
+            i.status_badge, i.metadata, i.action_required, i.target_url,
+            i.event_at, NULL, NOW()
+          FROM incoming i
+          ON CONFLICT (dedup_key) DO NOTHING
+          RETURNING id_event
+        ),
+        upd_changed AS (
+          UPDATE notification_events e
+          SET
+            title = i.title,
+            body = i.body,
+            reference_label = i.reference_label,
+            status_badge = i.status_badge,
+            metadata = i.metadata,
+            action_required = i.action_required,
+            priority = i.priority,
+            resolved_at = NULL,
+            updated_at = NOW()
+          FROM incoming i
+          WHERE e.dedup_key = i.dedup_key
+            AND (
+              e.resolved_at IS NOT NULL
+              OR e.title IS DISTINCT FROM i.title
+              OR e.body IS DISTINCT FROM i.body
+              OR e.reference_label IS DISTINCT FROM i.reference_label
+              OR e.status_badge IS DISTINCT FROM i.status_badge
+              OR e.metadata IS DISTINCT FROM i.metadata
+              OR e.action_required IS DISTINCT FROM i.action_required
+              OR e.priority IS DISTINCT FROM i.priority
+            )
+          RETURNING e.id_event
         )
-        ON CONFLICT (dedup_key) DO UPDATE SET
-          title = EXCLUDED.title,
-          body = EXCLUDED.body,
-          reference_label = EXCLUDED.reference_label,
-          status_badge = EXCLUDED.status_badge,
-          metadata = EXCLUDED.metadata,
-          action_required = EXCLUDED.action_required,
-          priority = EXCLUDED.priority,
-          resolved_at = NULL,
-          updated_at = NOW()
-        RETURNING id_event
+        SELECT 1 AS ok
       `;
-      const eventId = Number(inserted[0]?.id_event);
-      if (Number.isSafeInteger(eventId) && eventId > 0) {
-        await sql`
-          INSERT INTO notification_recipients (id_event, id_teknisi)
-          VALUES (${eventId}, ${user.id_teknisi})
-          ON CONFLICT (id_event, id_teknisi) DO NOTHING
-        `;
-      }
+
+      await sql`
+        INSERT INTO notification_recipients (id_event, id_teknisi)
+        SELECT e.id_event, ${user.id_teknisi}
+        FROM notification_events e
+        WHERE e.dedup_key = ANY(${activeKeys}::text[])
+          AND NOT EXISTS (
+            SELECT 1
+            FROM notification_recipients r
+            WHERE r.id_event = e.id_event
+              AND r.id_teknisi = ${user.id_teknisi}
+          )
+        ON CONFLICT (id_event, id_teknisi) DO NOTHING
+      `;
     }
 
     // Tandai resolved otomatis untuk event milik user yang tidak lagi aktif di sumber
