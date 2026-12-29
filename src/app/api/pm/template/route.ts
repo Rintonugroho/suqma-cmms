@@ -27,6 +27,7 @@ export async function GET() {
         t.pelaksana_usulan
       FROM master_task_list t
       LEFT JOIN master_equipment_sub e ON e.kode_sub_equipment = t.kode_sub_equipment
+      WHERE UPPER(TRIM(COALESCE(e.status_aset, 'ACTIVE'))) = 'ACTIVE'
       ORDER BY t.kode_task ASC
       LIMIT 3
     `;

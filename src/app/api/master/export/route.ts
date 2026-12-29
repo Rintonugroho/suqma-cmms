@@ -162,6 +162,14 @@ export async function GET(req: NextRequest) {
           is_predictive, parameter_ukur, satuan_ukur
         FROM master_task_list
         WHERE (${freq} = 'ALL' OR frekuensi = ${freq})
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
           AND (
             ${qPattern}::text IS NULL
             OR kode_task ILIKE ${qPattern}
