@@ -116,6 +116,12 @@ export interface TxRow {
   remark: string | null;
   created_by: string | null;
   created_at?: string | null;
+  is_voided?: boolean;
+  voided_at?: string | null;
+  voided_by?: string | null;
+  void_reason?: string | null;
+  reversal_tx_id?: number | null;
+  reversed_from_id?: number | null;
 }
 
 export interface PrRow {

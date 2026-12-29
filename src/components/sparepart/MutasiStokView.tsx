@@ -83,6 +83,10 @@ export interface MutasiStokViewProps {
   onChangeNonPo?: (confirmed: boolean, reason?: string) => void;
   onUnlinkPo: () => void;
   onConfirmSubmitMobileTx: () => Promise<void>;
+  isSystemAdmin?: boolean;
+  showVoided?: boolean;
+  onChangeShowVoided?: (v: boolean) => void;
+  onVoidTx?: (tx: TxRow, reason: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export default function MutasiStokView(props: MutasiStokViewProps) {
@@ -128,6 +132,10 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
     onChangeNonPo,
     onUnlinkPo,
     onConfirmSubmitMobileTx,
+    isSystemAdmin = false,
+    showVoided = false,
+    onChangeShowVoided,
+    onVoidTx,
   } = props;
 
   const [localMonthFilter, setLocalMonthFilter] = useState('ALL');
@@ -141,6 +149,33 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
     allowInv || allowOut ? 'FORM' : 'HISTORY'
   );
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [voidTarget, setVoidTarget] = useState<TxRow | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidBusy, setVoidBusy] = useState(false);
+  const [voidErr, setVoidErr] = useState<string | null>(null);
+
+  async function handleConfirmVoid() {
+    if (!voidTarget || !onVoidTx) return;
+    const trimmed = voidReason.trim();
+    if (trimmed.length < 3) {
+      setVoidErr(tr('Alasan pembatalan minimal 3 karakter.', 'Cancellation reason must be at least 3 characters.'));
+      return;
+    }
+    setVoidBusy(true);
+    setVoidErr(null);
+    try {
+      const res = await onVoidTx(voidTarget, trimmed);
+      if (!res.ok) {
+        setVoidErr(res.error || tr('Gagal membatalkan transaksi.', 'Failed to void transaction.'));
+        return;
+      }
+      setVoidTarget(null);
+      setVoidReason('');
+      setDetailTx(null);
+    } finally {
+      setVoidBusy(false);
+    }
+  }
   const needsPoSelection = txForm.tx_type === "IN" && Boolean(txForm.item_id) && !txLinkedPo && (txPoCandidates.length > 0 || txHadActivePoUnlinked);
   const blockedByPoSelection = txForm.tx_type === "IN" && Boolean(txForm.item_id) && (txPoLookupLoading || (needsPoSelection && !(txNonPoConfirmed && txNonPoReason.trim().length >= 3)));
 
@@ -265,6 +300,18 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
                   </option>
                 ))}
               </select>
+
+              {onChangeShowVoided && (
+                <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] border border-[#E2E8F0] bg-white px-3 text-[12.5px] font-semibold text-[#475569] transition hover:border-[#CBD5E1]">
+                  <input
+                    type="checkbox"
+                    checked={showVoided}
+                    onChange={(e) => onChangeShowVoided(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#0284C7]"
+                  />
+                  <span>{tr('Tampilkan Batal', 'Show Voided')}</span>
+                </label>
+              )}
             </div>
           </div>
 
@@ -335,27 +382,47 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
                   <th className="w-[90px] px-4 py-3 text-right">{tr('Saldo', 'Balance')}</th>
                   <th className="w-[155px] px-4 py-3">{tr('Teknisi / Petugas', 'Technician')}</th>
                   <th className="hidden w-[150px] px-4 py-3 xl:table-cell">{tr('Mesin', 'Machine')}</th>
+                  {isSystemAdmin && onVoidTx && (
+                    <th className="w-[96px] px-4 py-3 text-right">{tr('Aksi', 'Action')}</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF2F6]">
                 {visibleTx.map((tx) => {
                   const isIn = tx.tx_type === 'IN';
                   const isOutTx = tx.tx_type === 'OUT';
+                  const isRev = tx.tx_type === 'REVERSAL';
+                  const isVoided = Boolean(tx.is_voided);
+                  const revDelta =
+                    isRev && tx.stock_after !== null && tx.stock_before !== null
+                      ? tx.stock_after - tx.stock_before
+                      : 0;
+                  const canVoidRow = isSystemAdmin && Boolean(onVoidTx) && !isVoided && !isRev && (isIn || isOutTx);
                   const actor = tx.technician_name || tx.checked_by || tx.created_by || '—';
 
                   return (
                     <tr
                       key={tx.id_tx}
                       onClick={() => setDetailTx(tx)}
-                      className="cursor-pointer transition hover:bg-[#F8FAFC]"
+                      className={`cursor-pointer transition hover:bg-[#F8FAFC] ${isVoided ? 'bg-slate-50/70 opacity-70' : ''}`}
                     >
                       <td className="px-5 py-3 text-[13.5px] font-medium tabular-nums text-[#334155]">
                         {fmtShortDate(tx.tx_date, lang)}
                       </td>
                       <td className="px-4 py-3">
-                        <p className={`line-clamp-1 max-w-[320px] ${SP_TYPO.partName}`}>{tx.descriptions}</p>
+                        <p className={`line-clamp-1 max-w-[320px] ${SP_TYPO.partName} ${isVoided ? 'line-through text-[#64748B]' : ''}`}>
+                          {tx.descriptions}
+                        </p>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                           <span className={`font-mono ${SP_TYPO.itemId}`}>{tx.item_id}</span>
+                          {isVoided && (
+                            <span
+                              title={tx.void_reason ? `${tx.voided_by || 'Admin'}: ${tx.void_reason}` : undefined}
+                              className="rounded bg-rose-100 px-1.5 py-0.2 text-[10.5px] font-extrabold text-[#BE123C]"
+                            >
+                              VOID
+                            </span>
+                          )}
                           {tx.no_spk && (
                             <span className="rounded bg-sky-50 px-1.5 py-0.2 text-[11px] font-semibold text-[#0369A1]">
                               SPK #{tx.no_spk}
@@ -369,7 +436,11 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        {isIn ? (
+                        {isRev ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[12px] font-bold text-[#B45309]">
+                            ↺ {tr('Reversal', 'Reversal')}
+                          </span>
+                        ) : isIn ? (
                           <StatusPill label={tr('Masuk', 'Stock In')} tone="green" icon="arrowIn" />
                         ) : isOutTx ? (
                           <StatusPill label={tr('Keluar', 'Stock Out')} tone="red" icon="arrowOut" />
@@ -379,10 +450,20 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
                       </td>
                       <td
                         className={`px-4 py-3 text-right text-[14px] font-bold tabular-nums ${
-                          isIn ? 'text-[#059669]' : isOutTx ? 'text-[#DC2626]' : 'text-[#0369A1]'
+                          isVoided
+                            ? 'line-through text-[#94A3B8]'
+                            : isRev
+                              ? revDelta >= 0
+                                ? 'text-[#B45309]'
+                                : 'text-[#DC2626]'
+                              : isIn
+                                ? 'text-[#059669]'
+                                : isOutTx
+                                  ? 'text-[#DC2626]'
+                                  : 'text-[#0369A1]'
                         }`}
                       >
-                        {isIn ? '+' : isOutTx ? '−' : '⇄'}
+                        {isRev ? (revDelta >= 0 ? '+' : '−') : isIn ? '+' : isOutTx ? '−' : '⇄'}
                         {fmtNum(tx.qty, lang)} {tx.unit}
                       </td>
                       <td className="px-4 py-3 text-right text-[13.5px] font-semibold tabular-nums text-[#0F172A]">
@@ -394,6 +475,40 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
                       <td className="hidden px-4 py-3 text-[13px] text-[#475569] xl:table-cell">
                         <span className="block max-w-[145px] truncate">{tx.equipment || 'GENERAL'}</span>
                       </td>
+                      {isSystemAdmin && onVoidTx && (
+                        <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          {canVoidRow ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setVoidTarget(tx);
+                                setVoidReason('');
+                                setVoidErr(null);
+                              }}
+                              title={tr('Batalkan transaksi & kembalikan stok', 'Void transaction & reverse stock')}
+                              className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[12px] font-bold text-[#DC2626] transition hover:bg-[#DC2626] hover:text-white disabled:opacity-50"
+                            >
+                              {tr('Void', 'Void')}
+                            </button>
+                          ) : isVoided ? (
+                            <span className="text-[11px] font-semibold text-[#94A3B8]">
+                              {tr('Batal', 'Voided')}
+                            </span>
+                          ) : isRev ? (
+                            <span className="text-[11px] font-semibold text-[#B45309]">
+                              {tr('Balik', 'Rev')}
+                            </span>
+                          ) : (
+                            <span
+                              title={tr('Batalkan melalui tab Stock Opname', 'Void via Stock Opname tab')}
+                              className="text-[11px] text-[#94A3B8]"
+                            >
+                              —
+                            </span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -796,6 +911,17 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
                 <option value="OUT">{tr('Keluar', 'Out')}</option>
               </select>
             </div>
+            {onChangeShowVoided && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 px-1 text-[12.5px] font-semibold text-[#475569]">
+                <input
+                  type="checkbox"
+                  checked={showVoided}
+                  onChange={(e) => onChangeShowVoided(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#0284C7]"
+                />
+                <span>{tr('Tampilkan transaksi batal', 'Show voided transactions')}</span>
+              </label>
+            )}
 
             {loading && visibleTx.length === 0 ? (
               <LoadingSkeleton variant="card" count={4} />
@@ -805,46 +931,94 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
               visibleTx.map((tx) => {
                 const isIn = tx.tx_type === 'IN';
                 const isOutTx = tx.tx_type === 'OUT';
+                const isRev = tx.tx_type === 'REVERSAL';
+                const isVoided = Boolean(tx.is_voided);
+                const revDelta =
+                  isRev && tx.stock_after !== null && tx.stock_before !== null
+                    ? tx.stock_after - tx.stock_before
+                    : 0;
+                const canVoidRow = isSystemAdmin && Boolean(onVoidTx) && !isVoided && !isRev && (isIn || isOutTx);
                 return (
-                  <button
+                  <div
                     key={tx.id_tx}
-                    type="button"
-                    onClick={() => setDetailTx(tx)}
-                    className="flex w-full items-start justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-3.5 text-left shadow-xs"
+                    className={`rounded-2xl border border-[#E2E8F0] bg-white p-3.5 shadow-xs ${isVoided ? 'opacity-70' : ''}`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <StatusPill
-                          label={isIn ? tr('Masuk', 'In') : isOutTx ? tr('Keluar', 'Out') : 'Opname'}
-                          tone={isIn ? 'green' : isOutTx ? 'red' : 'blue'}
-                        />
-                        <span className="text-[12px] tabular-nums text-[#64748B]">
-                          {fmtShortDate(tx.tx_date, lang)}
-                        </span>
-                      </div>
-                      <p className="mt-1 line-clamp-1 text-[14.5px] font-bold text-[#0F172A]">
-                        {tx.descriptions}
-                      </p>
-                      <p className="mt-0.5 truncate text-[12px] text-[#64748B]">
-                        {tx.item_id} · {tx.technician_name || tx.checked_by || '—'} · {tx.equipment || 'GENERAL'}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right tabular-nums">
-                      <p
-                        className={`text-[15px] font-extrabold ${
-                          isIn ? 'text-[#059669]' : isOutTx ? 'text-[#DC2626]' : 'text-[#0369A1]'
-                        }`}
-                      >
-                        {isIn ? '+' : isOutTx ? '−' : '⇄'}
-                        {fmtNum(tx.qty, lang)} {tx.unit}
-                      </p>
-                      {tx.stock_after !== null && (
-                        <p className="text-[11.5px] text-[#64748B]">
-                          {tr('Saldo', 'Bal')} {fmtNum(tx.stock_after, lang)}
+                    <button
+                      type="button"
+                      onClick={() => setDetailTx(tx)}
+                      className="flex w-full items-start justify-between gap-3 text-left"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isRev ? (
+                            <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-[#B45309]">
+                              ↺ Reversal
+                            </span>
+                          ) : (
+                            <StatusPill
+                              label={isIn ? tr('Masuk', 'In') : isOutTx ? tr('Keluar', 'Out') : 'Opname'}
+                              tone={isIn ? 'green' : isOutTx ? 'red' : 'blue'}
+                            />
+                          )}
+                          {isVoided && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-extrabold text-[#BE123C]">
+                              VOID
+                            </span>
+                          )}
+                          <span className="text-[12px] tabular-nums text-[#64748B]">
+                            {fmtShortDate(tx.tx_date, lang)}
+                          </span>
+                        </div>
+                        <p className={`mt-1 line-clamp-1 text-[14.5px] font-bold text-[#0F172A] ${isVoided ? 'line-through text-[#64748B]' : ''}`}>
+                          {tx.descriptions}
                         </p>
-                      )}
-                    </div>
-                  </button>
+                        <p className="mt-0.5 truncate text-[12px] text-[#64748B]">
+                          {tx.item_id} · {tx.technician_name || tx.checked_by || '—'} · {tx.equipment || 'GENERAL'}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        <p
+                          className={`text-[15px] font-extrabold ${
+                            isVoided
+                              ? 'line-through text-[#94A3B8]'
+                              : isRev
+                                ? revDelta >= 0
+                                  ? 'text-[#B45309]'
+                                  : 'text-[#DC2626]'
+                                : isIn
+                                  ? 'text-[#059669]'
+                                  : isOutTx
+                                    ? 'text-[#DC2626]'
+                                    : 'text-[#0369A1]'
+                          }`}
+                        >
+                          {isRev ? (revDelta >= 0 ? '+' : '−') : isIn ? '+' : isOutTx ? '−' : '⇄'}
+                          {fmtNum(tx.qty, lang)} {tx.unit}
+                        </p>
+                        {tx.stock_after !== null && (
+                          <p className="text-[11.5px] text-[#64748B]">
+                            {tr('Saldo', 'Bal')} {fmtNum(tx.stock_after, lang)}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                    {canVoidRow && (
+                      <div className="mt-2.5 flex justify-end border-t border-[#F1F5F9] pt-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setVoidTarget(tx);
+                            setVoidReason('');
+                            setVoidErr(null);
+                          }}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1 text-[12px] font-bold text-[#DC2626] active:bg-[#DC2626] active:text-white"
+                        >
+                          {tr('Batalkan (Void)', 'Void Transaction')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}
@@ -975,6 +1149,104 @@ export default function MutasiStokView(props: MutasiStokViewProps) {
           </div>
         )}
       </ModalDrawer>
+      {voidTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl">
+            <div>
+              <h3 className="text-base font-extrabold text-[#0F172A]">
+                {tr('Batalkan Transaksi Stok (Void)?', 'Void Stock Transaction?')}
+              </h3>
+              <p className="mt-1 text-xs text-[#475569]">
+                {voidTarget.tx_type === 'OUT'
+                  ? tr(
+                      'Stok katalog akan otomatis bertambah kembali sesuai jumlah keluar dan dicatat sebagai transaksi pembalikan (Reversal) untuk jejak audit.',
+                      'Catalog stock will be restored automatically and a Reversal ledger entry will be recorded for audit traceability.'
+                    )
+                  : tr(
+                      'Stok katalog akan otomatis dikurangi kembali (hanya jika stok saat ini mencukupi) dan sisa penerimaan PO akan dikembalikan bila tertaut PO.',
+                      'Catalog stock will be deducted back (only if current stock is sufficient) and linked PO receiving quantities will be rolled back.'
+                    )}
+              </p>
+            </div>
+
+            <div className="space-y-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#334155]">
+              <p>
+                <strong>{tr('Kode', 'Code')}:</strong> <span className="font-mono">{voidTarget.tx_code}</span> ({voidTarget.tx_type})
+              </p>
+              <p>
+                <strong>Part:</strong> <span className="font-mono">{voidTarget.item_id}</span> — {voidTarget.descriptions}
+              </p>
+              <p>
+                <strong>{tr('Jumlah', 'Qty')}:</strong>{' '}
+                <span className="font-bold">
+                  {fmtNum(voidTarget.qty, lang)} {voidTarget.unit}
+                </span>
+              </p>
+              {voidTarget.no_spk && (
+                <p>
+                  <strong>SPK:</strong> #{voidTarget.no_spk}
+                </p>
+              )}
+              {voidTarget.po_no && (
+                <p>
+                  <strong>PO:</strong> {voidTarget.po_no}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#334155]">
+                {tr('Alasan Pembatalan *', 'Cancellation Reason *')}
+              </label>
+              <textarea
+                rows={3}
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                placeholder={tr(
+                  'Contoh: Salah pilih item / salah qty / data uji coba',
+                  'Example: Wrong part selected / wrong qty / test data'
+                )}
+                className="mt-1 w-full rounded-xl border border-[#CBD5E1] p-2.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
+              />
+            </div>
+
+            {voidErr && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-[#DC2626]">
+                {voidErr}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={voidBusy}
+                onClick={() => {
+                  setVoidTarget(null);
+                  setVoidErr(null);
+                }}
+                className="rounded-xl border border-[#CBD5E1] px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+              >
+                {tr('Tutup', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={voidBusy || voidReason.trim().length < 3}
+                onClick={() => void handleConfirmVoid()}
+                className="rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#B91C1C] disabled:opacity-50"
+              >
+                {voidBusy
+                  ? tr('Memproses...', 'Processing...')
+                  : tr('Ya, Batalkan & Rollback Stok', 'Confirm Void & Rollback')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

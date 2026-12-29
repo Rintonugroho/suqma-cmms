@@ -538,6 +538,7 @@ export default function SparepartModule({
 
   const [txMonthFilter, setTxMonthFilter] = useState('ALL');
   const [txMachineFilter, setTxMachineFilter] = useState('ALL');
+  const [txIncludeVoid, setTxIncludeVoid] = useState(false);
   const [txMonthOptions, setTxMonthOptions] = useState<string[]>([]);
 
   // 3. PR state
@@ -746,6 +747,7 @@ export default function SparepartModule({
         ...(debouncedTxQuery.trim() ? { q: debouncedTxQuery.trim() } : {}),
         ...(txMonthFilter !== 'ALL' ? { month: txMonthFilter } : {}),
         ...(txMachineFilter !== 'ALL' ? { equipment: txMachineFilter } : {}),
+        ...(txIncludeVoid ? { include_void: '1' } : {}),
       });
       const res = await fetch(`/api/sparepart/transactions?${qs.toString()}`, { cache: 'no-store' });
       const d = await res.json();
@@ -757,7 +759,31 @@ export default function SparepartModule({
     } finally {
       setTxLoading(false);
     }
-  }, [txPage, txFilterType, debouncedTxQuery, txMonthFilter, txMachineFilter]);
+  }, [txPage, txFilterType, debouncedTxQuery, txMonthFilter, txMachineFilter, txIncludeVoid]);
+
+  async function handleVoidTx(
+    tx: TxRow,
+    reason: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(`/api/sparepart/transactions/${tx.id_tx}/void`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: d.error || 'Gagal membatalkan transaksi.' };
+      }
+      setNotice({ type: 'ok', text: d.message || `Transaksi ${tx.tx_code} berhasil dibatalkan.` });
+      void loadTransactions();
+      void loadParts(false);
+      if (tx.tx_type === 'IN' && (tx.po_no || tx.pp_no)) void loadPo();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Koneksi terganggu saat membatalkan transaksi.' };
+    }
+  }
 
   const loadPr = useCallback(async () => {
     setPrLoading(true);
@@ -2642,6 +2668,13 @@ export default function SparepartModule({
           onChangeNonPo={(c, r) => { setTxNonPoConfirmed(c); if (r !== undefined) setTxNonPoReason(r); }}
           onUnlinkPo={() => unlinkPoFromTx(false)}
           onConfirmSubmitMobileTx={submitTxCore}
+          isSystemAdmin={Boolean(isSystemAdmin)}
+          showVoided={txIncludeVoid}
+          onChangeShowVoided={(v) => {
+            setTxIncludeVoid(v);
+            setTxPage(1);
+          }}
+          onVoidTx={handleVoidTx}
         />
       )}
 

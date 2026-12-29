@@ -15,7 +15,13 @@ async function ensureTxInfra(): Promise<void> {
       await sql`
         ALTER TABLE part_transactions
           ADD COLUMN IF NOT EXISTS kode_sub_equipment VARCHAR(40),
-          ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200)
+          ADD COLUMN IF NOT EXISTS sub_equipment VARCHAR(200),
+          ADD COLUMN IF NOT EXISTS is_voided BOOLEAN NOT NULL DEFAULT FALSE,
+          ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS voided_by VARCHAR(150),
+          ADD COLUMN IF NOT EXISTS void_reason TEXT,
+          ADD COLUMN IF NOT EXISTS reversal_tx_id BIGINT,
+          ADD COLUMN IF NOT EXISTS reversed_from_id BIGINT
       `;
       await sql`
         ALTER TABLE purchase_requests
@@ -72,6 +78,7 @@ export async function GET(req: NextRequest) {
     const rawMonth = (searchParams.get('month') || 'ALL').trim();
     const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
     const equipment = (searchParams.get('equipment') || 'ALL').trim();
+    const includeVoid = searchParams.get('include_void') === '1' || searchParams.get('include_void') === 'true';
 
     const [rows, countRows, monthRows] = await Promise.all([
       sql`
@@ -85,10 +92,13 @@ export async function GET(req: NextRequest) {
           t.no_spk, t.id_jadwal_pm, t.kode_equipment, t.equipment, t.kode_sub_equipment, t.sub_equipment,
           t.technician_name, t.purpose, t.po_no, t.pp_no, t.supplier,
           t.condition_status, t.checked_by, t.location, t.remark,
-          t.created_by, t.created_at
+          t.created_by, t.created_at,
+          COALESCE(t.is_voided, FALSE) AS is_voided,
+          t.voided_at, t.voided_by, t.void_reason, t.reversal_tx_id, t.reversed_from_id
         FROM part_transactions t
         LEFT JOIN master_parts p ON p.item_id = t.item_id
         WHERE (${txType} = 'ALL' OR t.tx_type = ${txType})
+          AND (${includeVoid}::boolean = TRUE OR (COALESCE(t.is_voided, FALSE) = FALSE AND t.tx_type <> 'REVERSAL'))
           AND (${itemId || null}::text IS NULL OR t.item_id = ${itemId || null})
           AND (${noSpk}::int IS NULL OR t.no_spk = ${noSpk})
           AND (${month}::text IS NULL OR TO_CHAR(t.tx_date, 'YYYY-MM') = ${month}::text)
@@ -118,6 +128,7 @@ export async function GET(req: NextRequest) {
         FROM part_transactions t
         LEFT JOIN master_parts p ON p.item_id = t.item_id
         WHERE (${txType} = 'ALL' OR t.tx_type = ${txType})
+          AND (${includeVoid}::boolean = TRUE OR (COALESCE(t.is_voided, FALSE) = FALSE AND t.tx_type <> 'REVERSAL'))
           AND (${itemId || null}::text IS NULL OR t.item_id = ${itemId || null})
           AND (${noSpk}::int IS NULL OR t.no_spk = ${noSpk})
           AND (${month}::text IS NULL OR TO_CHAR(t.tx_date, 'YYYY-MM') = ${month}::text)
