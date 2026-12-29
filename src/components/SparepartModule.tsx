@@ -2159,6 +2159,11 @@ export default function SparepartModule({
       prevPpKey = txLinkedPo?.pp_no?.trim() || txForm.pp_no.trim() || '';
       hadMonitoring = Boolean(txForm.id_monitoring);
       setNotice({ type: 'ok', text: savedMsg });
+      setShowTxForm(false);
+      setTxPoDropdownOpen(false);
+      setSpkDropdownOpen(false);
+      setTxSearchPart('');
+      setTxPartSuggestions([]);
       setTxLinkedPo(null);
       setTxPoLookupNote('');
       setTxPoCandidates([]);
