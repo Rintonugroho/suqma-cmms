@@ -39,7 +39,7 @@ interface SpkSparepartPickerProps {
   equipment: string;
   userName: string;
   userRole: UserRole;
-  onPartIssued?: (entryText: string) => void;
+  onPartIssued?: (entryText: string, spkVersion?: string | null) => void;
   onPrCreated?: (ppNo: string) => void;
 }
 
@@ -204,7 +204,7 @@ export default function SpkSparepartPicker({
       issueDraftKeyRef.current = '';
       if (!d.duplicate) {
         const entryText = `${selected.item_id} ${selected.descriptions} (${qty} ${selected.unit})`;
-        onPartIssued?.(entryText);
+        onPartIssued?.(entryText, d.spk_version ? String(d.spk_version) : null);
       }
       setMsg({ type: 'ok', text: d.message || 'Stok berhasil dipotong & dicatat ke SPK.' });
       setSelected(null);

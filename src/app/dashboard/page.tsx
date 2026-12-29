@@ -2682,7 +2682,23 @@ export default function DashboardPage() {
                 equipment={editingSpk.equipment}
                 userName={currentUser.nama_karyawan || currentUser.nama_panggilan}
                 userRole={currentUser.role_akses}
-                onPartIssued={(txt) => { setFormPart((prev) => (prev?.trim() ? `${prev}; ${txt}` : txt)); void loadSpk(); }}
+                onPartIssued={(txt, nextVersion) => {
+                  setFormPart((prev) => (prev?.trim() ? `${prev}; ${txt}` : txt));
+                  if (nextVersion) {
+                    setEditingSpk((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            version: nextVersion,
+                            sparepart_dipakai: prev.sparepart_dipakai?.trim()
+                              ? `${prev.sparepart_dipakai}; ${txt}`
+                              : txt,
+                          }
+                        : prev
+                    );
+                  }
+                  void loadSpk();
+                }}
                 onPrCreated={(ppNo) => setBanner(`PP ${ppNo} berhasil diajukan dari SPK #${editingSpk.no_spk} dan menunggu Check Manager Maintenance.`)}
               />
 

@@ -310,22 +310,26 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      let spkVersion: string | null = null;
       if (noSpk) {
         const entryText = `${itemId} ${String(result[0].descriptions || '')} (${qty} ${String(result[0].unit || 'pcs')})`;
-        await sql`
+        const spkUpd = await sql`
           UPDATE spk_corrective
           SET sparepart_dipakai = CASE
             WHEN NULLIF(TRIM(COALESCE(sparepart_dipakai, '')), '') IS NULL THEN ${entryText}
             ELSE sparepart_dipakai || '; ' || ${entryText}
           END
           WHERE no_spk = ${noSpk}
+          RETURNING xmin::text AS version
         `;
+        spkVersion = spkUpd[0]?.version ? String(spkUpd[0].version) : null;
       }
 
       return NextResponse.json(
         {
           success: true,
           transaction: result[0],
+          spk_version: spkVersion,
           message: `Barang keluar ${itemId} (${qty} ${result[0].unit || ''}) tercatat (${result[0].tx_code}). Sisa stok: ${result[0].stock_after}.`,
         },
         { status: 201 }
