@@ -1709,6 +1709,8 @@ export default function SpkWorkspaceView({
         canExecSpk={canExecSpk}
         onAssignSpk={onAssignSpk}
         onEditSpk={onEditSpk}
+        allowDeleteSpk={allowDeleteSpk}
+        onDeleteSpk={onDeleteSpk}
         onOpenPurchasingTab={onOpenPurchasingTab}
         spkNow={spkNow}
         formatWib={formatWib}

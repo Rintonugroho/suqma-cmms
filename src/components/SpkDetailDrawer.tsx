@@ -90,6 +90,8 @@ export default function SpkDetailDrawer({
   canExecSpk,
   onAssignSpk,
   onEditSpk,
+  allowDeleteSpk = false,
+  onDeleteSpk,
   onOpenPurchasingTab,
   spkNow,
   formatWib,
@@ -103,6 +105,8 @@ export default function SpkDetailDrawer({
   canExecSpk: boolean;
   onAssignSpk: (item: SpkWorkspaceItem) => void;
   onEditSpk: (item: SpkWorkspaceItem) => void;
+  allowDeleteSpk?: boolean;
+  onDeleteSpk?: (spk: SpkWorkspaceItem) => void;
   onOpenPurchasingTab?: (sub: 'PR' | 'PO' | 'PO_DOC') => void;
   spkNow: number;
   formatWib: (iso: string | null | undefined) => string;
@@ -241,11 +245,25 @@ export default function SpkDetailDrawer({
       }
       footer={
         activeSpk ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <ActionButton variant="secondary" size="sm" onClick={onClose}>
-              {tr('Tutup', 'Close')}
-            </ActionButton>
-            <div className="flex flex-wrap gap-2">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {allowDeleteSpk && onDeleteSpk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onDeleteSpk(activeSpk);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white"
+                >
+                  {tr('Hapus SPK', 'Delete SPK')}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton variant="secondary" size="sm" onClick={onClose}>
+                {tr('Tutup', 'Close')}
+              </ActionButton>
               {canAssignSpk && !isClosed && (
                 <ActionButton
                   variant="secondary"
