@@ -168,6 +168,62 @@ export async function GET(req: NextRequest) {
         { headers: { 'Cache-Control': 'private, no-store' } }
       );
     }
+    if ((searchParams.get('mode') || '').trim().toLowerCase() === 'picker') {
+      const qPicker = (searchParams.get('q') || '').trim();
+      const catPicker = (searchParams.get('category') || 'ALL').trim().toUpperCase();
+      const limPicker = Math.min(25, Math.max(1, Number(searchParams.get('limit') || 10)));
+      const qPat = qPicker ? `%${qPicker}%` : null;
+      const pickerRows = await sql`
+        WITH matched AS (
+          SELECT
+            p.item_id, p.category, p.type_name, p.sub_category, p.descriptions, p.unit,
+            p.kode_equipment, p.equipment, p.sub_equipment, p.location,
+            p.min_stock::float8 AS min_stock,
+            p.max_stock::float8 AS max_stock,
+            p.lead_time_days, p.local_import, p.risk_level, p.default_supplier,
+            p.current_stock::float8 AS current_stock,
+            p.is_critical, p.aktif, p.updated_at,
+            p.photo_path, p.photo_thumb_path, p.photo_updated_at, p.photo_updated_by
+          FROM master_parts p
+          WHERE p.aktif = TRUE
+            AND (${catPicker} = 'ALL' OR UPPER(p.category) = ${catPicker})
+            AND (
+              ${qPat}::text IS NULL
+              OR p.item_id ILIKE ${qPat}
+              OR p.descriptions ILIKE ${qPat}
+              OR COALESCE(p.equipment, '') ILIKE ${qPat}
+              OR COALESCE(p.location, '') ILIKE ${qPat}
+              OR COALESCE(p.sub_category, '') ILIKE ${qPat}
+            )
+          ORDER BY
+            CASE WHEN ${qPicker} <> '' AND UPPER(p.item_id) = UPPER(${qPicker}) THEN 0 ELSE 1 END,
+            p.item_id ASC
+          LIMIT ${limPicker}
+        )
+        SELECT
+          m.*,
+          COALESCE(
+            (
+              SELECT json_agg(
+                json_build_object(
+                  'kode_equipment', u.kode_equipment,
+                  'equipment', u.equipment,
+                  'kode_sub_equipment', u.kode_sub_equipment,
+                  'sub_equipment', u.sub_equipment
+                ) ORDER BY u.equipment ASC, u.sub_equipment ASC NULLS FIRST
+              )
+              FROM part_equipment_usages u
+              WHERE u.item_id = m.item_id
+            ),
+            '[]'::json
+          ) AS usages
+        FROM matched m
+      `;
+      return NextResponse.json(
+        { data: pickerRows },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
     const q = (searchParams.get('q') || '').trim();
     const category = (searchParams.get('category') || 'ALL').trim().toUpperCase();
     const status = (searchParams.get('status') || 'ALL').trim().toUpperCase();

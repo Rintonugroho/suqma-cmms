@@ -427,8 +427,14 @@ export default function DashboardPage() {
     if (!currentUser) return;
     const abort = new AbortController();
     let retryTimer: number | null = null;
+    let lastAutoBadgeAt = 0;
     async function refresh(manual = false) {
-      if (!manual && document.hidden) return;
+      if (!manual) {
+        if (document.hidden) return;
+        const now = Date.now();
+        if (now - lastAutoBadgeAt < 12000) return;
+        lastAutoBadgeAt = now;
+      }
       if (manual) setBadgeRetrying(true);
       try {
         const res = await fetch('/api/spk/badge', { cache: 'no-store', signal: abort.signal });

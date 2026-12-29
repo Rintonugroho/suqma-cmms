@@ -952,7 +952,7 @@ export default function SparepartModule({
       quickSearchAbortRef.current = controller;
       try {
         const catQs = category && category !== 'ALL' ? `&category=${encodeURIComponent(category)}` : '';
-        const res = await fetch(`/api/sparepart/parts?limit=10&q=${encodeURIComponent(trimmed)}${catQs}`, {
+        const res = await fetch(`/api/sparepart/parts?mode=picker&limit=10&q=${encodeURIComponent(trimmed)}${catQs}`, {
           cache: 'no-store',
           signal: controller.signal,
         });
@@ -1546,7 +1546,7 @@ export default function SparepartModule({
     setTxSearchPart(candidate);
 
     try {
-      const res = await fetch(`/api/sparepart/parts?limit=15&q=${encodeURIComponent(candidate)}`, {
+      const res = await fetch(`/api/sparepart/parts?mode=picker&limit=15&q=${encodeURIComponent(candidate)}`, {
         cache: 'no-store',
       });
       if (ticket !== scanRun.current) return;

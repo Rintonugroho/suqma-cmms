@@ -141,7 +141,7 @@ export default function SpkSparepartPicker({
       const controller = new AbortController();
       searchAbortRef.current = controller;
       try {
-        const res = await fetch(`/api/sparepart/parts?limit=8&q=${encodeURIComponent(trimmed)}`, {
+        const res = await fetch(`/api/sparepart/parts?mode=picker&limit=8&q=${encodeURIComponent(trimmed)}`, {
           cache: 'no-store',
           signal: controller.signal,
         });

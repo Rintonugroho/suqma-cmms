@@ -116,8 +116,12 @@ export function useNotificationCenter(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
 
-    const refreshQuiet = () => {
+    let lastQuietAt = 0;
+    const refreshQuiet = (force = false) => {
       if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (!force && now - lastQuietAt < 12000) return;
+      lastQuietAt = now;
       void fetchNotifications({
         tab: activeTab,
         mod: activeModule,
@@ -127,23 +131,24 @@ export function useNotificationCenter(enabled: boolean) {
       });
     };
 
-    const timer = window.setInterval(refreshQuiet, POLL_INTERVAL_MS);
+    const timer = window.setInterval(() => refreshQuiet(false), POLL_INTERVAL_MS);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') refreshQuiet();
+      if (document.visibilityState === 'visible') refreshQuiet(false);
     };
-    const onCustomRefresh = () => refreshQuiet();
+    const onFocusOrOnline = () => refreshQuiet(false);
+    const onCustomRefresh = () => refreshQuiet(true);
 
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('focus', refreshQuiet);
-    window.addEventListener('online', refreshQuiet);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
     window.addEventListener('suqma:refresh-notifications', onCustomRefresh);
     window.addEventListener('suqma:refresh-badge', onCustomRefresh);
 
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('focus', refreshQuiet);
-      window.removeEventListener('online', refreshQuiet);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
       window.removeEventListener('suqma:refresh-notifications', onCustomRefresh);
       window.removeEventListener('suqma:refresh-badge', onCustomRefresh);
     };
