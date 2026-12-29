@@ -1,7 +1,6 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { sql } from '@/lib/db';
-import { runSafeDdl } from '@/lib/ddlSafe';
 import { normalizeRole, type UserRole } from '@/lib/roles';
 
 export const SESSION_COOKIE = 'suqma_session';
@@ -20,59 +19,9 @@ export interface SessionUser {
   session_version?: number;
 }
 
-let userSchemaReadyPromise: Promise<void> | null = null;
-
+// Schema master_teknisi sudah dimigrasi di produksi (hindari DDL & UPDATE di setiap cold start)
 export async function ensureUserSchema(): Promise<void> {
-  if (!userSchemaReadyPromise) {
-    userSchemaReadyPromise = (async () => {
-      const colRows = await sql`
-        SELECT column_name
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND table_name = 'master_teknisi'
-          AND column_name IN (
-            'email', 'departemen', 'is_field_technician',
-            'is_system_admin', 'avatar_url', 'session_version'
-          )
-      `;
-      const existing = new Set(colRows.map((r) => String(r.column_name)));
-      const missingCols =
-        !existing.has('email') ||
-        !existing.has('departemen') ||
-        !existing.has('is_field_technician') ||
-        !existing.has('is_system_admin') ||
-        !existing.has('avatar_url') ||
-        !existing.has('session_version');
-
-      if (missingCols) {
-        await runSafeDdl(async () => {
-          await sql`
-            ALTER TABLE master_teknisi
-              ADD COLUMN IF NOT EXISTS email VARCHAR(120),
-              ADD COLUMN IF NOT EXISTS departemen VARCHAR(50) DEFAULT 'Maintenance',
-              ADD COLUMN IF NOT EXISTS is_field_technician BOOLEAN DEFAULT TRUE,
-              ADD COLUMN IF NOT EXISTS is_system_admin BOOLEAN NOT NULL DEFAULT FALSE,
-              ADD COLUMN IF NOT EXISTS avatar_url TEXT,
-              ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1
-          `;
-        });
-      }
-
-      await sql`
-        UPDATE master_teknisi
-        SET is_system_admin = TRUE
-        WHERE status_akun = 'ACTIVE'
-          AND role_akses IN ('MGR_MAINTENANCE', 'ADMIN')
-          AND NOT EXISTS (
-            SELECT 1 FROM master_teknisi WHERE is_system_admin = TRUE AND status_akun = 'ACTIVE'
-          )
-      `;
-    })().catch((err) => {
-      userSchemaReadyPromise = null;
-      throw err;
-    });
-  }
-  return userSchemaReadyPromise;
+  return;
 }
 
 function getSecret(): string {
@@ -138,8 +87,6 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!token) return null;
   const payload = verifySessionToken(token);
   if (!payload) return null;
-
-  await ensureUserSchema();
 
   const rows = await sql`
     SELECT
