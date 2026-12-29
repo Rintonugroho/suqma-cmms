@@ -175,6 +175,14 @@ export async function GET(req: NextRequest) {
           WHERE date >= date_trunc('month', ${today}::date)::date
             AND date < (date_trunc('month', ${today}::date) + interval '1 month')::date
             AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
         `.catch(() => [{ total_today: 0, done_today: 0, on_time_today: 0, total_month: 0, done_month: 0, due_month: 0, on_time_due_month: 0 }]),
         sql`
           SELECT
@@ -183,12 +191,28 @@ export async function GET(req: NextRequest) {
               FROM jadwal_pm
               WHERE date >= ${today}::date
                 AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
             ) AS nearest_next,
             (
               SELECT MAX(date)::text
               FROM jadwal_pm
               WHERE date < ${today}::date
                 AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
             ) AS nearest_prev
         `,
       ]);
@@ -354,6 +378,14 @@ export async function GET(req: NextRequest) {
             FROM jadwal_pm
             WHERE date = ${agendaDate}::date
               AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
             ORDER BY
               CASE WHEN LOWER(COALESCE(status, 'open')) = 'open' THEN 1 ELSE 2 END,
               id_jadwal ASC
@@ -595,6 +627,14 @@ export async function GET(req: NextRequest) {
           WHERE j.date >= ${fromDate}::date
             AND j.date <= ${toDate}::date
             AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
             AND (
               ${freq} = 'ALL'
               OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
@@ -621,6 +661,14 @@ export async function GET(req: NextRequest) {
           WHERE j.date >= ${fromDate}::date
             AND j.date <= ${toDate}::date
             AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
             AND (
               ${freq} = 'ALL'
               OR (${freq} = 'NON_HARIAN' AND LOWER(j.frequency) <> 'harian')
@@ -648,6 +696,14 @@ export async function GET(req: NextRequest) {
             AND j.date >= ${fromDate}::date
             AND j.date <= ${toDate}::date
             AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
           ORDER BY j.date DESC, j.executed_at DESC NULLS LAST
           LIMIT 30
         `,
@@ -664,12 +720,28 @@ export async function GET(req: NextRequest) {
             FROM jadwal_pm
             WHERE date > ${toDate}::date
               AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
           `,
           sql`
             SELECT MAX(date)::text AS d
             FROM jadwal_pm
             WHERE date < ${fromDate}::date
               AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
+          AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
           `,
         ]);
         nearestDate =

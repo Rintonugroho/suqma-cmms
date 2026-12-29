@@ -33,10 +33,10 @@ export const ASSET_STATUS_META: Record<AssetLifecycleStatus, AssetStatusMeta> = 
     value: 'COMMISSIONING',
     label: 'Instalasi / Commissioning',
     shortLabel: 'Commissioning',
-    description: 'Sudah tiba dan sedang instalasi/uji jalan. Dikecualikan dari Availability produksi bawaan agar trial tidak mendistorsi KPI.',
+    description: 'Sudah tiba dan sedang instalasi/uji jalan. Dikecualikan dari Availability produksi, Jadwal PM rutin, dan tarikan Excel PM hingga status diubah menjadi Aktif.',
     badgeClass: 'border-amber-300 bg-amber-50 text-amber-800',
     includeInAvailabilityDefault: false,
-    eligibleForPm: true,
+    eligibleForPm: false,
     allowOperatorSpk: true,
   },
   ACTIVE: {

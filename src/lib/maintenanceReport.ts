@@ -637,11 +637,14 @@ export async function buildMaintenanceReportData(
             LOWER(TRIM(${user.nama_karyawan || ''}))
           )
         )
-        AND NOT EXISTS (
-          SELECT 1 FROM master_equipment_sub me
-          WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-            AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
-        )
+        AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
         AND (
           ${filter.equipment} = ''
           OR UPPER(TRIM(COALESCE(j.equipment, ''))) = ${filter.equipment}

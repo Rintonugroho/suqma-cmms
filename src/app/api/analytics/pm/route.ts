@@ -137,7 +137,7 @@ function buildWhereClause(
   effectivePic: string
 ) {
   const conds: string[] = [
-    `NOT EXISTS (SELECT 1 FROM master_equipment_sub me WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment)) AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE'))`,
+    `COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(ARRAY(SELECT DISTINCT UPPER(TRIM(me.kode_equipment)) FROM master_equipment_sub me WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE') AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL))`,
     `j.date >= $1::date`,
     `j.date <= $2::date`,
   ];
@@ -640,7 +640,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
@@ -675,7 +675,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
@@ -713,6 +713,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       SELECT DISTINCT UPPER(TRIM(equipment)) AS equipment, MAX(COALESCE(grup_equipment, '')) AS grup_equipment
       FROM master_equipment_sub
       WHERE NULLIF(TRIM(equipment), '') IS NOT NULL
+        AND UPPER(TRIM(COALESCE(status_aset, 'ACTIVE'))) = 'ACTIVE'
       GROUP BY 1
       ORDER BY 1 ASC
     `,
@@ -773,7 +774,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
@@ -787,7 +788,7 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )

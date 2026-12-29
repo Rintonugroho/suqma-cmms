@@ -205,6 +205,14 @@ async function collectRoleEventCandidates(
         OR (UPPER(COALESCE(hasil_eval, '')) = 'NG' AND date >= (${today}::date - 7))
         OR (UPPER(COALESCE(status, '')) LIKE '%NG%' AND date >= (${today}::date - 7))
       )
+      AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
       ORDER BY
         CASE WHEN UPPER(COALESCE(hasil_eval, '')) = 'NG' THEN 0 WHEN date < ${today}::date THEN 1 ELSE 2 END,
         date DESC

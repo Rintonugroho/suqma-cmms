@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
@@ -86,7 +86,7 @@ export async function GET(req: NextRequest) {
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
@@ -151,7 +151,7 @@ export async function GET(req: NextRequest) {
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
@@ -195,7 +195,7 @@ export async function GET(req: NextRequest) {
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
               FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
                 AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
             )
           )
