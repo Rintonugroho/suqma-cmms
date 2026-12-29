@@ -69,18 +69,12 @@ export async function GET(req: NextRequest) {
 
       const [
         assetRows,
-        spkStats,
-        activeSpkRows,
+        allActiveSpkRows,
         mttrRows,
         availEventRows,
         trackingRows,
-        pmTodayStats,
-        pmMonthStats,
-        nextPmRow,
-        prevPmRow,
-        mySpkRows,
-        unassignedSpkRows,
-        machineHealthSpkRows,
+        pmCombinedStats,
+        pmNearestRows,
       ] = await Promise.all([
         sql`
           SELECT
@@ -93,17 +87,6 @@ export async function GET(req: NextRequest) {
           FROM master_equipment_sub
           WHERE NULLIF(TRIM(kode_equipment), '') IS NOT NULL
           GROUP BY kode_equipment
-        `,
-        sql`
-          SELECT
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN')::int AS open_count,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'IN PROGRESS')::int AS progress_count,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending_part_count,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN' AND NULLIF(TRIM(teknisi), '') IS NULL)::int AS unassigned_open,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) <> 'CLOSED' AND NULLIF(TRIM(teknisi), '') IS NULL)::int AS unassigned_active,
-            COUNT(*) FILTER (WHERE UPPER(TRIM(status)) <> 'CLOSED' AND EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t WHERE NULLIF(TRIM(t), '') IS NOT NULL AND LOWER(TRIM(t)) IN (LOWER(TRIM(${user.nama_karyawan || ''})), LOWER(TRIM(${user.nama_panggilan || ''}))))) ::int AS my_active
-          FROM spk_corrective
-          WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         `,
         sql`
           SELECT
@@ -132,7 +115,6 @@ export async function GET(req: NextRequest) {
               ELSE 5
             END,
             no_spk DESC
-          LIMIT 50
         `,
         sql`
           SELECT
@@ -182,15 +164,9 @@ export async function GET(req: NextRequest) {
         }),
         sql`
           SELECT
-            COUNT(*)::int AS total_today,
-            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_today,
-            COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open' AND (executed_at IS NOT NULL AND (executed_at AT TIME ZONE 'Asia/Jakarta')::date <= date))::int AS on_time_today
-          FROM jadwal_pm
-          WHERE date = ${today}::date
-            AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
-        `,
-        sql`
-          SELECT
+            COUNT(*) FILTER (WHERE date = ${today}::date)::int AS total_today,
+            COUNT(*) FILTER (WHERE date = ${today}::date AND LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_today,
+            COUNT(*) FILTER (WHERE date = ${today}::date AND LOWER(COALESCE(status, 'open')) <> 'open' AND (executed_at IS NOT NULL AND (executed_at AT TIME ZONE 'Asia/Jakarta')::date <= date))::int AS on_time_today,
             COUNT(*)::int AS total_month,
             COUNT(*) FILTER (WHERE LOWER(COALESCE(status, 'open')) <> 'open')::int AS done_month,
             COUNT(*) FILTER (WHERE date <= ${today}::date)::int AS due_month,
@@ -199,18 +175,96 @@ export async function GET(req: NextRequest) {
           WHERE date >= date_trunc('month', ${today}::date)::date
             AND date < (date_trunc('month', ${today}::date) + interval '1 month')::date
             AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
-        `.catch(() => [{ total_month: 0, done_month: 0, due_month: 0, on_time_due_month: 0 }]),
+        `.catch(() => [{ total_today: 0, done_today: 0, on_time_today: 0, total_month: 0, done_month: 0, due_month: 0, on_time_due_month: 0 }]),
         sql`
-          SELECT MIN(date)::text AS nearest_next
-          FROM jadwal_pm
-          WHERE date >= ${today}::date
-            AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+          SELECT
+            (
+              SELECT MIN(date)::text
+              FROM jadwal_pm
+              WHERE date >= ${today}::date
+                AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+            ) AS nearest_next,
+            (
+              SELECT MAX(date)::text
+              FROM jadwal_pm
+              WHERE date < ${today}::date
+                AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))
+            ) AS nearest_prev
         `,
-        sql`SELECT MAX(date)::text AS nearest_prev FROM jadwal_pm WHERE date < ${today}::date AND (${isAdmin} OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${user.nama_panggilan}))`,
-        sql`SELECT id_spk, no_spk, equipment, COALESCE(sub_equipment, '-') AS sub_equipment, COALESCE(kondisi_mesin_saat_lapor, '') AS kondisi_mesin_saat_lapor, COALESCE(masalah, '') AS masalah, COALESCE(status, 'OPEN') AS status, teknisi, stop_at, (stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)) AS is_stopped_now FROM spk_corrective WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE' AND UPPER(TRIM(status)) <> 'CLOSED' AND EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t WHERE NULLIF(TRIM(t), '') IS NOT NULL AND LOWER(TRIM(t)) IN (LOWER(TRIM(${user.nama_karyawan || ''})), LOWER(TRIM(${user.nama_panggilan || ''})))) ORDER BY CASE WHEN stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP) THEN 1 WHEN UPPER(COALESCE(kondisi_mesin_saat_lapor, '')) LIKE '%BREAKDOWN%' THEN 2 ELSE 3 END, id_spk DESC LIMIT 6`,
-        sql`SELECT id_spk, no_spk, equipment, COALESCE(sub_equipment, '-') AS sub_equipment, COALESCE(kondisi_mesin_saat_lapor, '') AS kondisi_mesin_saat_lapor, COALESCE(masalah, '') AS masalah, COALESCE(status, 'OPEN') AS status, teknisi, stop_at, (stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)) AS is_stopped_now FROM spk_corrective WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE' AND UPPER(TRIM(status)) <> 'CLOSED' AND NULLIF(TRIM(teknisi), '') IS NULL ORDER BY CASE WHEN stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP) THEN 1 WHEN UPPER(COALESCE(kondisi_mesin_saat_lapor, '')) LIKE '%BREAKDOWN%' THEN 2 ELSE 3 END, id_spk DESC LIMIT 6`,
-        sql`SELECT UPPER(TRIM(equipment)) AS eq, BOOL_OR(stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)) AS is_stopped_now FROM spk_corrective WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE' AND UPPER(TRIM(status)) <> 'CLOSED' AND NULLIF(TRIM(equipment), '') IS NOT NULL GROUP BY UPPER(TRIM(equipment))`,
       ]);
+
+      // Derivasi in-memory dari 1 hasil query aktif spk_corrective (100% identik dengan 5 query sebelumnya)
+      const meFullLower = String(user.nama_karyawan || '').trim().toLowerCase();
+      const meNickLower = String(user.nama_panggilan || '').trim().toLowerCase();
+      const matchesMeSpk = (rawTek: unknown): boolean => {
+        const list = String(rawTek || '')
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        return list.some((t) => (meFullLower !== '' && t === meFullLower) || (meNickLower !== '' && t === meNickLower));
+      };
+      const priorityRankSpk = (r: Record<string, unknown>): number => {
+        if (Boolean(r.is_stopped_now)) return 1;
+        if (String(r.kondisi_mesin_saat_lapor || '').toUpperCase().includes('BREAKDOWN')) return 2;
+        return 3;
+      };
+
+      let openCount = 0;
+      let progressCount = 0;
+      let pendingPartCount = 0;
+      let unassignedOpen = 0;
+      let unassignedActive = 0;
+      let myActive = 0;
+      const healthMap = new Map<string, boolean>();
+      const myCandidates: Array<Record<string, unknown>> = [];
+      const unassignedCandidates: Array<Record<string, unknown>> = [];
+
+      for (const r of allActiveSpkRows) {
+        const st = String(r.status || 'OPEN').trim().toUpperCase();
+        const tek = String(r.teknisi || '').trim();
+        if (st === 'OPEN') openCount++;
+        else if (st === 'IN PROGRESS') progressCount++;
+        else if (st === 'PENDING PART') pendingPartCount++;
+
+        if (!tek) {
+          unassignedActive++;
+          if (st === 'OPEN') unassignedOpen++;
+          unassignedCandidates.push(r);
+        } else if (matchesMeSpk(tek)) {
+          myActive++;
+          myCandidates.push(r);
+        }
+
+        const eqKey = String(r.equipment || '').trim().toUpperCase();
+        if (eqKey) {
+          healthMap.set(eqKey, Boolean(healthMap.get(eqKey)) || Boolean(r.is_stopped_now));
+        }
+      }
+
+      const byPriorityThenId = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+        priorityRankSpk(a) - priorityRankSpk(b) || Number(b.id_spk) - Number(a.id_spk);
+
+      const spkStats = [
+        {
+          open_count: openCount,
+          progress_count: progressCount,
+          pending_part_count: pendingPartCount,
+          unassigned_open: unassignedOpen,
+          unassigned_active: unassignedActive,
+          my_active: myActive,
+        },
+      ];
+      const activeSpkRows = allActiveSpkRows.slice(0, 50);
+      const mySpkRows = myCandidates.sort(byPriorityThenId).slice(0, 6);
+      const unassignedSpkRows = unassignedCandidates.sort(byPriorityThenId).slice(0, 6);
+      const machineHealthSpkRows = Array.from(healthMap.entries()).map(([eq, is_stopped_now]) => ({
+        eq,
+        is_stopped_now,
+      }));
+      const pmTodayStats = pmCombinedStats;
+      const pmMonthStats = pmCombinedStats;
+      const nextPmRow = pmNearestRows;
+      const prevPmRow = pmNearestRows;
 
       const totalMachines = assetRows.length;
       const utilityMachines = assetRows.filter((r) => isUtilityGroup(String(r.grup_equipment))).length;

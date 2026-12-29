@@ -103,7 +103,21 @@ export async function loadSpkAnalyticsData(req: NextRequest) {
   const nick = String(user.nama_panggilan || '').trim();
   const full = String(user.nama_karyawan || '').trim();
 
-  const [spkRows, techRows, trackingRows, statusHistoryRows] = await Promise.all([
+  // Batas lookback aman agar tidak menarik seluruh riwayat tabel (tetap mencakup periode pembanding, repeat window, & seluruh SPK aktif)
+  const cutoffYmd = (() => {
+    const dayMs = 86400000;
+    if (filter.period === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(filter.from)) {
+      const fromMs = Date.parse(`${filter.from}T00:00:00Z`);
+      const toMs = /^\d{4}-\d{2}-\d{2}$/.test(filter.to) ? Date.parse(`${filter.to}T00:00:00Z`) : Date.now();
+      const spanDays = Number.isFinite(fromMs) && Number.isFinite(toMs) ? Math.max(1, Math.ceil((toMs - fromMs) / dayMs)) : 31;
+      const lookbackDays = Math.max(filter.repeatDays + 15, spanDays + 15, 100);
+      return new Date(fromMs - lookbackDays * dayMs).toISOString().slice(0, 10);
+    }
+    const lookbackDays = filter.repeatDays + 95;
+    return new Date(Date.now() - lookbackDays * dayMs).toISOString().slice(0, 10);
+  })();
+
+    const [spkRows, techRows, trackingRows, statusHistoryRows] = await Promise.all([
     sql`
       SELECT
         id_spk, no_spk, timestamp_input, departemen, shift,
@@ -114,9 +128,13 @@ export async function loadSpkAnalyticsData(req: NextRequest) {
         teknisi, sparepart_dipakai, status, apakah_menunggu_part,
         waktu_datang_part, selesai_pasang_part, stop_at, ready_at,
         waktu_part_pertama_datang, waktu_part_lengkap, status_part_spk,
-        (to_jsonb(spk_corrective)->>'closed_at')::timestamptz AS closed_at, (to_jsonb(spk_corrective)->>'failure_category') AS failure_category, (to_jsonb(spk_corrective)->>'root_cause') AS root_cause
+        closed_at, failure_category, root_cause
       FROM spk_corrective
       WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+        AND (
+          UPPER(TRIM(status)) <> 'CLOSED'
+          OR tanggal >= ${cutoffYmd}::date
+        )
         AND (
           ${canViewAll}
           OR NULLIF(TRIM(teknisi), '') IS NULL
@@ -142,6 +160,12 @@ export async function loadSpkAnalyticsData(req: NextRequest) {
     sql`
       SELECT id, id_spk, from_status, to_status, changed_at, changed_by
       FROM spk_status_history
+      WHERE changed_at >= (${cutoffYmd}::date - 7)::timestamptz
+         OR id_spk IN (
+           SELECT id_spk FROM spk_corrective
+           WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+             AND UPPER(TRIM(status)) <> 'CLOSED'
+         )
       ORDER BY changed_at ASC
     `.catch(() => []),
   ]);
