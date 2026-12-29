@@ -59,7 +59,10 @@ export default function Availability() {
     setData(null);
     setError('');
     void load();
-    const timer = setInterval(load, 60000);
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void load();
+    }, 180000);
     return () => {
       controller.abort();
       clearInterval(timer);

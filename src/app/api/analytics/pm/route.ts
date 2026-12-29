@@ -636,11 +636,14 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
       WHERE j.nilai_aktual IS NOT NULL
         AND j.date >= ${pdmFromYmd}::date
         AND j.date <= ${toDate}::date
-        AND NOT EXISTS (
-          SELECT 1 FROM master_equipment_sub me
-          WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-            AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
-        )
+        AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
+          )
         AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
         AND (${f.pdmEquipment} = '' OR UPPER(TRIM(j.equipment)) = UPPER(${f.pdmEquipment}))
         AND (${f.pdmSubEquipment} = '' OR UPPER(TRIM(j.sub_equipment)) = UPPER(${f.pdmSubEquipment}))
@@ -668,10 +671,13 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         WHERE j.nilai_aktual IS NOT NULL
           AND j.date >= ${pdmFromYmd}::date
           AND j.date <= ${toDate}::date
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
           AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(${effectivePic}))
           AND (${f.pdmEquipment} = '' OR UPPER(TRIM(j.equipment)) = UPPER(${f.pdmEquipment}))
@@ -763,10 +769,13 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         FROM jadwal_pm
         WHERE date > ${toDate}::date
           AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(jadwal_pm.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
       `,
       sql`
@@ -774,10 +783,13 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         FROM jadwal_pm
         WHERE date < ${fromDate}::date
           AND (${effectivePic} = 'ALL' OR LOWER(TRIM(COALESCE(responsible_party, ''))) = LOWER(${effectivePic}))
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(jadwal_pm.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(jadwal_pm.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
       `,
     ]);

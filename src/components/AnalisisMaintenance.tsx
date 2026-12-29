@@ -461,8 +461,9 @@ export default function AnalisisMaintenance({
 
     void load();
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       void load();
-    }, 60000);
+    }, 180000);
 
     return () => {
       controller.abort();

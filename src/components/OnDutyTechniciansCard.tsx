@@ -145,8 +145,9 @@ export default function OnDutyTechniciansCard({
   useEffect(() => {
     const initTimer = window.setTimeout(() => { void loadOnDuty(false); }, 0);
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       void loadOnDuty(true);
-    }, 60_000);
+    }, 900_000);
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(timer);

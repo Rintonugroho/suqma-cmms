@@ -44,10 +44,13 @@ export async function GET(req: NextRequest) {
         )::text AS d
         FROM jadwal_pm j
         WHERE (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
           AND (
             ${freq} = 'ALL'
@@ -79,10 +82,13 @@ export async function GET(req: NextRequest) {
         WHERE j.date >= ${monthStart}::date
           AND j.date < (${monthStart}::date + INTERVAL '1 month')
           AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
           AND (
             ${freq} = 'ALL'
@@ -141,10 +147,13 @@ export async function GET(req: NextRequest) {
         WHERE j.date >= ${date}::date
           AND j.date <= (${date}::date + ${endOffset}::int)
           AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
           AND (
             ${freq} = 'ALL'
@@ -182,10 +191,13 @@ export async function GET(req: NextRequest) {
         WHERE j.date >= ${date}::date
           AND j.date <= (${date}::date + ${endOffset}::int)
           AND (${effectivePic} = 'ALL' OR j.responsible_party = ${effectivePic})
-          AND NOT EXISTS (
-            SELECT 1 FROM master_equipment_sub me
-            WHERE UPPER(TRIM(me.kode_equipment)) = UPPER(TRIM(j.kode_equipment))
-              AND UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+          AND COALESCE(UPPER(TRIM(j.kode_equipment)), '') <> ALL(
+            ARRAY(
+              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+              FROM master_equipment_sub me
+              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'INACTIVE')
+                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+            )
           )
           AND (
             ${freq} = 'ALL'

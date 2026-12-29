@@ -65,6 +65,14 @@ export async function GET(req: NextRequest) {
     const categoryParam = (req.nextUrl.searchParams.get('category') || 'ALL').trim().toUpperCase();
 
     const rows = await sql`
+      WITH part_counts AS (
+        SELECT
+          UPPER(TRIM(category)) AS cat_key,
+          LOWER(TRIM(COALESCE(sub_category, ''))) AS sub_key,
+          COUNT(*)::int AS cnt
+        FROM master_parts
+        GROUP BY 1, 2
+      )
       SELECT
         c.sub_cat_code,
         UPPER(TRIM(c.category)) AS category,
@@ -72,13 +80,11 @@ export async function GET(req: NextRequest) {
         TRIM(c.type_name) AS type_name,
         TRIM(c.sub_category) AS sub_category,
         COALESCE(c.description, '') AS description,
-        (
-          SELECT COUNT(*)::int
-          FROM master_parts p
-          WHERE UPPER(TRIM(p.category)) = UPPER(TRIM(c.category))
-            AND LOWER(TRIM(COALESCE(p.sub_category, ''))) = LOWER(TRIM(c.sub_category))
-        ) AS sku_count
+        COALESCE(pc.cnt, 0)::int AS sku_count
       FROM master_part_categories c
+      LEFT JOIN part_counts pc
+        ON pc.cat_key = UPPER(TRIM(c.category))
+       AND pc.sub_key = LOWER(TRIM(c.sub_category))
       WHERE (${categoryParam} = 'ALL' OR UPPER(TRIM(c.category)) = ${categoryParam})
       ORDER BY UPPER(TRIM(c.category)) ASC, TRIM(c.type_name) ASC, TRIM(c.sub_category) ASC
     `;
