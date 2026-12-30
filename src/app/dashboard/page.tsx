@@ -1449,10 +1449,17 @@ export default function DashboardPage() {
         <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-800 p-6 shadow-xl">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
-                PT Summa Makmur Persada
-              </p>
-              <h1 className="mt-1 text-xl font-bold">PORTAL SUQMA CMMS</h1>
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-xs ring-1 ring-white/20">
+                  <img src="/logo-suqma.png" alt="SUQMA CMMS" className="h-full w-full object-contain" />
+                </span>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
+                    PT Summa Makmur Persada
+                  </p>
+                  <h1 className="mt-0.5 text-xl font-bold">PORTAL SUQMA CMMS</h1>
+                </div>
+              </div>
             </div>
             <button
               type="button"

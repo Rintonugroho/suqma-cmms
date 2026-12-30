@@ -1,0 +1,17 @@
+{
+  "name": "SUQMA CMMS — Maintenance Control",
+  "short_name": "SUQMA CMMS",
+  "description": "Sistem Manajemen Maintenance, Availability, SPK & Preventive Maintenance — PT Summa Makmur Persada",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0284C7",
+  "icons": [
+    {
+      "src": "/logo-suqma.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -17,6 +17,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "SUQMA CMMS — Maintenance Control",
   description: "Sistem Manajemen Maintenance, Availability, SPK & Preventive Maintenance — Cable Manufacturing Plant",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/logo-suqma.png",
+    apple: "/logo-suqma.png",
+  },
 };
 
 const PREF_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('suqma_theme');if(t==='dark'){document.documentElement.dataset.theme='dark';document.documentElement.classList.add('dark');}var l=localStorage.getItem('suqma_lang');if(l==='en'){document.documentElement.lang='en';}}catch(e){}})();`;

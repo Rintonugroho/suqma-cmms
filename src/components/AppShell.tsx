@@ -587,8 +587,8 @@ export default function AppShell({
             className="flex items-center gap-2.5 text-left focus-visible:outline-none"
             title="SUQMA CMMS"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0284C7] text-xs font-extrabold tracking-tight text-white shadow-xs">
-              SQ
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-0.5 shadow-xs ring-1 ring-white/25">
+              <img src="/logo-suqma.png" alt="SUQMA CMMS" className="h-full w-full object-contain" />
             </span>
             {!isCompact && (
               <span className="truncate text-[15px] font-extrabold tracking-tight text-white">
@@ -1056,8 +1056,8 @@ export default function AppShell({
             onClick={() => chooseSection('beranda')}
             className="flex items-center gap-2.5"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0284C7] text-xs font-extrabold text-white">
-              SQ
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-0.5 shadow-xs ring-1 ring-white/25">
+              <img src="/logo-suqma.png" alt="SUQMA CMMS" className="h-full w-full object-contain" />
             </span>
             <span className="text-[15px] font-extrabold tracking-tight text-white">
               SUQMA CMMS
