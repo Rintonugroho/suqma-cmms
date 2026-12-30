@@ -1468,18 +1468,18 @@ export default function ShiftScheduleView({
   <meta charset="UTF-8" />
   <title>Jadwal Shift Maintenance — ${escHtml(docNo)}</title>
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
+    @page { size: A4 landscape; margin: 8mm; }
     * { box-sizing: border-box; }
-    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; font-size: 10px; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 2px solid #0284c7; padding-bottom: 6px; margin-bottom: 8px; }
-    .hdr > img { flex: none; width: 146px; height: auto; object-fit: contain; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 0 10px 12px; font-size: 10px; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-bottom: 2px solid #0284c7; padding-bottom: 6px; margin-bottom: 8px; }
+    .hdr > img { flex: none; width: 132px; height: auto; object-fit: contain; }
     .hdr > img + div { flex: 1; min-width: 0; }
-    .hdr h1 { margin: 0; font-size: 13px; line-height: 1.25; color: #0f172a; letter-spacing: 0.3px; }
-    .hdr p { margin: 2px 0 0; font-size: 10px; color: #334155; }
-    .hdr .meta { text-align: right; font-size: 10px; flex-shrink: 0; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; font-weight: 700; font-size: 9px; border: 1px solid #7dd3fc; }
-    .tbl { width: 100%; border-collapse: collapse; font-size: 9.5px; }
-    .tbl th, .tbl td { border: 1px solid #94a3b8; padding: 3.5px 5px; }
+    .hdr h1 { margin: 0; font-size: 12.5px; line-height: 1.25; color: #0f172a; letter-spacing: 0.2px; }
+    .hdr p { margin: 2px 0 0; font-size: 9.5px; color: #334155; }
+    .hdr .meta { text-align: right; font-size: 9.5px; flex-shrink: 0; max-width: 34%; word-break: break-word; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; font-weight: 700; font-size: 8.5px; border: 1px solid #7dd3fc; }
+    .tbl { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 9px; }
+    .tbl th, .tbl td { border: 1px solid #94a3b8; padding: 3px 4px; word-break: break-word; overflow-wrap: anywhere; }
     .tbl th { background: #0284c7; color: #fff; font-weight: 700; text-align: center; }
     .legend { margin-top: 6px; padding: 5px 8px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 9px; color: #334155; }
     .sec-title { margin: 10px 0 2px; font-size: 11px; font-weight: 700; color: #0f172a; border-left: 3px solid #0284c7; padding-left: 6px; }
@@ -1498,6 +1498,7 @@ export default function ShiftScheduleView({
     .suqma-back-btn { padding: 7px 14px; font-weight: 700; font-size: 13px; border: 1px solid #94a3b8 !important; background: #ffffff !important; color: #0f172a !important; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
     .suqma-back-btn:hover { background: #f1f5f9 !important; }
     @media print {
+      body { padding: 0; }
       .no-print, .suqma-print-nav, .suqma-back-btn { display: none !important; }
       .tbl th { color: #16334b; background: #edf5fb; }
       .hdr, .tbl tr { break-inside: avoid; }
@@ -1525,12 +1526,12 @@ export default function ShiftScheduleView({
   <table class="tbl">
     <thead>
       <tr>
-        <th style="width:26px;">No</th>
-        <th style="width:88px;">ID Karyawan</th>
-        <th style="width:165px;">Nama Personel</th>
-        <th style="width:100px;">Seksi</th>
+        <th style="width:24px;">No</th>
+        <th style="width:70px;">ID Karyawan</th>
+        <th style="width:142px;">Nama Personel</th>
+        <th style="width:84px;">Seksi</th>
         ${dates.map((d, i) => `<th>${DAY_SHORT_ID[i]}<br/>${formatShortDateId(d)}</th>`).join('')}
-        <th style="width:52px;">Total OT</th>
+        <th style="width:48px;">Total OT</th>
       </tr>
     </thead>
     <tbody>
@@ -1550,7 +1551,19 @@ export default function ShiftScheduleView({
 
   <table class="sig-tbl">
     <tr>
-      ${sigBlock('1. Dibuat Oleh', 'Staff / Supervisor Maintenance', schedule?.submitted_by, schedule?.submitted_at)}
+      ${sigBlock(
+        '1. Dibuat Oleh',
+        (() => {
+          const sub = String(schedule?.submitted_by || '').trim().toLowerCase();
+          const chk = String(schedule?.checked_by || '').trim().toLowerCase();
+          const app = String(schedule?.approved_by || '').trim().toLowerCase();
+          if (sub && app && sub === app) return 'Plant Manager';
+          if (sub && chk && sub === chk) return 'Manager Maintenance';
+          return 'Staff / Supervisor Maintenance';
+        })(),
+        schedule?.submitted_by,
+        schedule?.submitted_at
+      )}
       ${sigBlock('2. Diperiksa Oleh', 'Manager Maintenance', schedule?.checked_by, schedule?.checked_at)}
       ${sigBlock('3. Disetujui Oleh', 'Plant Manager', schedule?.approved_by, schedule?.approved_at)}
       ${sigBlock('4. Diketahui / Diterima', 'HRD', null, null, true, schedule?.hrd_receiver_name || '')}

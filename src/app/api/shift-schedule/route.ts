@@ -322,7 +322,7 @@ export async function POST(req: NextRequest) {
 
     // Cek dokumen minggu ini
     const existingRows = await sql`
-      SELECT id, doc_no, status, revision_no
+      SELECT id, doc_no, status, revision_no, created_by, submitted_by, submitted_at
       FROM shift_schedules
       WHERE week_start = ${weekStart}::date
       LIMIT 1
@@ -347,15 +347,38 @@ export async function POST(req: NextRequest) {
 
     // Tentukan status tujuan
     let nextStatus = existing ? String(existing.status) : 'DRAFT';
+    const prevMaker = existing
+      ? String(existing.submitted_by || existing.created_by || '').trim() || null
+      : null;
+    const prevSubmittedAtIso = (() => {
+      if (!existing?.submitted_by || !existing?.submitted_at) return null;
+      const dt =
+        existing.submitted_at instanceof Date
+          ? existing.submitted_at
+          : new Date(String(existing.submitted_at));
+      return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+    })();
     let submittedBy: string | null = null;
     let setSubmittedNow = false;
+    let preserveSubmittedAtIso: string | null = null;
     let checkedBy: string | null = null;
     let setCheckedNow = false;
     let approvedBy: string | null = null;
     let setApprovedNow = false;
 
     if (mode === 'SUBMIT') {
-      submittedBy = actorName;
+      const isApproverOrChecker = canApprovePp(user.role_akses) || canCheckPp(user.role_akses);
+      // Aturan 1: Pertahankan nama pembuat/pengaju asli saat Manager/Plant Manager submit atau revisi
+      if (
+        isApproverOrChecker &&
+        prevMaker &&
+        prevMaker.toLowerCase() !== actorName.trim().toLowerCase()
+      ) {
+        submittedBy = prevMaker;
+        preserveSubmittedAtIso = prevSubmittedAtIso;
+      } else {
+        submittedBy = actorName;
+      }
       setSubmittedNow = true;
       if (canApprovePp(user.role_akses)) {
         nextStatus = 'APPROVED_PLANT_MGR';
@@ -452,7 +475,7 @@ export async function POST(req: NextRequest) {
                 updated_by = ${actorName},
                 updated_at = NOW(),
                 submitted_by = ${submittedBy},
-                submitted_at = NOW(),
+                submitted_at = COALESCE(${preserveSubmittedAtIso}::timestamptz, NOW()),
                 checked_by = ${setCheckedNow ? checkedBy : null},
                 checked_at = ${checkedAtIso}::timestamptz,
                 approved_by = ${setApprovedNow ? approvedBy : null},
