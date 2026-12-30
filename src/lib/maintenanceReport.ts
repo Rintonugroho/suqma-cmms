@@ -68,6 +68,7 @@ export interface SpkActivityRow {
   masalah: string;
   shift: string;
   action: string;
+  sparepart_dipakai: string;
   teknisi: string;
   status: string;
   kondisi_mesin: string;
@@ -130,6 +131,7 @@ export interface PmRealizationRow {
   executor: string;
   executed_at: string | null;
   is_complete: boolean;
+  is_carryover_execution: boolean;
   completion_label: 'Complete' | 'Incomplete';
   inspection_result: 'OK' | 'NG' | 'WARNING' | 'NORMAL' | 'NA' | 'PENDING';
   result_display: string;
@@ -191,6 +193,7 @@ export interface MaintenanceReportPayload {
     inProgressSpk: number;
     pmScheduled: number;
     pmCompleted: number;
+    pmCarryoverExecuted: number;
     pmCompletionPct: number | null;
     totalDowntimeMs: number | null;
     availabilityPct: number | null;
@@ -636,8 +639,14 @@ export async function buildMaintenanceReportData(
         t.parameter_ukur
       FROM jadwal_pm j
       LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
-      WHERE j.date >= ${win.from}::date
-        AND j.date <= ${win.to}::date
+      WHERE (
+          (j.date >= ${win.from}::date AND j.date <= ${win.to}::date)
+          OR (
+            j.executed_at IS NOT NULL
+            AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date >= ${win.from}::date
+            AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= ${win.to}::date
+          )
+        )
         AND (
           ${canSeeAll}
           OR LOWER(TRIM(COALESCE(j.responsible_party, ''))) = LOWER(TRIM(${user.nama_panggilan || ''}))
@@ -674,8 +683,14 @@ export async function buildMaintenanceReportData(
         m.na_reason
       FROM jadwal_pm_measurements m
       INNER JOIN jadwal_pm j ON j.id_jadwal = m.id_jadwal
-      WHERE j.date >= ${win.from}::date
-        AND j.date <= ${win.to}::date
+      WHERE (
+        (j.date >= ${win.from}::date AND j.date <= ${win.to}::date)
+        OR (
+          j.executed_at IS NOT NULL
+          AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date >= ${win.from}::date
+          AND (j.executed_at AT TIME ZONE 'Asia/Jakarta')::date <= ${win.to}::date
+        )
+      )
       ORDER BY m.id_jadwal ASC, m.id_measurement ASC
     `.catch((err) => {
       if (isMissingRelation(err)) return [];
@@ -882,6 +897,7 @@ export async function buildMaintenanceReportData(
       masalah: String(r.masalah || '—'),
       shift: normalizeShiftCode(r.shift),
       action: String(r.action || '—'),
+      sparepart_dipakai: String(r.sparepart_dipakai || '').trim(),
       teknisi: String(r.teknisi || '—'),
       status: normalizeSpkStatus(r.status),
       kondisi_mesin: String(r.kondisi_mesin_saat_lapor || ''),
@@ -1040,14 +1056,23 @@ export async function buildMaintenanceReportData(
     measByJadwal.set(jid, arr);
   }
 
+  let pmScheduledCount = 0;
   let pmCompletedCount = 0;
+  let pmCarryoverExecutedCount = 0;
   const allPmRealization: PmRealizationRow[] = pmRows.map((r) => {
     const jid = Number(r.id_jadwal);
+    const schedYmd = String(r.date || '').slice(0, 10);
+    const isCarryoverExecution = Boolean(schedYmd && (schedYmd < win.from || schedYmd > win.to));
     const stRaw = String(r.status || 'open').trim();
     const stLower = stRaw.toLowerCase();
     const stUpper = stRaw.toUpperCase();
     const isComplete = stLower !== 'open';
-    if (isComplete) pmCompletedCount += 1;
+    if (isCarryoverExecution) {
+      if (isComplete) pmCarryoverExecutedCount += 1;
+    } else {
+      pmScheduledCount += 1;
+      if (isComplete) pmCompletedCount += 1;
+    }
 
     const evalUpper = String(r.hasil_eval || '').trim().toUpperCase();
     const numericVal =
@@ -1123,6 +1148,7 @@ export async function buildMaintenanceReportData(
       executor: String(r.executed_by || '').trim() || String(r.responsible_party || '—'),
       executed_at: toIsoOrNull(r.executed_at),
       is_complete: isComplete,
+      is_carryover_execution: isCarryoverExecution,
       completion_label: isComplete ? 'Complete' : 'Incomplete',
       inspection_result: inspectionResult,
       result_display: resultDisplay,
@@ -1220,9 +1246,10 @@ export async function buildMaintenanceReportData(
       spkCompleted: spkCompletedCount,
       backlogSpk: backlogPending.length,
       inProgressSpk: backlogInProgress.length,
-      pmScheduled: allPmRealization.length,
+      pmScheduled: pmScheduledCount,
       pmCompleted: pmCompletedCount,
-      pmCompletionPct: calculatePmCompletionPct(pmCompletedCount, allPmRealization.length),
+      pmCarryoverExecuted: pmCarryoverExecutedCount,
+      pmCompletionPct: calculatePmCompletionPct(pmCompletedCount, pmScheduledCount),
       totalDowntimeMs: availResult ? availResult.down : null,
       availabilityPct:
         availResult && availResult.percent !== null ? Number(availResult.percent.toFixed(2)) : null,

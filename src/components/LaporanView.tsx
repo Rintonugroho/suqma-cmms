@@ -10,7 +10,13 @@ import {
   formatPctLocale,
 } from '@/components/reports/MaintenanceReportCharts';
 import { formatProdYmd, productionDay } from '@/lib/availability';
-import { printMaintenanceReportPdf } from '@/lib/print-maintenance-report';
+import {
+  PAPER_META,
+  printMaintenanceReportPdf,
+  type MaintenanceChartScope,
+  type MaintenancePaperOrientation,
+  type MaintenancePaperSize,
+} from '@/lib/print-maintenance-report';
 import type {
   BacklogSpkRow,
   MaintenanceReportPayload,
@@ -198,9 +204,14 @@ export default function LaporanView({
   // PM Detail inspection modal state
   const [detailPmRow, setDetailPmRow] = useState<PmRealizationRow | null>(null);
 
-  // Export & Print loading state
+  // Export & Print loading state + Print Options Modal
   const [exportingExcel, setExportingExcel] = useState(false);
   const [printingPdf, setPrintingPdf] = useState(false);
+  const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [printPaper, setPrintPaper] = useState<MaintenancePaperSize>('A4');
+  const [printOrientation, setPrintOrientation] = useState<MaintenancePaperOrientation>('landscape');
+  const [printChartScope, setPrintChartScope] = useState<MaintenanceChartScope>('affected');
+  const [printIncludeSig, setPrintIncludeSig] = useState(true);
   const [toastMsg, setToastMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   const periodPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -436,18 +447,58 @@ export default function LaporanView({
     }
   }
 
-  async function handlePrintPdf() {
+  function openPrintModal() {
+    try {
+      const raw = window.localStorage.getItem('suqma_maint_print_prefs_v1');
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<{
+          paperSize: MaintenancePaperSize;
+          orientation: MaintenancePaperOrientation;
+          chartScope: MaintenanceChartScope;
+          includeSignatures: boolean;
+        }>;
+        if (saved.paperSize && saved.paperSize in PAPER_META) setPrintPaper(saved.paperSize);
+        if (saved.orientation === 'landscape' || saved.orientation === 'portrait') setPrintOrientation(saved.orientation);
+        if (saved.chartScope === 'affected' || saved.chartScope === 'all') setPrintChartScope(saved.chartScope);
+        if (typeof saved.includeSignatures === 'boolean') setPrintIncludeSig(saved.includeSignatures);
+      }
+    } catch {
+      // Abaikan error localStorage
+    }
+    setPrintModalOpen(true);
+  }
+
+  async function handlePrintPdf(autoPrint: boolean) {
     setPrintingPdf(true);
     try {
+      try {
+        window.localStorage.setItem(
+          'suqma_maint_print_prefs_v1',
+          JSON.stringify({
+            paperSize: printPaper,
+            orientation: printOrientation,
+            chartScope: printChartScope,
+            includeSignatures: printIncludeSig,
+          })
+        );
+      } catch {
+        // Abaikan error localStorage
+      }
       const qs = buildQueryParams(applied, { exportAll: true });
       const res = await fetch('/api/reports?' + qs.toString(), { cache: 'no-store' });
       const fullPayload = await res.json();
       if (!res.ok) {
         throw new Error(fullPayload?.error || tr('Gagal menyiapkan dokumen PDF.', 'Failed to prepare PDF report.'));
       }
+      setPrintModalOpen(false);
       printMaintenanceReportPdf(fullPayload as MaintenanceReportPayload, {
         lang,
         printedBy: currentUserName || 'SUQMA User',
+        paperSize: printPaper,
+        orientation: printOrientation,
+        chartScope: printChartScope,
+        includeSignatures: printIncludeSig,
+        autoPrint,
       });
     } catch (err: unknown) {
       setToastMsg({
@@ -672,7 +723,7 @@ export default function LaporanView({
           <button
             type="button"
             disabled={printingPdf || loading}
-            onClick={handlePrintPdf}
+            onClick={openPrintModal}
             className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-[13px] font-bold text-[#0F172A] shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
           >
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
@@ -738,7 +789,7 @@ export default function LaporanView({
           <button
             type="button"
             disabled={printingPdf || loading}
-            onClick={handlePrintPdf}
+            onClick={openPrintModal}
             className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[13px] font-bold text-[#0F172A] shadow-xs disabled:opacity-50"
           >
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4 text-[#334155]" aria-hidden="true">
@@ -973,6 +1024,11 @@ export default function LaporanView({
               <p className="mt-0.5 text-[22px] font-black leading-none tracking-tight tabular-nums text-[#0D9488]">
                 {data?.kpi.pmCompleted ?? 0}/{data?.kpi.pmScheduled ?? 0}
               </p>
+              {(data?.kpi.pmCarryoverExecuted ?? 0) > 0 && (
+                <p className="mt-0.5 truncate text-[10.5px] font-bold text-[#0369A1]">
+                  +{data?.kpi.pmCarryoverExecuted} {tr('susulan', 'carryover')}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1109,7 +1165,14 @@ export default function LaporanView({
                           {row.shift}
                         </span>
                       </td>
-                      <td className="max-w-[220px] px-3 py-2.5 text-[#334155]">{row.action}</td>
+                      <td className="max-w-[220px] px-3 py-2.5 text-[#334155]">
+                        <div>{row.action}</div>
+                        {row.sparepart_dipakai && (
+                          <div className="mt-1 text-[11px] font-semibold text-[#0F766E]">
+                            Part: {row.sparepart_dipakai}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5 font-semibold text-[#0F172A]">{row.teknisi}</td>
                       <td className="whitespace-nowrap px-2.5 py-2.5 tabular-nums text-[#334155]">
                         <div>{fmtTimeWib(row.start_perbaikan)}</div>
@@ -1621,7 +1684,12 @@ export default function LaporanView({
                     <tr key={row.id_jadwal} className="align-top transition-colors hover:bg-slate-50/80">
                       <td className="px-3 py-2.5 text-center font-semibold tabular-nums text-[#64748B]">{rowNo}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-[#334155]">
-                        {fmtDayMonth(row.date, lang)}
+                        <div>{fmtDayMonth(row.date, lang)}</div>
+                        {row.is_carryover_execution && (
+                          <span className="mt-0.5 inline-block rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0369A1]">
+                            {tr('Susulan', 'Carryover')}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-extrabold text-[#0F172A]">{row.equipment}</div>
@@ -2019,6 +2087,151 @@ export default function LaporanView({
                 className="min-h-[44px] rounded-xl bg-[#0284C7] px-5 text-[13px] font-bold text-white disabled:opacity-50"
               >
                 {niSaving ? tr('Menyimpan...', 'Saving...') : tr('Simpan', 'Save')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL PENGATURAN CETAK PDF (UKURAN KERTAS, ORIENTASI & GRAFIK)    */}
+      {/* ================================================================= */}
+      {printModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 md:items-center md:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={tr('Pengaturan Cetak PDF', 'PDF Print Settings')}
+          onClick={() => !printingPdf && setPrintModalOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-2xl md:max-w-md md:rounded-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 md:hidden" />
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-[16px] font-extrabold text-[#0F172A]">
+                  {tr('Pengaturan Cetak PDF', 'PDF Print Settings')}
+                </h3>
+                <p className="mt-0.5 text-[12px] text-[#64748B]">
+                  {tr(
+                    'Format tabel, ukuran font, dan grafik otomatis menyesuaikan ukuran kertas yang dipilih.',
+                    'Table widths, typography, and charts automatically adapt to the selected paper size.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={printingPdf}
+                onClick={() => setPrintModalOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[#64748B] hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3.5">
+              <div>
+                <label className="block text-[12px] font-bold text-[#334155]">
+                  {tr('Ukuran Kertas', 'Paper Size')}
+                </label>
+                <select
+                  value={printPaper}
+                  onChange={(e) => setPrintPaper(e.target.value as MaintenancePaperSize)}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-[13px] font-semibold text-[#0F172A]"
+                >
+                  {(Object.keys(PAPER_META) as MaintenancePaperSize[]).map((k) => (
+                    <option key={k} value={k}>
+                      {PAPER_META[k].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <span className="block text-[12px] font-bold text-[#334155]">
+                  {tr('Orientasi Kertas', 'Orientation')}
+                </span>
+                <div className="mt-1 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPrintOrientation('landscape')}
+                    className={`min-h-[42px] rounded-xl border px-3 text-[12.5px] font-bold transition ${
+                      printOrientation === 'landscape'
+                        ? 'border-[#0284C7] bg-sky-50 text-[#0369A1]'
+                        : 'border-[#CBD5E1] bg-white text-[#475569] hover:bg-slate-50'
+                    }`}
+                  >
+                    Landscape ({tr('Rekomendasi', 'Recommended')})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintOrientation('portrait')}
+                    className={`min-h-[42px] rounded-xl border px-3 text-[12.5px] font-bold transition ${
+                      printOrientation === 'portrait'
+                        ? 'border-[#0284C7] bg-sky-50 text-[#0369A1]'
+                        : 'border-[#CBD5E1] bg-white text-[#475569] hover:bg-slate-50'
+                    }`}
+                  >
+                    Portrait
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-bold text-[#334155]">
+                  {tr('Cakupan Grafik Mesin', 'Machine Chart Scope')}
+                </label>
+                <select
+                  value={printChartScope}
+                  onChange={(e) => setPrintChartScope(e.target.value as MaintenanceChartScope)}
+                  className="mt-1 min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-[13px] font-semibold text-[#0F172A]"
+                >
+                  <option value="affected">
+                    {tr('Mesin Terdampak + Ringkasan Mesin 100% (Ringkas)', 'Affected Machines + 100% Summary (Compact)')}
+                  </option>
+                  <option value="all">
+                    {tr('Tampilkan Semua Mesin Aktif', 'Show All Active Machines')} ({data?.charts.downtimeByEquipment.length ?? 0})
+                  </option>
+                </select>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 py-2.5 text-[12.5px] font-semibold text-[#334155]">
+                <input
+                  type="checkbox"
+                  checked={printIncludeSig}
+                  onChange={(e) => setPrintIncludeSig(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0284C7]"
+                />
+                <span>{tr('Sertakan Blok Pengesahan / Tanda Tangan Resmi', 'Include Official Sign-off / Signature Block')}</span>
+              </label>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={printingPdf}
+                onClick={() => setPrintModalOpen(false)}
+                className="min-h-[42px] rounded-xl border border-[#CBD5E1] bg-white px-3.5 text-[12.5px] font-bold text-[#475569]"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={printingPdf}
+                onClick={() => void handlePrintPdf(false)}
+                className="min-h-[42px] rounded-xl border border-[#0284C7] bg-sky-50 px-3.5 text-[12.5px] font-bold text-[#0369A1] hover:bg-sky-100 disabled:opacity-50"
+              >
+                {printingPdf ? tr('Menyiapkan...', 'Preparing...') : tr('Buka Pratinjau', 'Open Preview')}
+              </button>
+              <button
+                type="button"
+                disabled={printingPdf}
+                onClick={() => void handlePrintPdf(true)}
+                className="min-h-[42px] rounded-xl bg-[#0284C7] px-4 text-[12.5px] font-bold text-white hover:bg-[#0369A1] disabled:opacity-50"
+              >
+                {printingPdf ? tr('Menyiapkan...', 'Preparing...') : tr('Cetak / Simpan PDF', 'Print / Save PDF')}
               </button>
             </div>
           </div>
