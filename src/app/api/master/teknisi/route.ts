@@ -62,8 +62,8 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (rawPassword.length < 6) {
-        return NextResponse.json({ error: 'Password minimal 6 karakter.' }, { status: 400 });
+      if (rawPassword.length < 6 || rawPassword.length > 128) {
+        return NextResponse.json({ error: 'Password harus 6–128 karakter.' }, { status: 400 });
       }
     }
 
@@ -165,6 +165,17 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
   } catch (error: unknown) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      String((error as { code?: unknown }).code) === '23505'
+    ) {
+      return NextResponse.json(
+        { error: 'Data duplikat terdeteksi (nama panggilan, username, email, atau NIK sudah terdaftar).' },
+        { status: 409 }
+      );
+    }
     const message = error instanceof Error ? error.message : 'Gagal menambahkan personel baru';
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -318,133 +318,177 @@ export async function POST(
 
     // 1. Jika Void OUT terhubung SPK -> bersihkan 1 entri part tersebut di spk_corrective.sparepart_dipakai
     if (orig.tx_type === 'OUT' && orig.no_spk) {
-      const spkRows = await sql`
-        SELECT id_spk, sparepart_dipakai
-        FROM spk_corrective
-        WHERE no_spk = ${orig.no_spk}
-        LIMIT 1
-      `.catch(() => []);
+      try {
+        const spkRows = await sql`
+          SELECT id_spk, sparepart_dipakai
+          FROM spk_corrective
+          WHERE no_spk = ${orig.no_spk}
+          LIMIT 1
+        `;
 
-      if (spkRows[0]?.sparepart_dipakai) {
-        const rawParts = String(spkRows[0].sparepart_dipakai)
-          .split(';')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const itemPrefix = `${String(orig.item_id).trim()} `;
-        const qtyNum = Number(orig.qty);
-        let removed = false;
-        const kept = rawParts.filter((entry) => {
-          if (!removed && entry.startsWith(itemPrefix)) {
-            const mQty = /\((\d+(?:[.,]\d+)?)\s+[^)]+\)\s*$/.exec(entry);
-            if (!mQty || Math.abs(Number(mQty[1].replace(',', '.')) - qtyNum) < 0.0001) {
-              removed = true;
-              return false;
+        if (spkRows[0]?.sparepart_dipakai) {
+          const rawParts = String(spkRows[0].sparepart_dipakai)
+            .split(';')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const itemPrefix = `${String(orig.item_id).trim()} `;
+          const qtyNum = Number(orig.qty);
+          let removed = false;
+          const kept = rawParts.filter((entry) => {
+            if (!removed && entry.startsWith(itemPrefix)) {
+              const mQty = /\((\d+(?:[.,]\d+)?)\s+[^)]+\)\s*$/.exec(entry);
+              if (!mQty || Math.abs(Number(mQty[1].replace(',', '.')) - qtyNum) < 0.0001) {
+                removed = true;
+                return false;
+              }
             }
+            return true;
+          });
+          if (removed) {
+            await sql`
+              UPDATE spk_corrective
+              SET sparepart_dipakai = ${kept.length ? kept.join('; ') : null}
+              WHERE id_spk = ${spkRows[0].id_spk}
+            `;
+            extraNote += ` Catatan part pada SPK #${orig.no_spk} ikut diperbarui.`;
           }
-          return true;
-        });
-        if (removed) {
-          await sql`
-            UPDATE spk_corrective
-            SET sparepart_dipakai = ${kept.length ? kept.join('; ') : null}
-            WHERE id_spk = ${spkRows[0].id_spk}
-          `.catch(() => {});
-          extraNote += ` Catatan part pada SPK #${orig.no_spk} ikut diperbarui.`;
         }
+      } catch (spkErr) {
+        console.error('Gagal menyinkronkan sparepart_dipakai SPK setelah Void OUT:', spkErr);
       }
     }
 
-    // 2. Jika Void IN terhubung PO/PP -> kembalikan qty_received, qty_remaining & status PO
+    // 2. Jika Void IN terhubung PO/PP -> kunci & kembalikan qty_received, qty_remaining & status PO secara atomik
     if (orig.tx_type === 'IN' && (orig.pp_no || orig.po_no)) {
-      const poMatches = await sql`
-        SELECT
-          id_monitoring, po_no, pp_no, no_spk,
-          qty_ordered::float8 AS qty_ordered,
-          qty_received::float8 AS qty_received,
-          qty_remaining::float8 AS qty_remaining
-        FROM purchase_orders_monitoring
-        WHERE item_id = ${orig.item_id}
-          AND COALESCE(current_status, '') <> 'Cancelled'
-          AND COALESCE(qty_received, 0) >= ${orig.qty}::numeric
-          AND (
-            (${orig.pp_no || null}::text IS NOT NULL AND pp_no = ${orig.pp_no || null})
-            OR (${orig.po_no || null}::text IS NOT NULL AND po_no = ${orig.po_no || null})
-          )
-        ORDER BY
-          CASE
-            WHEN ${orig.pp_no || null}::text IS NOT NULL AND pp_no = ${orig.pp_no || null}
-              AND ${orig.po_no || null}::text IS NOT NULL AND po_no = ${orig.po_no || null} THEN 0
-            WHEN ${orig.pp_no || null}::text IS NOT NULL AND pp_no = ${orig.pp_no || null} THEN 1
-            ELSE 2
-          END,
-          updated_at DESC,
-          id_monitoring DESC
-        LIMIT 1
-      `.catch(() => []);
-
-      const po = poMatches[0];
-      if (po) {
-        const nextReceived = Math.max(0, Math.round((Number(po.qty_received) - Number(orig.qty)) * 10000) / 10000);
-        const nextRemaining = Math.min(
-          Number(po.qty_ordered),
-          Math.max(0, Math.round((Number(po.qty_ordered) - nextReceived) * 10000) / 10000)
-        );
-        const nextStatus =
-          nextReceived <= 0
-            ? po.po_no
-              ? 'In Order'
-              : 'Siap Dibuat PO'
-            : nextReceived < Number(po.qty_ordered)
-              ? 'Partial Received'
-              : 'Delivered';
-
-        await sql`
-          UPDATE purchase_orders_monitoring
-          SET
-            qty_received = ${nextReceived}::numeric,
-            qty_remaining = ${nextRemaining}::numeric,
-            current_status = ${nextStatus},
-            last_procurement_status = ${nextStatus},
-            version = COALESCE(version, 1) + 1,
-            updated_at = NOW()
-          WHERE id_monitoring = ${po.id_monitoring}
-        `.catch(() => {});
-
-        extraNote += ` Status ${po.po_no || po.pp_no} dikembalikan ke ${nextStatus} (sisa ${nextRemaining}).`;
-
-        if (po.no_spk) {
-          await sql`
-            WITH spk_parts AS (
-              SELECT
-                COUNT(*) FILTER (
-                  WHERE pr.approval_status <> 'REJECTED'
-                    AND COALESCE(m.current_status, '') <> 'Cancelled'
-                )::int AS total_lines,
-                COUNT(*) FILTER (
-                  WHERE pr.approval_status <> 'REJECTED'
-                    AND COALESCE(m.current_status, '') <> 'Cancelled'
-                    AND (m.id_monitoring IS NULL OR m.current_status <> 'Delivered' OR COALESCE(m.qty_remaining, 0) > 0)
-                )::int AS remaining_lines,
-                COUNT(*) FILTER (WHERE COALESCE(m.qty_received, 0) > 0)::int AS received_lines
-              FROM purchase_requests pr
-              LEFT JOIN purchase_orders_monitoring m ON m.pp_id = pr.id_pp
-              WHERE pr.no_spk = ${po.no_spk}
-            )
-            UPDATE spk_corrective s
-            SET
-              waktu_part_lengkap = CASE
-                WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_part_lengkap, NOW())
-                ELSE NULL
+      try {
+        const poUpdatedRows = await sql`
+          WITH matched AS (
+            SELECT
+              m.id_monitoring,
+              m.po_no,
+              m.pp_no,
+              pr.no_spk,
+              m.qty_ordered,
+              COALESCE(m.qty_received, 0) AS qty_received
+            FROM purchase_orders_monitoring m
+            LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
+            WHERE m.item_id = ${orig.item_id}
+              AND COALESCE(m.current_status, '') <> 'Cancelled'
+              AND COALESCE(m.qty_received, 0) >= ${orig.qty}::numeric
+              AND (
+                (${orig.pp_no || null}::text IS NOT NULL AND m.pp_no = ${orig.pp_no || null})
+                OR (${orig.po_no || null}::text IS NOT NULL AND m.po_no = ${orig.po_no || null})
+              )
+            ORDER BY
+              CASE
+                WHEN ${orig.pp_no || null}::text IS NOT NULL AND m.pp_no = ${orig.pp_no || null}
+                  AND ${orig.po_no || null}::text IS NOT NULL AND m.po_no = ${orig.po_no || null} THEN 0
+                WHEN ${orig.pp_no || null}::text IS NOT NULL AND m.pp_no = ${orig.pp_no || null} THEN 1
+                ELSE 2
               END,
-              status_part_spk = CASE
-                WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN 'LENGKAP'
-                WHEN sp.received_lines > 0 THEN 'PARSIAL'
-                ELSE NULL
-              END
-            FROM spk_parts sp
-            WHERE s.no_spk = ${po.no_spk}
-          `.catch(() => {});
+              m.updated_at DESC,
+              m.id_monitoring DESC
+            LIMIT 1
+            FOR UPDATE OF m
+          ),
+          calc AS (
+            SELECT
+              l.id_monitoring,
+              l.po_no,
+              l.pp_no,
+              l.no_spk,
+              l.qty_ordered,
+              GREATEST(0, ROUND((l.qty_received - ${orig.qty}::numeric), 4)) AS next_received
+            FROM matched l
+          ),
+          upd AS (
+            UPDATE purchase_orders_monitoring m
+            SET
+              qty_received = c.next_received,
+              qty_remaining = LEAST(
+                c.qty_ordered,
+                GREATEST(0, ROUND((c.qty_ordered - c.next_received), 4))
+              ),
+              current_status = CASE
+                WHEN c.next_received <= 0 THEN
+                  CASE WHEN NULLIF(TRIM(COALESCE(c.po_no, '')), '') IS NOT NULL THEN 'In Order' ELSE 'Siap Dibuat PO' END
+                WHEN c.next_received < c.qty_ordered THEN 'Partial Received'
+                ELSE 'Delivered'
+              END,
+              last_procurement_status = CASE
+                WHEN c.next_received <= 0 THEN
+                  CASE WHEN NULLIF(TRIM(COALESCE(c.po_no, '')), '') IS NOT NULL THEN 'In Order' ELSE 'Siap Dibuat PO' END
+                WHEN c.next_received < c.qty_ordered THEN 'Partial Received'
+                ELSE 'Delivered'
+              END,
+              version = COALESCE(m.version, 1) + 1,
+              updated_at = NOW()
+            FROM calc c
+            WHERE m.id_monitoring = c.id_monitoring
+              AND COALESCE(m.qty_received, 0) >= ${orig.qty}::numeric
+            RETURNING
+              m.id_monitoring,
+              m.po_no,
+              m.pp_no,
+              c.no_spk,
+              m.qty_remaining::float8 AS qty_remaining,
+              m.current_status
+          )
+          SELECT * FROM upd
+        `;
+
+        const po = poUpdatedRows[0];
+        if (po) {
+          extraNote += ` Status ${po.po_no || po.pp_no} dikembalikan ke ${po.current_status} (sisa ${po.qty_remaining}).`;
+
+          if (po.no_spk) {
+            try {
+              await sql`
+                WITH spk_parts AS (
+                  SELECT
+                    COUNT(*) FILTER (
+                      WHERE pr.approval_status <> 'REJECTED'
+                        AND COALESCE(m.current_status, '') <> 'Cancelled'
+                    )::int AS total_lines,
+                    COUNT(*) FILTER (
+                      WHERE pr.approval_status <> 'REJECTED'
+                        AND COALESCE(m.current_status, '') <> 'Cancelled'
+                        AND (m.id_monitoring IS NULL OR m.current_status <> 'Delivered' OR COALESCE(m.qty_remaining, 0) > 0)
+                    )::int AS remaining_lines,
+                    COUNT(*) FILTER (WHERE COALESCE(m.qty_received, 0) > 0)::int AS received_lines
+                  FROM purchase_requests pr
+                  LEFT JOIN purchase_orders_monitoring m ON m.pp_id = pr.id_pp
+                  WHERE pr.no_spk = ${po.no_spk}
+                )
+                UPDATE spk_corrective s
+                SET
+                  waktu_part_pertama_datang = CASE
+                    WHEN sp.received_lines = 0 THEN NULL
+                    ELSE s.waktu_part_pertama_datang
+                  END,
+                  waktu_datang_part = CASE
+                    WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_datang_part, NOW())
+                    ELSE NULL
+                  END,
+                  waktu_part_lengkap = CASE
+                    WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_part_lengkap, NOW())
+                    ELSE NULL
+                  END,
+                  status_part_spk = CASE
+                    WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN 'LENGKAP'
+                    WHEN sp.received_lines > 0 THEN 'PARSIAL'
+                    ELSE NULL
+                  END
+                FROM spk_parts sp
+                WHERE s.no_spk = ${po.no_spk}
+              `;
+            } catch (spkSyncErr) {
+              console.error('Gagal memperbarui status part SPK setelah Void IN:', spkSyncErr);
+            }
+          }
         }
+      } catch (poErr) {
+        console.error('Gagal mengembalikan status PO monitoring setelah Void IN:', poErr);
       }
     }
 

@@ -1,7 +1,7 @@
 'use client';
 
-import { shiftWib, wibInput, labelWib } from '@/lib/spk-time';
-import { useEffect, useMemo, useState, Suspense , useRef } from 'react';
+import { shiftWib, wibInput } from '@/lib/spk-time';
+import { useEffect, useMemo, useState, Suspense, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 
@@ -28,7 +28,8 @@ interface SubmittedSpkSummary {
 
 function SpkFormContent() {
   const searchParams = useSearchParams();
-  const qrEquipCode = searchParams.get('eq')?.toUpperCase() || '';
+  const qrEquipCode = (searchParams.get('eq') || '').trim().toUpperCase();
+  const prefillMasalah = searchParams.get('prefill') || '';
   const fromDashboard = searchParams.get('from') === 'dashboard';
 
   const [departemenList, setDepartemenList] = useState<{ nama_departemen: string }[]>([]);
@@ -36,6 +37,7 @@ function SpkFormContent() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [qrNotice, setQrNotice] = useState<string>('');
   const [submittedSpk, setSubmittedSpk] = useState<SubmittedSpkSummary | null>(null);
 
   const [departemen, setDepartemen] = useState('');
@@ -48,17 +50,45 @@ function SpkFormContent() {
   const [kodeEquip, setKodeEquip] = useState(qrEquipCode);
   const [kodeSub, setKodeSub] = useState('');
   const [kondisi, setKondisi] = useState('BREAKDOWN / STOP TOTAL');
-  const [masalah, setMasalah] = useState('');
+  const [masalah, setMasalah] = useState(prefillMasalah);
+  const [prevPrefill, setPrevPrefill] = useState(prefillMasalah);
+
+  if (prefillMasalah !== prevPrefill) {
+    setPrevPrefill(prefillMasalah);
+    if (prefillMasalah) setMasalah(prefillMasalah);
+  }
 
   useEffect(() => {
-    fetch('/api/master?for=spk')
+    const controller = new AbortController();
+    fetch('/api/master?for=spk', { signal: controller.signal })
       .then((r) => r.json())
       .then((d) => {
+        if (controller.signal.aborted) return;
+        const rows: EquipRow[] = d.equipmentSub || [];
         setDepartemenList(d.departemen || []);
-        setEquipRows(d.equipmentSub || []);
-        if (qrEquipCode) setKodeEquip(qrEquipCode);
+        setEquipRows(rows);
+        if (qrEquipCode) {
+          const matched = rows.some(
+            (r) => String(r.kode_equipment || '').trim().toUpperCase() === qrEquipCode
+          );
+          if (matched) {
+            setKodeEquip(qrEquipCode);
+            setQrNotice('');
+          } else {
+            setKodeEquip('');
+            setQrNotice(
+              `Mesin dengan kode "${qrEquipCode}" tidak tersedia di daftar operasional (kemungkinan berstatus ON_ORDER / INACTIVE atau tidak terdaftar di master mesin).`
+            );
+          }
+        } else {
+          setQrNotice('');
+        }
         setLoading(false);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
+    return () => controller.abort();
   }, [qrEquipCode]);
 
   const grupList = useMemo(
@@ -181,6 +211,14 @@ function SpkFormContent() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {qrNotice && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-900"
+            >
+              {qrNotice}
+            </div>
+          )}
           {resultMsg && (
             <div
               className={`rounded-lg p-3 text-sm font-medium ${

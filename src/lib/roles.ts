@@ -155,7 +155,7 @@ export function canApprovePp(role?: string | null): boolean {
 /** Akses memperbarui Proses Purchasing (No PO, Tgl PO, Supplier, ETA, Status) */
 export function canManagePo(role?: string | null): boolean {
   const r = normalizeRole(role);
-  return r === 'PURCHASING' || r === 'PLANT_MANAGER' || r === 'MGR_MAINTENANCE';
+  return r === 'PURCHASING' || r === 'PLANT_MANAGER' || r === 'MGR_MAINTENANCE' || r === 'ADMIN';
 }
 
 /** Akses posting penyesuaian akhir Stock Opname */

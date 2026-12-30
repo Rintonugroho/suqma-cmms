@@ -33,7 +33,7 @@ interface DutyOption {
 }
 
 function getInitials(name: string): string {
-  const parts = name.trim().split(/s+/).filter(Boolean);
+  const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'TK';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
@@ -105,24 +105,57 @@ export default function AssignPicSheet({
       .then((d) => {
         if (controller.signal.aborted || !d) return;
         const rawList: Array<Record<string, unknown>> = [];
-        if (Array.isArray(d.allPersonnel)) rawList.push(...d.allPersonnel);
-        else if (Array.isArray(d.personnel)) rawList.push(...d.personnel);
-        else if (Array.isArray(d.people)) rawList.push(...d.people);
-        else if (Array.isArray(d.onDuty)) rawList.push(...d.onDuty);
-        else if (Array.isArray(d.groups)) {
-          for (const g of d.groups as Array<{ members?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }>) {
-            if (Array.isArray(g.members)) rawList.push(...g.members);
-            if (Array.isArray(g.items)) rawList.push(...g.items);
+        // Prioritize onDutyNow so active duty flags & labels take precedence during dedup
+        if (Array.isArray(d.onDutyNow)) {
+          rawList.push(...(d.onDutyNow as Array<Record<string, unknown>>));
+        }
+        if (d.todayByShift && typeof d.todayByShift === 'object') {
+          const tbs = d.todayByShift as Record<string, unknown>;
+          for (const key of ['S1', 'S2', 'S3', 'OT'] as const) {
+            if (Array.isArray(tbs[key])) {
+              rawList.push(...(tbs[key] as Array<Record<string, unknown>>));
+            }
+          }
+        }
+        if (rawList.length === 0) {
+          if (Array.isArray(d.allPersonnel)) rawList.push(...d.allPersonnel);
+          else if (Array.isArray(d.personnel)) rawList.push(...d.personnel);
+          else if (Array.isArray(d.people)) rawList.push(...d.people);
+          else if (Array.isArray(d.onDuty)) rawList.push(...d.onDuty);
+          else if (Array.isArray(d.groups)) {
+            for (const g of d.groups as Array<{ members?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }>) {
+              if (Array.isArray(g.members)) rawList.push(...g.members);
+              if (Array.isArray(g.items)) rawList.push(...g.items);
+            }
           }
         }
 
         const mapped: DutyOption[] = [];
-        const seen = new Set<string>();
+        const byNick = new Map<string, DutyOption>();
         for (const p of rawList) {
           const nick = String(p.nama_panggilan || p.name || '').trim();
-          if (!nick || seen.has(nick.toLowerCase())) continue;
-          seen.add(nick.toLowerCase());
-          mapped.push({
+          if (!nick) continue;
+          const key = nick.toLowerCase();
+          const isOnDutyNow = Boolean(p.isOnDutyNow);
+          const dutyModeLabel = String(p.dutyModeLabel || '');
+          const shiftCode = String(p.shiftCode || '').trim().toUpperCase();
+          const otHours = Number(p.otHours || 0);
+          const shiftLabel =
+            shiftCode === 'OFF' && otHours > 0 ? 'OT' : formatShiftName(shiftCode);
+          const existing = byNick.get(key);
+          if (existing) {
+            if (isOnDutyNow && !existing.isOnDutyNow) {
+              existing.isOnDutyNow = true;
+              if (dutyModeLabel) existing.dutyModeLabel = dutyModeLabel;
+            }
+            if (otHours > 0 && !existing.dutyModeLabel.toLowerCase().includes('ot')) {
+              existing.dutyModeLabel = existing.dutyModeLabel
+                ? `${existing.dutyModeLabel} · OT`
+                : dutyModeLabel || 'OT';
+            }
+            continue;
+          }
+          const option: DutyOption = {
             id: String(p.id_teknisi || nick),
             name: nick,
             fullName: String(p.nama_karyawan || nick),
@@ -131,10 +164,12 @@ export default function AssignPicSheet({
               p.jabatan_role as string,
               p.seksi_line as string
             ),
-            shiftLabel: formatShiftName(p.shiftCode as string),
-            isOnDutyNow: Boolean(p.isOnDutyNow),
-            dutyModeLabel: String(p.dutyModeLabel || ''),
-          });
+            shiftLabel,
+            isOnDutyNow,
+            dutyModeLabel,
+          };
+          byNick.set(key, option);
+          mapped.push(option);
         }
         setDutyOptions(mapped);
       })

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 export interface CategoryPickerOption {
   sub_cat_code?: string | null;
@@ -23,19 +23,7 @@ export interface CreatedPartCategory {
 const ADD_SUB_SENTINEL = '__ADD_NEW_SUB__';
 const ADD_FAMILY_SENTINEL = '__ADD_NEW_FAMILY__';
 
-export default function PartCategoryPicker({
-  category,
-  typeName,
-  subCategory,
-  categories,
-  onChange,
-  onCategoryCreated,
-  canAddSub = false,
-  canAddFamily = false,
-  required = false,
-  showLegacyFallback = false,
-  className = '',
-}: {
+interface PartCategoryPickerProps {
   category: string;
   typeName: string;
   subCategory: string;
@@ -47,7 +35,25 @@ export default function PartCategoryPicker({
   required?: boolean;
   showLegacyFallback?: boolean;
   className?: string;
-}) {
+}
+
+export default function PartCategoryPicker(props: PartCategoryPickerProps) {
+  return <PartCategoryPickerInner key={props.category} {...props} />;
+}
+
+function PartCategoryPickerInner({
+  category,
+  typeName,
+  subCategory,
+  categories,
+  onChange,
+  onCategoryCreated,
+  canAddSub = false,
+  canAddFamily = false,
+  required = false,
+  showLegacyFallback = false,
+  className = '',
+}: PartCategoryPickerProps) {
   const [subSearch, setSubSearch] = useState('');
   const [addMode, setAddMode] = useState<null | 'SUB' | 'FAMILY'>(null);
   const [newFamilyInput, setNewFamilyInput] = useState('');
@@ -55,15 +61,6 @@ export default function PartCategoryPicker({
   const [newDescInput, setNewDescInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
-  useEffect(() => {
-    setSubSearch('');
-    setAddMode(null);
-    setNewFamilyInput('');
-    setNewSubInput('');
-    setNewDescInput('');
-    setFeedback(null);
-  }, [category]);
 
   const catUpper = category.trim().toUpperCase();
 

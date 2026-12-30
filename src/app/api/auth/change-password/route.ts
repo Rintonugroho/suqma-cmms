@@ -9,6 +9,9 @@ import {
   verifyPassword,
 } from '@/lib/auth';
 import { ensurePasswordResetSchema } from '@/lib/passwordReset';
+import { consumeAuthRateLimit, getClientIp, resetAuthRateLimit } from '@/lib/rateLimit';
+
+const MAX_PASSWORD_LENGTH = 128;
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,14 +29,35 @@ export async function POST(req: NextRequest) {
     if (!currentPassword) {
       return NextResponse.json({ error: 'Password saat ini wajib diisi.' }, { status: 400 });
     }
-    if (newPassword.length < 6) {
-      return NextResponse.json({ error: 'Password baru minimal 6 karakter.' }, { status: 400 });
+    if (currentPassword.length > MAX_PASSWORD_LENGTH) {
+      return NextResponse.json({ error: 'Password saat ini salah.' }, { status: 400 });
+    }
+    if (newPassword.length < 6 || newPassword.length > MAX_PASSWORD_LENGTH) {
+      return NextResponse.json(
+        { error: `Password baru harus 6–${MAX_PASSWORD_LENGTH} karakter.` },
+        { status: 400 }
+      );
     }
     if (newPassword !== confirmPassword) {
       return NextResponse.json({ error: 'Konfirmasi password baru tidak sama.' }, { status: 400 });
     }
     if (newPassword === currentPassword) {
       return NextResponse.json({ error: 'Password baru harus berbeda dari password lama.' }, { status: 400 });
+    }
+
+    const ip = getClientIp(req);
+    const userBucket = `chpwd:uid:${user.id_teknisi}`;
+    const [ipLimit, userLimit] = await Promise.all([
+      consumeAuthRateLimit(`chpwd:ip:${ip}`, 15, 900, 900),
+      consumeAuthRateLimit(userBucket, 8, 900, 900),
+    ]);
+    if (!ipLimit.allowed || !userLimit.allowed) {
+      const retryAfter = Math.max(ipLimit.retryAfterSeconds, userLimit.retryAfterSeconds, 60);
+      const waitMin = Math.max(1, Math.ceil(retryAfter / 60));
+      return NextResponse.json(
+        { error: `Terlalu banyak percobaan ubah password. Silakan coba lagi dalam ${waitMin} menit.` },
+        { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+      );
     }
 
     const rows = await sql`
@@ -46,6 +70,8 @@ export async function POST(req: NextRequest) {
     if (!storedHash || !verifyPassword(currentPassword, storedHash)) {
       return NextResponse.json({ error: 'Password saat ini salah.' }, { status: 400 });
     }
+
+    await resetAuthRateLimit(userBucket);
 
     const updated = await sql`
       UPDATE master_teknisi

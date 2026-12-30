@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
-import { canAccessPurchaseOrder, canRejectPurchaseOrder } from '@/lib/roles';
+import { canAccessPurchaseOrder, canRejectPurchaseOrder, normalizeRole } from '@/lib/roles';
+import { parsePositiveInt, toNumber } from '@/lib/sparepart';
 
 const DEFAULT_DELIVERY_NAME = 'PT. Summa Makmur Persada';
 const DEFAULT_DELIVERY_ADDR =
@@ -53,29 +54,174 @@ function roundMoney(v: number): number {
 
 function parsePpnRate(raw: unknown, fallback: number): number {
   if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0 || n > 100) return Number.NaN;
+  const n = toNumber(raw);
+  if (n === null || !Number.isFinite(n) || n < 0 || n > 100) return Number.NaN;
   return Math.round(n * 100) / 100;
 }
 
-async function generatePoNo(taxType: 'PPN' | 'NON-PPN'): Promise<string> {
-  const prefix = taxType === 'NON-PPN' ? 'PO/NON-PPN/' : 'PO/PPN/';
-  const regexPattern = taxType === 'NON-PPN' ? '^PO/NON-PPN/([0-9]+)$' : '^PO/PPN/([0-9]+)$';
-  const rows = await sql`
-    WITH all_po_nos AS (
-      SELECT po_no FROM purchase_orders WHERE po_no IS NOT NULL
-      UNION ALL
-      SELECT po_no FROM purchase_orders_monitoring WHERE po_no IS NOT NULL
-    )
-    SELECT COALESCE(
-      MAX((regexp_match(UPPER(TRIM(po_no)), ${regexPattern}))[1]::int),
-      0
-    )::int AS max_seq
-    FROM all_po_nos
-    WHERE UPPER(TRIM(po_no)) ~ ${regexPattern}
-  `;
-  const nextSeq = Number(rows[0]?.max_seq ?? 0) + 1;
-  return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+function parseDiscountAmount(raw: unknown): number | null {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 0;
+  const n = toNumber(raw);
+  if (n === null || !Number.isFinite(n) || n < 0) return null;
+  return roundMoney(n);
+}
+
+function isUniquePoNoError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: string; constraint?: string; message?: string };
+  return (
+    err.code === '23505' &&
+    (String(err.constraint || '').toLowerCase().includes('po_no') ||
+      String(err.message || '').toLowerCase().includes('po_no'))
+  );
+}
+
+async function resolvePoSignatories(params: {
+  userRole: string;
+  isSystemAdmin?: boolean;
+  monIds: number[];
+  reqCheckedBy: string | null;
+  reqApprovedBy: string | null;
+  existingCheckedBy?: string | null;
+  existingApprovedBy?: string | null;
+  isEdit: boolean;
+}): Promise<
+  | { ok: true; checkedBy: string | null; approvedBy: string | null }
+  | { ok: false; error: string; status: number }
+> {
+  const role = normalizeRole(params.userRole);
+  const isSysAdmin = Boolean(params.isSystemAdmin || role === 'ADMIN');
+  const canEditChecked = isSysAdmin || role === 'MGR_MAINTENANCE' || role === 'PLANT_MANAGER';
+  const canEditApproved = isSysAdmin || role === 'PLANT_MANAGER';
+
+  let prCheckedList: string[] = [];
+  let prApprovedList: string[] = [];
+  if (params.monIds.length > 0) {
+    const prSigRows = await sql`
+      SELECT DISTINCT
+        NULLIF(TRIM(pr.checked_by), '') AS checked_by,
+        NULLIF(TRIM(pr.approved_by), '') AS approved_by
+      FROM purchase_orders_monitoring m
+      JOIN purchase_requests pr ON pr.id_pp = m.pp_id
+      WHERE m.id_monitoring = ANY(${params.monIds}::bigint[])
+        AND pr.approval_status = 'APPROVED_PLANT_MGR'
+    `;
+    prCheckedList = Array.from(
+      new Set(prSigRows.map((r) => (r.checked_by ? String(r.checked_by).trim() : '')).filter(Boolean))
+    );
+    prApprovedList = Array.from(
+      new Set(prSigRows.map((r) => (r.approved_by ? String(r.approved_by).trim() : '')).filter(Boolean))
+    );
+  }
+
+  const defaultPrChecked = prCheckedList.length > 0 ? prCheckedList.join(' / ') : null;
+  const defaultPrApproved = prApprovedList.length > 0 ? prApprovedList.join(' / ') : null;
+
+  let checkedBy: string | null;
+  if (canEditChecked) {
+    checkedBy = params.reqCheckedBy || (params.isEdit ? null : defaultPrChecked);
+  } else if (!params.reqCheckedBy) {
+    checkedBy = params.isEdit ? null : defaultPrChecked;
+  } else {
+    const allowedChecked = new Set(
+      [
+        ...prCheckedList,
+        ...(defaultPrChecked ? [defaultPrChecked] : []),
+        ...(params.isEdit && params.existingCheckedBy ? [params.existingCheckedBy.trim()] : []),
+      ]
+        .map((v) => v.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    if (!allowedChecked.has(params.reqCheckedBy.trim().toLowerCase())) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          'Anda tidak berwenang menetapkan nama Checked By di luar data persetujuan PP terkait. Kosongkan kolom atau gunakan nama pemeriksa sesuai PP yang disetujui.',
+      };
+    }
+    checkedBy = params.reqCheckedBy.trim();
+  }
+
+  let approvedBy: string | null;
+  if (canEditApproved) {
+    approvedBy = params.reqApprovedBy || (params.isEdit ? null : defaultPrApproved);
+  } else if (!params.reqApprovedBy) {
+    approvedBy = params.isEdit ? null : defaultPrApproved;
+  } else {
+    const allowedApproved = new Set(
+      [
+        ...prApprovedList,
+        ...(defaultPrApproved ? [defaultPrApproved] : []),
+        ...(params.isEdit && params.existingApprovedBy ? [params.existingApprovedBy.trim()] : []),
+      ]
+        .map((v) => v.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    if (!allowedApproved.has(params.reqApprovedBy.trim().toLowerCase())) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          'Anda tidak berwenang menetapkan nama Approved By di luar data persetujuan Plant Manager pada PP terkait. Kosongkan kolom atau gunakan nama penyetuju sesuai PP yang disetujui.',
+      };
+    }
+    approvedBy = params.reqApprovedBy.trim();
+  }
+
+  return { ok: true, checkedBy, approvedBy };
+}
+
+async function syncSpkPartStatusForMonitoringIds(monIds: number[]): Promise<void> {
+  if (monIds.length === 0) return;
+  try {
+    await sql`
+      WITH affected_spks AS (
+        SELECT DISTINCT pr.no_spk
+        FROM purchase_orders_monitoring m
+        JOIN purchase_requests pr ON pr.id_pp = m.pp_id
+        WHERE m.id_monitoring = ANY(${monIds}::bigint[])
+          AND pr.no_spk IS NOT NULL
+      ),
+      spk_parts AS (
+        SELECT
+          pr.no_spk,
+          COUNT(*) FILTER (
+            WHERE pr.approval_status <> 'REJECTED'
+              AND COALESCE(m.current_status, '') <> 'Cancelled'
+          )::int AS total_lines,
+          COUNT(*) FILTER (
+            WHERE pr.approval_status <> 'REJECTED'
+              AND COALESCE(m.current_status, '') <> 'Cancelled'
+              AND (m.id_monitoring IS NULL OR m.current_status <> 'Delivered' OR COALESCE(m.qty_remaining, 0) > 0)
+          )::int AS remaining_lines,
+          COUNT(*) FILTER (WHERE COALESCE(m.qty_received, 0) > 0)::int AS received_lines
+        FROM purchase_requests pr
+        LEFT JOIN purchase_orders_monitoring m ON m.pp_id = pr.id_pp
+        WHERE pr.no_spk IN (SELECT no_spk FROM affected_spks)
+        GROUP BY pr.no_spk
+      )
+      UPDATE spk_corrective s
+      SET
+        waktu_part_lengkap = CASE
+          WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_part_lengkap, NOW())
+          ELSE NULL
+        END,
+        waktu_datang_part = CASE
+          WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN COALESCE(s.waktu_datang_part, NOW())
+          ELSE NULL
+        END,
+        status_part_spk = CASE
+          WHEN sp.total_lines > 0 AND sp.remaining_lines = 0 THEN 'LENGKAP'
+          WHEN sp.received_lines > 0 THEN 'PARSIAL'
+          ELSE NULL
+        END
+      FROM spk_parts sp
+      WHERE s.no_spk = sp.no_spk
+    `;
+  } catch (err) {
+    console.error('Gagal menyinkronkan status part SPK setelah revisi PO:', err);
+  }
 }
 
 function sanitizeItems(rawItems: unknown): { items: CleanPoItem[]; error?: string } {
@@ -115,15 +261,17 @@ function sanitizeItems(rawItems: unknown): { items: CleanPoItem[]; error?: strin
       seenMon.add(monId);
     }
 
+    const roundedQty = Number(qty.toFixed(4));
+    const roundedUnitPrice = roundMoney(unitPrice);
     clean.push({
       id_monitoring: monId,
       pp_no: raw.pp_no ? String(raw.pp_no).trim() : null,
       item_id: itemId,
       description,
-      qty: Number(qty.toFixed(4)),
+      qty: roundedQty,
       unit,
-      unit_price: roundMoney(unitPrice),
-      line_total: roundMoney(qty * unitPrice),
+      unit_price: roundedUnitPrice,
+      line_total: roundMoney(roundedQty * roundedUnitPrice),
       equipment: raw.equipment ? String(raw.equipment).trim() : null,
     });
   }
@@ -250,8 +398,8 @@ export async function GET(req: NextRequest) {
 
     const status = (searchParams.get('status') || 'ALL').trim().toUpperCase();
     const q = (searchParams.get('q') || '').trim();
-    const page = Math.max(1, Number(searchParams.get('page') || 1));
-    const limit = Math.min(100, Math.max(10, Number(searchParams.get('limit') || 30)));
+    const page = parsePositiveInt(searchParams.get('page'), 1, 1, 100000);
+    const limit = parsePositiveInt(searchParams.get('limit'), 30, 10, 100);
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
     const rawMonth = (searchParams.get('month') || 'ALL').trim();
@@ -417,15 +565,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: itemError }, { status: 400 });
     }
 
-    const poNo = String(body.po_no || '').trim() || (await generatePoNo(taxType));
-    const dupCheck = await sql`
-      SELECT id_po FROM purchase_orders WHERE UPPER(TRIM(po_no)) = UPPER(TRIM(${poNo})) LIMIT 1
-    `;
-    if (dupCheck[0]) {
-      return NextResponse.json(
-        { error: `Nomor PO "${poNo}" sudah digunakan. Silakan ubah atau generate ulang nomor PO.` },
-        { status: 409 }
-      );
+    const manualPoNo = body.po_no ? String(body.po_no).trim() || null : null;
+    if (manualPoNo) {
+      const dupCheck = await sql`
+        SELECT id_po FROM purchase_orders WHERE UPPER(TRIM(po_no)) = UPPER(TRIM(${manualPoNo})) LIMIT 1
+      `;
+      if (dupCheck[0]) {
+        return NextResponse.json(
+          { error: `Nomor PO "${manualPoNo}" sudah digunakan. Silakan ubah atau generate ulang nomor PO.` },
+          { status: 409 }
+        );
+      }
     }
 
     const monIds = items.map((it) => it.id_monitoring).filter((id): id is number => id !== null);
@@ -445,19 +595,42 @@ export async function POST(req: NextRequest) {
       for (const m of monRows) {
         const hasPo = Boolean(String(m.po_no || '').trim().replace(/^-$/, ''));
         if (hasPo || (m.current_status !== 'Siap Dibuat PO' && m.current_status !== 'PO Diajukan Direksi')) {
-          return NextResponse.json({ error: `Item ${m.item_id} (PP ${m.pp_no}) sudah memiliki PO (${m.po_no || m.current_status}). Muat ulang daftar item.` }, { status: 409 });
+          return NextResponse.json(
+            { error: `Item ${m.item_id} (PP ${m.pp_no}) sudah memiliki PO (${m.po_no || m.current_status}). Muat ulang daftar item.` },
+            { status: 409 }
+          );
         }
       }
       for (const it of items) {
         if (it.id_monitoring !== null) {
           const rec = Number(monMap.get(it.id_monitoring)?.qty_received ?? 0);
-          if (it.qty < rec) return NextResponse.json({ error: `Qty PO ${it.item_id} (${it.qty}) < jumlah sudah diterima (${rec}).` }, { status: 400 });
+          if (it.qty < rec) {
+            return NextResponse.json(
+              { error: `Qty PO ${it.item_id} (${it.qty}) < jumlah sudah diterima (${rec}).` },
+              { status: 400 }
+            );
+          }
         }
       }
     }
 
+    const sigRes = await resolvePoSignatories({
+      userRole: user.role_akses,
+      isSystemAdmin: user.is_system_admin,
+      monIds,
+      reqCheckedBy: body.checked_by ? String(body.checked_by).trim() || null : null,
+      reqApprovedBy: body.approved_by ? String(body.approved_by).trim() || null : null,
+      isEdit: false,
+    });
+    if (!sigRes.ok) {
+      return NextResponse.json({ error: sigRes.error }, { status: sigRes.status });
+    }
+
     const subtotal = roundMoney(items.reduce((acc, it) => acc + it.line_total, 0));
-    const discountAmount = Math.max(0, roundMoney(Number(body.discount_amount ?? 0) || 0));
+    const discountAmount = parseDiscountAmount(body.discount_amount);
+    if (discountAmount === null) {
+      return NextResponse.json({ error: 'Diskon harus berupa angka valid >= 0.' }, { status: 400 });
+    }
     if (discountAmount > subtotal) {
       return NextResponse.json({ error: 'Diskon tidak boleh melebihi subtotal PO.' }, { status: 400 });
     }
@@ -498,57 +671,185 @@ export async function POST(req: NextRequest) {
     const preparedBy = String(body.prepared_by || user.nama_karyawan).trim() || user.nama_karyawan;
 
     const poItemsJson = JSON.stringify(items.map((it, idx) => ({ line_no: idx + 1, ...it })));
-    const insertedPo = await sql`
-      WITH ins_po AS (
-        INSERT INTO purchase_orders (
-          po_no, tax_type, po_date, delivery_date, vendor_name, vendor_address, vendor_contact,
-          delivery_to_name, delivery_to_address, currency, payment_term, notes,
-          subtotal, discount_amount, ppn_rate, ppn_amount, grand_total,
-          po_status, prepared_by, checked_by, approved_by, created_by, updated_by
-        ) VALUES (
-          ${poNo}, ${taxType}, ${poDate}::date, ${deliveryDate}::date, ${vendorName},
-          ${body.vendor_address ? String(body.vendor_address).trim() : null},
-          ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
-          ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
-          ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
-          ${currency}, ${body.payment_term ? String(body.payment_term).trim() : null},
-          ${finalPostNotes},
-          ${subtotal}::numeric, ${discountAmount}::numeric, ${ppnRate}::numeric, ${ppnAmount}::numeric, ${grandTotal}::numeric,
-          'ISSUED', ${preparedBy}, ${body.checked_by ? String(body.checked_by).trim() : null},
-          ${body.approved_by ? String(body.approved_by).trim() : null}, ${user.nama_karyawan}, ${user.nama_karyawan}
-        ) RETURNING *
-      ),
-      item_rows AS (
-        SELECT * FROM jsonb_to_recordset(${poItemsJson}::jsonb) AS x(
-          line_no int, id_monitoring bigint, pp_no text, item_id text, description text,
-          qty numeric, unit text, unit_price numeric, line_total numeric, equipment text
-        )
-      ),
-      ins_items AS (
-        INSERT INTO purchase_order_items (id_po, line_no, id_monitoring, pp_no, item_id, description, qty, unit, unit_price, line_total, equipment, is_active)
-        SELECT po.id_po, x.line_no, x.id_monitoring, x.pp_no, x.item_id, x.description, x.qty, x.unit, x.unit_price, x.line_total, x.equipment, TRUE
-        FROM ins_po po CROSS JOIN item_rows x RETURNING id_po_item
-      ),
-      upd_mon AS (
-        UPDATE purchase_orders_monitoring m SET
-          po_no = ${poNo}, supplier = ${vendorName}, po_date = ${poDate}::date,
-          eta_date = COALESCE(${deliveryDate}::date, m.eta_date), pic_purchasing = ${preparedBy},
-          qty_ordered = x.qty, qty_remaining = GREATEST(0, x.qty - COALESCE(m.qty_received, 0)),
-          current_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
-          last_procurement_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
-          version = m.version + 1, updated_at = NOW()
-        FROM item_rows x WHERE x.id_monitoring IS NOT NULL AND m.id_monitoring = x.id_monitoring
-        RETURNING m.id_monitoring
-      )
-      SELECT po.*, (SELECT COUNT(*)::int FROM ins_items) AS _n_items, (SELECT COUNT(*)::int FROM upd_mon) AS _n_mon FROM ins_po po
-    `;
-    const savedPo = insertedPo[0];
+    const prefix = taxType === 'NON-PPN' ? 'PO/NON-PPN/' : 'PO/PPN/';
+    const regexPattern = taxType === 'NON-PPN' ? '^PO/NON-PPN/([0-9]+)$' : '^PO/PPN/([0-9]+)$';
+    const poLockKey = `PO_GEN:${taxType}`;
+
+    let savedPo: Record<string, unknown> | null = null;
+    const maxAttempts = manualPoNo ? 1 : 3;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const insertedPo = await sql`
+          WITH tx_lock AS MATERIALIZED (
+            SELECT pg_advisory_xact_lock(hashtext(${poLockKey})) AS locked, 1 AS ok
+          ),
+          item_rows AS (
+            SELECT * FROM jsonb_to_recordset(${poItemsJson}::jsonb) AS x(
+              line_no int, id_monitoring bigint, pp_no text, item_id text, description text,
+              qty numeric, unit text, unit_price numeric, line_total numeric, equipment text
+            )
+          ),
+          locked_mon AS (
+            SELECT
+              m.id_monitoring,
+              m.po_no,
+              m.current_status,
+              COALESCE(m.qty_received, 0) AS qty_received
+            FROM purchase_orders_monitoring m
+            WHERE ${monIds.length}::int > 0
+              AND m.id_monitoring = ANY(${monIds}::bigint[])
+            FOR UPDATE OF m
+          ),
+          mon_guard AS (
+            SELECT
+              COUNT(*)::int AS found_cnt,
+              COUNT(*) FILTER (
+                WHERE NULLIF(NULLIF(TRIM(COALESCE(lm.po_no, '')), ''), '-') IS NULL
+                  AND lm.current_status IN ('Siap Dibuat PO', 'PO Diajukan Direksi')
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM purchase_order_items poi
+                    JOIN purchase_orders ep ON ep.id_po = poi.id_po
+                    WHERE poi.id_monitoring = lm.id_monitoring
+                      AND poi.is_active = TRUE
+                      AND ep.po_status IN ('ISSUED', 'REJECTED')
+                  )
+              )::int AS eligible_cnt,
+              COUNT(*) FILTER (
+                WHERE EXISTS (
+                  SELECT 1 FROM item_rows ir
+                  WHERE ir.id_monitoring = lm.id_monitoring
+                    AND ir.qty < lm.qty_received
+                )
+              )::int AS qty_invalid_cnt
+            FROM locked_mon lm
+          ),
+          resolved_po_no AS (
+            SELECT
+              tl.ok,
+              CASE
+                WHEN ${manualPoNo}::text IS NOT NULL THEN ${manualPoNo}::text
+                ELSE ${prefix} || LPAD((
+                  COALESCE((
+                    SELECT MAX((regexp_match(UPPER(TRIM(all_po.po_no)), ${regexPattern}))[1]::int)
+                    FROM (
+                      SELECT po_no FROM purchase_orders WHERE po_no IS NOT NULL
+                      UNION ALL
+                      SELECT po_no FROM purchase_orders_monitoring WHERE po_no IS NOT NULL
+                    ) all_po
+                    WHERE UPPER(TRIM(all_po.po_no)) ~ ${regexPattern}
+                      AND tl.ok = 1
+                  ), 0) + 1
+                )::text, 4, '0')
+              END AS po_no
+            FROM tx_lock tl
+          ),
+          dup_po AS (
+            SELECT 1 AS exists_flag
+            FROM purchase_orders ep
+            JOIN resolved_po_no rpn ON UPPER(TRIM(ep.po_no)) = UPPER(TRIM(rpn.po_no))
+            LIMIT 1
+          ),
+          ins_po AS (
+            INSERT INTO purchase_orders (
+              po_no, tax_type, po_date, delivery_date, vendor_name, vendor_address, vendor_contact,
+              delivery_to_name, delivery_to_address, currency, payment_term, notes,
+              subtotal, discount_amount, ppn_rate, ppn_amount, grand_total,
+              po_status, prepared_by, checked_by, approved_by, created_by, updated_by
+            )
+            SELECT
+              rpn.po_no, ${taxType}, ${poDate}::date, ${deliveryDate}::date, ${vendorName},
+              ${body.vendor_address ? String(body.vendor_address).trim() : null},
+              ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
+              ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
+              ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
+              ${currency}, ${body.payment_term ? String(body.payment_term).trim() : null},
+              ${finalPostNotes},
+              ${subtotal}::numeric, ${discountAmount}::numeric, ${ppnRate}::numeric, ${ppnAmount}::numeric, ${grandTotal}::numeric,
+              'ISSUED', ${preparedBy}, ${sigRes.checkedBy}, ${sigRes.approvedBy}, ${user.nama_karyawan}, ${user.nama_karyawan}
+            FROM resolved_po_no rpn, mon_guard mg
+            WHERE mg.found_cnt = ${monIds.length}::int
+              AND mg.eligible_cnt = ${monIds.length}::int
+              AND mg.qty_invalid_cnt = 0
+              AND NOT EXISTS (SELECT 1 FROM dup_po)
+            RETURNING *
+          ),
+          ins_items AS (
+            INSERT INTO purchase_order_items (id_po, line_no, id_monitoring, pp_no, item_id, description, qty, unit, unit_price, line_total, equipment, is_active)
+            SELECT po.id_po, x.line_no, x.id_monitoring, x.pp_no, x.item_id, x.description, x.qty, x.unit, x.unit_price, x.line_total, x.equipment, TRUE
+            FROM ins_po po CROSS JOIN item_rows x RETURNING id_po_item
+          ),
+          upd_mon AS (
+            UPDATE purchase_orders_monitoring m SET
+              po_no = po.po_no, supplier = ${vendorName}, po_date = ${poDate}::date,
+              eta_date = COALESCE(${deliveryDate}::date, m.eta_date), pic_purchasing = ${preparedBy},
+              qty_ordered = x.qty, qty_remaining = GREATEST(0, x.qty - COALESCE(m.qty_received, 0)),
+              current_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
+              last_procurement_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
+              version = m.version + 1, updated_at = NOW()
+            FROM ins_po po
+            JOIN item_rows x ON x.id_monitoring IS NOT NULL
+            WHERE m.id_monitoring = x.id_monitoring
+              AND NULLIF(NULLIF(TRIM(COALESCE(m.po_no, '')), ''), '-') IS NULL
+              AND m.current_status IN ('Siap Dibuat PO', 'PO Diajukan Direksi')
+            RETURNING m.id_monitoring
+          )
+          SELECT
+            po.*,
+            (SELECT COUNT(*)::int FROM ins_items) AS _n_items,
+            (SELECT COUNT(*)::int FROM upd_mon) AS _n_mon
+          FROM ins_po po
+        `;
+
+        if (insertedPo[0]) {
+          savedPo = insertedPo[0] as Record<string, unknown>;
+          break;
+        }
+
+        if (manualPoNo) {
+          const dupRecheck = await sql`
+            SELECT id_po FROM purchase_orders WHERE UPPER(TRIM(po_no)) = UPPER(TRIM(${manualPoNo})) LIMIT 1
+          `;
+          if (dupRecheck[0]) {
+            return NextResponse.json(
+              { error: `Nomor PO "${manualPoNo}" sudah digunakan. Silakan ubah atau generate ulang nomor PO.` },
+              { status: 409 }
+            );
+          }
+        }
+        return NextResponse.json(
+          { error: 'Sebagian item Proses Purchasing sudah memiliki PO atau statusnya berubah secara bersamaan. Muat ulang daftar item lalu coba lagi.' },
+          { status: 409 }
+        );
+      } catch (insErr: unknown) {
+        if (isUniquePoNoError(insErr)) {
+          if (manualPoNo) {
+            return NextResponse.json(
+              { error: `Nomor PO "${manualPoNo}" sudah digunakan. Silakan ubah atau generate ulang nomor PO.` },
+              { status: 409 }
+            );
+          }
+          if (attempt < maxAttempts - 1) continue;
+          return NextResponse.json(
+            { error: 'Gagal menghasilkan nomor PO unik karena transaksi bersamaan. Silakan coba lagi.' },
+            { status: 409 }
+          );
+        }
+        throw insErr;
+      }
+    }
+
+    if (!savedPo) {
+      return NextResponse.json({ error: 'Gagal menerbitkan Purchase Order.' }, { status: 500 });
+    }
+    const savedPoNo = String(savedPo.po_no || manualPoNo || '');
 
     return NextResponse.json(
       {
         success: true,
         po: savedPo,
-        message: `Purchase Order ${poNo} (${items.length} item) berhasil diterbitkan. Status item pada Proses Purchasing otomatis menjadi Sudah PO.`,
+        message: `Purchase Order ${savedPoNo} (${items.length} item) berhasil diterbitkan. Status item pada Proses Purchasing otomatis menjadi Sudah PO.`,
       },
       { status: 201 }
     );
@@ -586,6 +887,23 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Dokumen Purchase Order tidak ditemukan.' }, { status: 404 });
     }
 
+    const hasExpectedVersion =
+      body.version !== undefined && body.version !== null && String(body.version).trim() !== '';
+    const expectedVersion = hasExpectedVersion ? Number(body.version) : null;
+    if (hasExpectedVersion && (!Number.isInteger(expectedVersion) || (expectedVersion ?? 0) < 1)) {
+      return NextResponse.json({ error: 'Nomor versi PO tidak valid.' }, { status: 400 });
+    }
+    if (expectedVersion !== null && Number(curPo.version) !== expectedVersion) {
+      return NextResponse.json(
+        {
+          error: `Dokumen PO ${curPo.po_no} telah diubah oleh pengguna lain (versi terbaru: v${curPo.version}). Muat ulang halaman sebelum menyimpan.`,
+          conflict: true,
+          latestVersion: Number(curPo.version),
+        },
+        { status: 409 }
+      );
+    }
+
     const curItems = await sql`
       SELECT
         pi.id_po_item, pi.id_monitoring, pi.item_id, pi.pp_no,
@@ -617,22 +935,90 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const monIds = curItems.map((it) => (it.id_monitoring ? Number(it.id_monitoring) : null)).filter((id): id is number => id !== null);
-      const [upd] = await sql.transaction((txn) => [
-        txn`UPDATE purchase_orders SET po_status = 'REJECTED', rejection_reason = ${reason}, rejected_by = ${user.nama_karyawan}, rejected_at = NOW(), version = version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW() WHERE id_po = ${idPo}::bigint RETURNING *`,
-        ...(monIds.length > 0 ? [txn`
-          UPDATE purchase_orders_monitoring m SET
+      const [rejectRes] = await sql`
+        WITH locked_po AS (
+          SELECT id_po
+          FROM purchase_orders
+          WHERE id_po = ${idPo}::bigint
+            AND (${expectedVersion}::int IS NULL OR version = ${expectedVersion}::int)
+          FOR UPDATE
+        ),
+        locked_mon AS (
+          SELECT m.id_monitoring, COALESCE(m.qty_received, 0) AS qty_received
+          FROM purchase_orders_monitoring m
+          WHERE m.id_monitoring IN (
+            SELECT pi.id_monitoring
+            FROM purchase_order_items pi
+            WHERE pi.id_po = ${idPo}::bigint
+              AND pi.id_monitoring IS NOT NULL
+          )
+          FOR UPDATE OF m
+        ),
+        guard AS (
+          SELECT
+            (SELECT COUNT(*)::int FROM locked_po) AS po_ok,
+            (SELECT COUNT(*)::int FROM locked_mon WHERE qty_received > 0) AS received_cnt
+        ),
+        upd_po AS (
+          UPDATE purchase_orders po
+          SET
+            po_status = 'REJECTED',
+            rejection_reason = ${reason},
+            rejected_by = ${user.nama_karyawan},
+            rejected_at = NOW(),
+            version = po.version + 1,
+            updated_by = ${user.nama_karyawan},
+            updated_at = NOW()
+          FROM guard g
+          WHERE po.id_po = ${idPo}::bigint
+            AND g.po_ok = 1
+            AND g.received_cnt = 0
+          RETURNING po.*
+        ),
+        upd_mon AS (
+          UPDATE purchase_orders_monitoring m
+          SET
             po_no = NULL,
             qty_ordered = COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered),
             qty_remaining = GREATEST(0, COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered) - COALESCE(m.qty_received, 0)),
-            current_status = 'Siap Dibuat PO', last_procurement_status = 'Siap Dibuat PO', version = m.version + 1, updated_at = NOW()
-          WHERE m.id_monitoring = ANY(${monIds}::bigint[]) AND COALESCE(m.qty_received, 0) = 0
-        `] : []),
-      ]);
+            current_status = 'Siap Dibuat PO',
+            last_procurement_status = 'Siap Dibuat PO',
+            version = m.version + 1,
+            updated_at = NOW()
+          FROM guard g
+          WHERE m.id_monitoring IN (SELECT id_monitoring FROM locked_mon)
+            AND g.po_ok = 1
+            AND g.received_cnt = 0
+            AND COALESCE(m.qty_received, 0) = 0
+          RETURNING m.id_monitoring
+        )
+        SELECT
+          g.po_ok,
+          g.received_cnt,
+          (SELECT row_to_json(upd_po.*) FROM upd_po LIMIT 1) AS po,
+          (SELECT COUNT(*)::int FROM upd_mon) AS updated_mon_count
+        FROM guard g
+      `;
+
+      if (!rejectRes || Number(rejectRes.po_ok ?? 0) === 0) {
+        return NextResponse.json(
+          {
+            error: `Dokumen PO ${curPo.po_no} baru saja diubah oleh pengguna lain. Muat ulang halaman lalu coba lagi.`,
+            conflict: true,
+          },
+          { status: 409 }
+        );
+      }
+      if (Number(rejectRes.received_cnt ?? 0) > 0) {
+        return NextResponse.json(
+          { error: 'PO tidak dapat di-reject karena salah satu item baru saja menerima barang di Gudang.' },
+          { status: 409 }
+        );
+      }
 
       return NextResponse.json({
         success: true,
-        po: upd[0],
+        po: rejectRes.po,
         message: `PO ${curPo.po_no} dikembalikan ke Purchasing untuk revisi.`,
       });
     }
@@ -649,23 +1035,99 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const monIds = curItems.map((it) => (it.id_monitoring ? Number(it.id_monitoring) : null)).filter((id): id is number => id !== null);
-      const [upd] = await sql.transaction((txn) => [
-        txn`UPDATE purchase_orders SET po_status = 'CANCELLED', version = version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW() WHERE id_po = ${idPo}::bigint RETURNING *`,
-        txn`UPDATE purchase_order_items SET is_active = FALSE WHERE id_po = ${idPo}::bigint`,
-        ...(monIds.length > 0 ? [txn`
-          UPDATE purchase_orders_monitoring m SET
-            po_no = NULL, po_date = NULL, eta_date = NULL,
+      const [cancelRes] = await sql`
+        WITH locked_po AS (
+          SELECT id_po
+          FROM purchase_orders
+          WHERE id_po = ${idPo}::bigint
+            AND (${expectedVersion}::int IS NULL OR version = ${expectedVersion}::int)
+          FOR UPDATE
+        ),
+        locked_mon AS (
+          SELECT m.id_monitoring, COALESCE(m.qty_received, 0) AS qty_received
+          FROM purchase_orders_monitoring m
+          WHERE m.id_monitoring IN (
+            SELECT pi.id_monitoring
+            FROM purchase_order_items pi
+            WHERE pi.id_po = ${idPo}::bigint
+              AND pi.id_monitoring IS NOT NULL
+          )
+          FOR UPDATE OF m
+        ),
+        guard AS (
+          SELECT
+            (SELECT COUNT(*)::int FROM locked_po) AS po_ok,
+            (SELECT COUNT(*)::int FROM locked_mon WHERE qty_received > 0) AS received_cnt
+        ),
+        upd_po AS (
+          UPDATE purchase_orders po
+          SET
+            po_status = 'CANCELLED',
+            version = po.version + 1,
+            updated_by = ${user.nama_karyawan},
+            updated_at = NOW()
+          FROM guard g
+          WHERE po.id_po = ${idPo}::bigint
+            AND g.po_ok = 1
+            AND g.received_cnt = 0
+          RETURNING po.*
+        ),
+        upd_items AS (
+          UPDATE purchase_order_items pi
+          SET is_active = FALSE
+          FROM guard g
+          WHERE pi.id_po = ${idPo}::bigint
+            AND g.po_ok = 1
+            AND g.received_cnt = 0
+          RETURNING pi.id_po_item
+        ),
+        upd_mon AS (
+          UPDATE purchase_orders_monitoring m
+          SET
+            po_no = NULL,
+            po_date = NULL,
+            eta_date = NULL,
             qty_ordered = COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered),
             qty_remaining = GREATEST(0, COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered) - COALESCE(m.qty_received, 0)),
-            current_status = 'Siap Dibuat PO', last_procurement_status = 'Siap Dibuat PO', version = m.version + 1, updated_at = NOW()
-          WHERE m.id_monitoring = ANY(${monIds}::bigint[]) AND COALESCE(m.qty_received, 0) = 0
-        `] : []),
-      ]);
+            current_status = 'Siap Dibuat PO',
+            last_procurement_status = 'Siap Dibuat PO',
+            version = m.version + 1,
+            updated_at = NOW()
+          FROM guard g
+          WHERE m.id_monitoring IN (SELECT id_monitoring FROM locked_mon)
+            AND g.po_ok = 1
+            AND g.received_cnt = 0
+            AND COALESCE(m.qty_received, 0) = 0
+          RETURNING m.id_monitoring
+        )
+        SELECT
+          g.po_ok,
+          g.received_cnt,
+          (SELECT row_to_json(upd_po.*) FROM upd_po LIMIT 1) AS po,
+          (SELECT COUNT(*)::int FROM upd_items) AS updated_items_count,
+          (SELECT COUNT(*)::int FROM upd_mon) AS updated_mon_count
+        FROM guard g
+      `;
+
+      if (!cancelRes || Number(cancelRes.po_ok ?? 0) === 0) {
+        return NextResponse.json(
+          {
+            error: `Dokumen PO ${curPo.po_no} baru saja diubah oleh pengguna lain. Muat ulang halaman lalu coba lagi.`,
+            conflict: true,
+          },
+          { status: 409 }
+        );
+      }
+      if (Number(cancelRes.received_cnt ?? 0) > 0) {
+        return NextResponse.json(
+          { error: 'PO tidak dapat dibatalkan karena salah satu item baru saja menerima barang di Gudang.' },
+          { status: 409 }
+        );
+      }
 
       return NextResponse.json({
         success: true,
-        po: upd[0],
+        po: cancelRes.po,
         message: `PO ${curPo.po_no} dibatalkan dan seluruh item dikembalikan ke antrean Belum PO.`,
       });
     }
@@ -739,7 +1201,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     const subtotal = roundMoney(items.reduce((acc, it) => acc + it.line_total, 0));
-    const discountAmount = Math.max(0, roundMoney(Number(body.discount_amount ?? 0) || 0));
+    const discountAmount = parseDiscountAmount(body.discount_amount);
+    if (discountAmount === null) {
+      return NextResponse.json({ error: 'Diskon harus berupa angka valid >= 0.' }, { status: 400 });
+    }
     if (discountAmount > subtotal) {
       return NextResponse.json({ error: 'Diskon tidak boleh melebihi subtotal PO.' }, { status: 400 });
     }
@@ -781,6 +1246,20 @@ export async function PATCH(req: NextRequest) {
     const preparedBy = String(body.prepared_by || curPo.prepared_by || user.nama_karyawan).trim();
 
     const activeMonIds = [...nextMonSet];
+    const sigRes = await resolvePoSignatories({
+      userRole: user.role_akses,
+      isSystemAdmin: user.is_system_admin,
+      monIds: activeMonIds,
+      reqCheckedBy: body.checked_by ? String(body.checked_by).trim() || null : null,
+      reqApprovedBy: body.approved_by ? String(body.approved_by).trim() || null : null,
+      existingCheckedBy: curPo.checked_by ? String(curPo.checked_by) : null,
+      existingApprovedBy: curPo.approved_by ? String(curPo.approved_by) : null,
+      isEdit: true,
+    });
+    if (!sigRes.ok) {
+      return NextResponse.json({ error: sigRes.error }, { status: sigRes.status });
+    }
+
     if (activeMonIds.length > 0) {
       const mq = await sql`SELECT id_monitoring, COALESCE(qty_received, 0)::float8 AS qty_received FROM purchase_orders_monitoring WHERE id_monitoring = ANY(${activeMonIds}::bigint[])`;
       const recMap = new Map(mq.map((r) => [Number(r.id_monitoring), Number(r.qty_received ?? 0)]));
@@ -791,32 +1270,103 @@ export async function PATCH(req: NextRequest) {
       }
     }
     const removedMonIds = [...prevMonSet].filter((id) => !nextMonSet.has(id));
+    const allLockedMonIds = Array.from(new Set([...activeMonIds, ...removedMonIds]));
     const editItemsJson = JSON.stringify(items.map((it, idx) => ({ line_no: idx + 1, ...it })));
     const monSyncJson = JSON.stringify(items.filter((it) => it.id_monitoring !== null).map((it) => ({ id_monitoring: it.id_monitoring, qty: it.qty })));
-    const [updatedPo] = await sql.transaction((txn) => [
-      txn`UPDATE purchase_orders SET
-        po_no = ${poNo}, tax_type = ${taxType}, po_date = ${poDate}::date, delivery_date = ${deliveryDate}::date,
-        vendor_name = ${vendorName}, vendor_address = ${body.vendor_address ? String(body.vendor_address).trim() : null},
-        vendor_contact = ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
-        delivery_to_name = ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
-        delivery_to_address = ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
-        currency = ${currency}, payment_term = ${body.payment_term ? String(body.payment_term).trim() : null},
-        notes = ${finalPatchNotes},
-        subtotal = ${subtotal}::numeric, discount_amount = ${discountAmount}::numeric, ppn_rate = ${ppnRate}::numeric,
-        ppn_amount = ${ppnAmount}::numeric, grand_total = ${grandTotal}::numeric, po_status = 'ISSUED', rejection_reason = NULL,
-        prepared_by = ${preparedBy}, checked_by = ${body.checked_by ? String(body.checked_by).trim() : null},
-        approved_by = ${body.approved_by ? String(body.approved_by).trim() : null},
-        version = version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW()
-        WHERE id_po = ${idPo}::bigint RETURNING *`,
+
+    const txResults = await sql.transaction((txn) => [
+      txn`SELECT set_config('app.po_edit_ok', '0', true)`,
+      txn`
+        WITH locked_po AS (
+          SELECT id_po
+          FROM purchase_orders
+          WHERE id_po = ${idPo}::bigint
+            AND po_status <> 'CANCELLED'
+            AND (${expectedVersion}::int IS NULL OR version = ${expectedVersion}::int)
+          FOR UPDATE
+        ),
+        locked_mon AS (
+          SELECT m.id_monitoring, m.po_no, m.current_status, COALESCE(m.qty_received, 0) AS qty_received
+          FROM purchase_orders_monitoring m
+          WHERE ${allLockedMonIds.length}::int > 0
+            AND m.id_monitoring = ANY(${allLockedMonIds}::bigint[])
+          FOR UPDATE OF m
+        ),
+        mon_sync AS (
+          SELECT * FROM jsonb_to_recordset(${monSyncJson}::jsonb) AS x(id_monitoring bigint, qty numeric)
+        ),
+        guard AS (
+          SELECT
+            (SELECT COUNT(*)::int FROM locked_po) AS po_ok,
+            (
+              SELECT COUNT(*)::int FROM locked_mon lm
+              WHERE ${removedMonIds.length}::int > 0
+                AND lm.id_monitoring = ANY(${removedMonIds}::bigint[])
+                AND lm.qty_received > 0
+            ) AS removed_recv_cnt,
+            (
+              SELECT COUNT(*)::int FROM locked_mon lm
+              WHERE ${addedMonIds.length}::int > 0
+                AND lm.id_monitoring = ANY(${addedMonIds}::bigint[])
+                AND (
+                  NULLIF(NULLIF(TRIM(COALESCE(lm.po_no, '')), ''), '-') IS NOT NULL
+                  OR lm.current_status NOT IN ('Siap Dibuat PO', 'PO Diajukan Direksi')
+                )
+            ) AS added_taken_cnt,
+            (
+              SELECT COUNT(*)::int FROM mon_sync ms
+              JOIN locked_mon lm ON lm.id_monitoring = ms.id_monitoring
+              WHERE ms.qty < lm.qty_received
+            ) AS qty_below_recv_cnt
+        ),
+        upd_po AS (
+          UPDATE purchase_orders po SET
+            po_no = ${poNo}, tax_type = ${taxType}, po_date = ${poDate}::date, delivery_date = ${deliveryDate}::date,
+            vendor_name = ${vendorName}, vendor_address = ${body.vendor_address ? String(body.vendor_address).trim() : null},
+            vendor_contact = ${body.vendor_contact ? String(body.vendor_contact).trim() : null},
+            delivery_to_name = ${String(body.delivery_to_name || DEFAULT_DELIVERY_NAME).trim()},
+            delivery_to_address = ${String(body.delivery_to_address || DEFAULT_DELIVERY_ADDR).trim()},
+            currency = ${currency}, payment_term = ${body.payment_term ? String(body.payment_term).trim() : null},
+            notes = ${finalPatchNotes},
+            subtotal = ${subtotal}::numeric, discount_amount = ${discountAmount}::numeric, ppn_rate = ${ppnRate}::numeric,
+            ppn_amount = ${ppnAmount}::numeric, grand_total = ${grandTotal}::numeric, po_status = 'ISSUED', rejection_reason = NULL,
+            prepared_by = ${preparedBy}, checked_by = ${sigRes.checkedBy}, approved_by = ${sigRes.approvedBy},
+            version = po.version + 1, updated_by = ${user.nama_karyawan}, updated_at = NOW()
+          FROM guard g
+          WHERE po.id_po = ${idPo}::bigint
+            AND g.po_ok = 1
+            AND g.removed_recv_cnt = 0
+            AND g.added_taken_cnt = 0
+            AND g.qty_below_recv_cnt = 0
+          RETURNING po.*
+        ),
+        flag AS (
+          SELECT set_config('app.po_edit_ok', CASE WHEN EXISTS (SELECT 1 FROM upd_po) THEN '1' ELSE '0' END, true) AS ok
+        )
+        SELECT
+          g.po_ok,
+          g.removed_recv_cnt,
+          g.added_taken_cnt,
+          g.qty_below_recv_cnt,
+          f.ok AS edit_ok,
+          (SELECT row_to_json(upd_po.*) FROM upd_po LIMIT 1) AS po
+        FROM guard g, flag f
+      `,
       ...(removedMonIds.length > 0 ? [txn`
         UPDATE purchase_orders_monitoring m SET
           po_no = NULL, po_date = NULL, eta_date = NULL,
           qty_ordered = COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered),
           qty_remaining = GREATEST(0, COALESCE((SELECT pr.qty FROM purchase_requests pr WHERE pr.id_pp = m.pp_id), m.qty_ordered) - COALESCE(m.qty_received, 0)),
           current_status = 'Siap Dibuat PO', last_procurement_status = 'Siap Dibuat PO', version = m.version + 1, updated_at = NOW()
-        WHERE m.id_monitoring = ANY(${removedMonIds}::bigint[]) AND COALESCE(m.qty_received, 0) = 0
+        WHERE current_setting('app.po_edit_ok', true) = '1'
+          AND m.id_monitoring = ANY(${removedMonIds}::bigint[])
+          AND COALESCE(m.qty_received, 0) = 0
       `] : []),
-      txn`DELETE FROM purchase_order_items WHERE id_po = ${idPo}::bigint`,
+      txn`
+        DELETE FROM purchase_order_items
+        WHERE current_setting('app.po_edit_ok', true) = '1'
+          AND id_po = ${idPo}::bigint
+      `,
       txn`
         INSERT INTO purchase_order_items (id_po, line_no, id_monitoring, pp_no, item_id, description, qty, unit, unit_price, line_total, equipment, is_active)
         SELECT ${idPo}::bigint, x.line_no, x.id_monitoring, x.pp_no, x.item_id, x.description, x.qty, x.unit, x.unit_price, x.line_total, x.equipment, TRUE
@@ -824,6 +1374,7 @@ export async function PATCH(req: NextRequest) {
           line_no int, id_monitoring bigint, pp_no text, item_id text, description text,
           qty numeric, unit text, unit_price numeric, line_total numeric, equipment text
         )
+        WHERE current_setting('app.po_edit_ok', true) = '1'
       `,
       ...(activeMonIds.length > 0 ? [txn`
         UPDATE purchase_orders_monitoring m SET
@@ -834,13 +1385,50 @@ export async function PATCH(req: NextRequest) {
           last_procurement_status = CASE WHEN COALESCE(m.qty_received, 0) >= x.qty AND x.qty > 0 THEN 'Delivered' WHEN COALESCE(m.qty_received, 0) > 0 THEN 'Partial Received' ELSE 'In Order' END,
           version = m.version + 1, updated_at = NOW()
         FROM jsonb_to_recordset(${monSyncJson}::jsonb) AS x(id_monitoring bigint, qty numeric)
-        WHERE m.id_monitoring = x.id_monitoring
+        WHERE current_setting('app.po_edit_ok', true) = '1'
+          AND m.id_monitoring = x.id_monitoring
       `] : []),
     ]);
 
+    const editOutcome = (txResults[1] as Array<Record<string, unknown>>)?.[0];
+    if (!editOutcome || editOutcome.edit_ok !== '1') {
+      if (Number(editOutcome?.po_ok ?? 0) === 0) {
+        return NextResponse.json(
+          {
+            error: `Dokumen PO ${curPo.po_no} telah diubah oleh pengguna lain. Muat ulang halaman sebelum menyimpan.`,
+            conflict: true,
+          },
+          { status: 409 }
+        );
+      }
+      if (Number(editOutcome?.removed_recv_cnt ?? 0) > 0) {
+        return NextResponse.json(
+          { error: 'Item yang ingin dihapus baru saja memiliki penerimaan barang di Gudang.' },
+          { status: 409 }
+        );
+      }
+      if (Number(editOutcome?.added_taken_cnt ?? 0) > 0) {
+        return NextResponse.json(
+          { error: 'Sebagian item baru sudah digunakan oleh PO lain secara bersamaan.' },
+          { status: 409 }
+        );
+      }
+      if (Number(editOutcome?.qty_below_recv_cnt ?? 0) > 0) {
+        return NextResponse.json(
+          { error: 'Qty PO lebih kecil dari jumlah barang yang sudah diterima di Gudang.' },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ error: 'Gagal memperbarui Purchase Order.' }, { status: 409 });
+    }
+
+    if (allLockedMonIds.length > 0) {
+      await syncSpkPartStatusForMonitoringIds(allLockedMonIds);
+    }
+
     return NextResponse.json({
       success: true,
-      po: updatedPo[0],
+      po: editOutcome.po,
       message: `Revisi PO ${poNo} berhasil disimpan dan diterbitkan ulang (Sudah PO).`,
     });
   } catch (error: unknown) {

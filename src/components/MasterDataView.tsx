@@ -4,7 +4,7 @@ import { buildEquipmentPublicQrUrl, buildInternalQrPayload } from '@/lib/qrParse
 import { fetchMasterCached, invalidateMasterCache, useDebouncedValue } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 const DynamicModuleLoader = () => (
   <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-xs font-semibold text-slate-500 shadow-sm">
@@ -158,6 +158,9 @@ export default function MasterDataView({
     batas_warning: string;
     batas_max: string;
   } | null>(null);
+  const [tplLoadingMeta, setTplLoadingMeta] = useState(false);
+  const tplMetaSeqRef = useRef(0);
+  const tplTouchedMetaRef = useRef<Set<string>>(new Set());
   const [pointsModal, setPointsModal] = useState<{ kode_task: string; equipmentLabel: string } | null>(null);
 
   useEffect(() => {
@@ -397,7 +400,7 @@ export default function MasterDataView({
 
   async function handleSaveTemplate(e: React.FormEvent) {
     e.preventDefault();
-    if (!tplModal) return;
+    if (!tplModal || tplLoadingMeta) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -416,6 +419,8 @@ export default function MasterDataView({
         setNotice({ type: 'err', text: d.error || 'Gagal menyimpan Template PM.' });
         return;
       }
+      tplMetaSeqRef.current += 1;
+      setTplLoadingMeta(false);
       setTplModal(null);
       setNotice({ type: 'ok', text: d.message || 'Template PM tersimpan.' });
       setTplReloadKey((k) => k + 1);
@@ -794,7 +799,10 @@ export default function MasterDataView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      tplMetaSeqRef.current += 1;
+                      tplTouchedMetaRef.current = new Set();
+                      setTplLoadingMeta(false);
                       setTplModal({
                         mode: 'ADD',
                         kode_task: '',
@@ -815,8 +823,8 @@ export default function MasterDataView({
                         batas_min: '',
                         batas_warning: '',
                         batas_max: '',
-                      })
-                    }
+                      });
+                    }}
                     className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white hover:bg-sky-700"
                   >
                     + Tambah Template PM
@@ -893,6 +901,9 @@ export default function MasterDataView({
                         <button
                           type="button"
                           onClick={() => {
+                            const reqSeq = ++tplMetaSeqRef.current;
+                            tplTouchedMetaRef.current = new Set();
+                            setTplLoadingMeta(true);
                             setTplModal({
                               mode: 'EDIT',
                               kode_task: t.kode_task,
@@ -915,24 +926,46 @@ export default function MasterDataView({
                               batas_warning: '',
                               batas_max: '',
                             });
-                            fetch(`/api/master/measurement-points?kode_task=${encodeURIComponent(t.kode_task)}`, { cache: "no-store" })
+                            fetch(`/api/master/measurement-points?kode_task=${encodeURIComponent(t.kode_task)}`, { cache: 'no-store' })
                               .then((r) => (r.ok ? r.json() : null))
                               .then((d) => {
-                                if (!d?.task) return;
+                                if (tplMetaSeqRef.current !== reqSeq || !d?.task) return;
+                                const touched = tplTouchedMetaRef.current;
                                 setTplModal((prev) =>
                                   prev && prev.kode_task === t.kode_task
                                     ? {
                                         ...prev,
-                                        kondisi_mesin: d.task.kondisi_mesin || '',
-                                        aturan_eval: d.task.aturan_eval || 'MAX_ONLY',
-                                        batas_min: d.task.batas_min != null ? String(d.task.batas_min) : '',
-                                        batas_warning: d.task.batas_warning != null ? String(d.task.batas_warning) : '',
-                                        batas_max: d.task.batas_max != null ? String(d.task.batas_max) : '',
+                                        kondisi_mesin: touched.has('kondisi_mesin')
+                                          ? prev.kondisi_mesin
+                                          : d.task.kondisi_mesin || '',
+                                        aturan_eval: touched.has('aturan_eval')
+                                          ? prev.aturan_eval
+                                          : d.task.aturan_eval || 'MAX_ONLY',
+                                        batas_min: touched.has('batas_min')
+                                          ? prev.batas_min
+                                          : d.task.batas_min != null
+                                            ? String(d.task.batas_min)
+                                            : '',
+                                        batas_warning: touched.has('batas_warning')
+                                          ? prev.batas_warning
+                                          : d.task.batas_warning != null
+                                            ? String(d.task.batas_warning)
+                                            : '',
+                                        batas_max: touched.has('batas_max')
+                                          ? prev.batas_max
+                                          : d.task.batas_max != null
+                                            ? String(d.task.batas_max)
+                                            : '',
                                       }
                                     : prev
                                 );
                               })
-                              .catch(() => {});
+                              .catch(() => {})
+                              .finally(() => {
+                                if (tplMetaSeqRef.current === reqSeq) {
+                                  setTplLoadingMeta(false);
+                                }
+                              });
                           }}
                           className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-100"
                         >
@@ -976,7 +1009,7 @@ export default function MasterDataView({
       {subTab === 'SPAREPART_CAT' && (
         <MasterPartCategoryManager
           canEdit={isSysAdmin && (canEditPartCategories || isSysAdmin)}
-          canAddSub={isSysAdmin && (canAddPartSubCategories || isSysAdmin)}
+          canAddSub={isSysAdmin || canAddPartSubCategories}
           canExport={isSysAdmin}
         />
       )}
@@ -1211,7 +1244,11 @@ export default function MasterDataView({
       {tplModal && isSysAdmin && (
         <div
           onClick={(e) => {
-            if (e.target === e.currentTarget && !busy) setTplModal(null);
+            if (e.target === e.currentTarget && !busy) {
+              tplMetaSeqRef.current += 1;
+              setTplLoadingMeta(false);
+              setTplModal(null);
+            }
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3"
         >
@@ -1275,7 +1312,10 @@ export default function MasterDataView({
                 <input
                   list="suqma-kondisi-presets"
                   value={tplModal.kondisi_mesin}
-                  onChange={(e) => setTplModal({ ...tplModal, kondisi_mesin: e.target.value })}
+                  onChange={(e) => {
+                    tplTouchedMetaRef.current.add('kondisi_mesin');
+                    setTplModal({ ...tplModal, kondisi_mesin: e.target.value });
+                  }}
                   placeholder="Pilih atau ketik: Running / Standby / Shutdown (LOTO)"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
@@ -1385,7 +1425,10 @@ export default function MasterDataView({
                     <label className="block text-[11px] font-semibold text-slate-700">Aturan Evaluasi</label>
                     <select
                       value={tplModal.aturan_eval}
-                      onChange={(e) => setTplModal({ ...tplModal, aturan_eval: e.target.value })}
+                      onChange={(e) => {
+                        tplTouchedMetaRef.current.add('aturan_eval');
+                        setTplModal({ ...tplModal, aturan_eval: e.target.value });
+                      }}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                     >
                       <option value="MAX_ONLY">MAX_ONLY</option>
@@ -1400,7 +1443,10 @@ export default function MasterDataView({
                         type="text"
                         inputMode="decimal"
                         value={tplModal.batas_min}
-                        onChange={(e) => setTplModal({ ...tplModal, batas_min: e.target.value })}
+                        onChange={(e) => {
+                          tplTouchedMetaRef.current.add('batas_min');
+                          setTplModal({ ...tplModal, batas_min: e.target.value });
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
                       />
                     </div>
@@ -1410,7 +1456,10 @@ export default function MasterDataView({
                         type="text"
                         inputMode="decimal"
                         value={tplModal.batas_warning}
-                        onChange={(e) => setTplModal({ ...tplModal, batas_warning: e.target.value })}
+                        onChange={(e) => {
+                          tplTouchedMetaRef.current.add('batas_warning');
+                          setTplModal({ ...tplModal, batas_warning: e.target.value });
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
                       />
                     </div>
@@ -1420,7 +1469,10 @@ export default function MasterDataView({
                         type="text"
                         inputMode="decimal"
                         value={tplModal.batas_max}
-                        onChange={(e) => setTplModal({ ...tplModal, batas_max: e.target.value })}
+                        onChange={(e) => {
+                          tplTouchedMetaRef.current.add('batas_max');
+                          setTplModal({ ...tplModal, batas_max: e.target.value });
+                        }}
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums"
                       />
                     </div>
@@ -1444,17 +1496,21 @@ export default function MasterDataView({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setTplModal(null)}
+                onClick={() => {
+                  tplMetaSeqRef.current += 1;
+                  setTplLoadingMeta(false);
+                  setTplModal(null);
+                }}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || tplLoadingMeta}
                 className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
               >
-                {busy ? 'Menyimpan...' : 'Simpan Template PM'}
+                {tplLoadingMeta ? 'Memuat detail...' : busy ? 'Menyimpan...' : 'Simpan Template PM'}
               </button>
             </div>
           </form>

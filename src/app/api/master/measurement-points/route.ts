@@ -9,6 +9,18 @@ function parseOptionalNumber(val: unknown): number | null {
   return Number.isFinite(n) ? n : NaN;
 }
 
+function parsePositiveInt(val: unknown): number | null {
+  if (val === null || val === undefined || String(val).trim() === '') return null;
+  const n = Number(val);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function parseSortOrder(val: unknown): number {
+  if (val === null || val === undefined || String(val).trim() === '') return 50;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round(n) : 50;
+}
+
 async function requireSystemAdmin() {
   const user = await getSessionUser();
   if (!user) {
@@ -83,7 +95,11 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const kodeTask = String(body.kode_task || '').trim();
-    const rawKey = String(body.point_key || '').trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_');
+    const rawKey = String(body.point_key || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '');
     const pointLabel = String(body.point_label || '').trim();
     const groupLabel = body.group_label ? String(body.group_label).trim() : null;
     const unit = String(body.unit || '').trim();
@@ -96,9 +112,9 @@ export async function POST(req: NextRequest) {
     const batasWarn = isInfoOnly ? null : parseOptionalNumber(body.batas_warning);
     const batasMax = isInfoOnly ? null : parseOptionalNumber(body.batas_max);
 
-    if (!kodeTask || !rawKey || !pointLabel || !unit) {
+    if (!kodeTask || !rawKey || !/[A-Z0-9]/.test(rawKey) || !pointLabel || !unit) {
       return NextResponse.json(
-        { error: 'Kode Task, Key Titik, Label Titik, dan Satuan wajib diisi.' },
+        { error: 'Kode Task, Key Titik (minimal 1 huruf/angka), Label Titik, dan Satuan wajib diisi.' },
         { status: 400 }
       );
     }
@@ -106,10 +122,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Batas Min / Warning / Max harus berupa angka valid atau kosong.' }, { status: 400 });
     }
 
+    const taskCheck = await sql`
+      SELECT kode_task
+      FROM master_task_list
+      WHERE kode_task = ${kodeTask}
+      LIMIT 1
+    `;
+    if (!taskCheck[0]) {
+      return NextResponse.json(
+        { error: `Template PM "${kodeTask}" tidak ditemukan.` },
+        { status: 404 }
+      );
+    }
+
     const isPrimary = isInfoOnly ? false : Boolean(body.is_primary);
     const isRequired = body.is_required !== false;
     const allowNa = body.allow_na !== false;
-    const sortOrder = Number.isFinite(Number(body.sort_order)) ? Math.round(Number(body.sort_order)) : 50;
+    const sortOrder = parseSortOrder(body.sort_order);
 
     const inserted = await sql`
       INSERT INTO pm_measurement_points (
@@ -150,7 +179,7 @@ export async function PATCH(req: NextRequest) {
     if (auth.error) return auth.error;
 
     const body = await req.json();
-    const idPoint = Number(body.id_point);
+    const idPoint = parsePositiveInt(body.id_point);
     const pointLabel = String(body.point_label || '').trim();
     const groupLabel = body.group_label ? String(body.group_label).trim() : null;
     const unit = String(body.unit || '').trim();
@@ -164,7 +193,7 @@ export async function PATCH(req: NextRequest) {
     const batasMax = isInfoOnly ? null : parseOptionalNumber(body.batas_max);
 
     if (!idPoint || !pointLabel || !unit) {
-      return NextResponse.json({ error: 'ID Titik, Label Titik, dan Satuan wajib diisi.' }, { status: 400 });
+      return NextResponse.json({ error: 'ID Titik (bilangan bulat positif), Label Titik, dan Satuan wajib diisi.' }, { status: 400 });
     }
     if (Number.isNaN(batasMin) || Number.isNaN(batasWarn) || Number.isNaN(batasMax)) {
       return NextResponse.json({ error: 'Batas Min / Warning / Max harus berupa angka valid atau kosong.' }, { status: 400 });
@@ -173,7 +202,7 @@ export async function PATCH(req: NextRequest) {
     const isPrimary = isInfoOnly ? false : Boolean(body.is_primary);
     const isRequired = body.is_required !== false;
     const allowNa = body.allow_na !== false;
-    const sortOrder = Number.isFinite(Number(body.sort_order)) ? Math.round(Number(body.sort_order)) : 50;
+    const sortOrder = parseSortOrder(body.sort_order);
 
     const updated = await sql`
       UPDATE pm_measurement_points
@@ -213,9 +242,9 @@ export async function DELETE(req: NextRequest) {
     const auth = await requireSystemAdmin();
     if (auth.error) return auth.error;
 
-    const idPoint = Number(req.nextUrl.searchParams.get('id_point'));
+    const idPoint = parsePositiveInt(req.nextUrl.searchParams.get('id_point'));
     if (!idPoint) {
-      return NextResponse.json({ error: 'Parameter id_point wajib diisi.' }, { status: 400 });
+      return NextResponse.json({ error: 'Parameter id_point harus berupa bilangan bulat positif.' }, { status: 400 });
     }
 
     const deleted = await sql`

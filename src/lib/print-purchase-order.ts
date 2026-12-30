@@ -332,21 +332,28 @@ export function renderPurchaseOrder(po: PrintablePoHeader, items: PrintablePoIte
     </div>
 
     <footer class="sigs">
-      ${[
-        { role: 'Prepared By', name: po.prepared_by },
-        { role: 'Checked By', name: po.checked_by },
-        { role: 'Approved By', name: po.approved_by },
-        { role: 'Supplier', name: '' },
-      ]
-        .map((slot) => {
-          const sigUrl = slot.name ? findSignatureByName(signatureEntries, slot.name) : null;
-          return `<div class="sig-col">
+      ${(() => {
+        const poStatusUpper = String(po.po_status || '').trim().toUpperCase();
+        const allowDigitalSignatures = poStatusUpper !== 'REJECTED' && poStatusUpper !== 'CANCELLED';
+        return [
+          { role: 'Prepared By', name: po.prepared_by },
+          { role: 'Checked By', name: po.checked_by },
+          { role: 'Approved By', name: po.approved_by },
+          { role: 'Supplier', name: '' },
+        ]
+          .map((slot) => {
+            const sigUrl =
+              allowDigitalSignatures && slot.name
+                ? findSignatureByName(signatureEntries, slot.name)
+                : null;
+            return `<div class="sig-col">
             <div class="sig-box">${sigUrl ? `<img class="sig-img" src="${esc(sigUrl)}" alt="TTD ${esc(slot.name)}" />` : ''}</div>
             <div class="sig-line">${esc(slot.name || '')}</div>
             <div class="sig-role">${slot.role}</div>
           </div>`;
-        })
-        .join('')}
+          })
+          .join('');
+      })()}
     </footer>
 
     <div class="footer-contact">

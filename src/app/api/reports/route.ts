@@ -24,6 +24,16 @@ function getTodayWib(): string {
   }).format(new Date());
 }
 
+function parsePositivePage(raw: string | null, fallback = 1): number {
+  const n = Number(raw || fallback);
+  return Number.isFinite(n) ? Math.max(1, Math.floor(n)) : fallback;
+}
+
+function parsePageSize(raw: string | null, fallback = 25, min = 10, max = 100): number {
+  const n = Number(raw || fallback);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+}
+
 function isUtilityGroup(groupName: string): boolean {
   const g = groupName.trim().toUpperCase();
   return g === 'UTILITY & KELISTRIKAN' || g.includes('UTILITY') || g.includes('KELISTRIKAN');
@@ -146,7 +156,7 @@ export async function GET(req: NextRequest) {
           WHERE stop_at IS NOT NULL
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
             AND (
-              ready_at IS NULL
+              (ready_at IS NULL AND UPPER(TRIM(status)) <> 'CLOSED')
               OR ready_at >= ${from30Iso}::timestamptz
               OR UPPER(TRIM(status)) <> 'CLOSED'
             )
@@ -322,7 +332,11 @@ export async function GET(req: NextRequest) {
         }
       }
       const overviewAvailEvents: Stop[] = safeAvailEventRows
-        .filter((r) => eligibleAvailSet.has(String(r.machine || '').trim().toUpperCase()))
+        .filter((r) => {
+          if (!eligibleAvailSet.has(String(r.machine || '').trim().toUpperCase())) return false;
+          if (!r.ready_at && !r.active) return false;
+          return true;
+        })
         .map((r) => ({
           machine: String(r.machine || '').trim().toUpperCase(),
           ticket: String(r.no_spk),
@@ -475,8 +489,8 @@ export async function GET(req: NextRequest) {
       const toDate = parseDateParam(q.get('to'));
       const status = (q.get('status') || 'ALL').trim().toUpperCase();
       const scope = (q.get('scope') || 'ALL').trim().toUpperCase();
-      const page = Math.max(1, Number(q.get('page') || 1));
-      const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
+      const page = parsePositivePage(q.get('page'), 1);
+      const pageSize = parsePageSize(q.get('pageSize'), 25, 10, 100);
       const offset = (page - 1) * pageSize;
 
       const [summaryRows, tracking, intervals, rows] = await Promise.all([
@@ -509,13 +523,19 @@ export async function GET(req: NextRequest) {
         `,
         sql`SELECT started_at, CURRENT_TIMESTAMP AS as_of FROM availability_tracking WHERE singleton LIMIT 1`,
         sql`
-          SELECT upper(trim(s.equipment)) AS machine, s.stop_at, s.ready_at, s.no_spk
+          SELECT
+            upper(trim(s.equipment)) AS machine,
+            s.stop_at,
+            s.ready_at,
+            s.no_spk,
+            upper(trim(s.status)) <> 'CLOSED' AS active
           FROM spk_corrective s
           WHERE coalesce(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
             AND s.stop_at <= CURRENT_TIMESTAMP
+            AND (s.ready_at IS NOT NULL OR upper(trim(s.status)) <> 'CLOSED')
             AND (${status} = 'ALL' OR upper(trim(s.status)) = ${status})
             AND (${toDate}::date IS NULL OR s.stop_at < ((${toDate}::date + 1 + time '08:00') AT TIME ZONE 'Asia/Jakarta'))
-            AND (${fromDate}::date IS NULL OR s.ready_at IS NULL OR s.ready_at > ((${fromDate}::date + time '08:00') AT TIME ZONE 'Asia/Jakarta'))
+            AND (${fromDate}::date IS NULL OR (s.ready_at IS NULL AND upper(trim(s.status)) <> 'CLOSED') OR s.ready_at > ((${fromDate}::date + time '08:00') AT TIME ZONE 'Asia/Jakarta'))
             AND EXISTS (SELECT 1 FROM master_equipment_sub m
               WHERE upper(trim(m.equipment)) = upper(trim(s.equipment))
                 AND (${scope} = 'ALL' OR (${scope} = 'UTILITY') = (upper(coalesce(m.grup_equipment,'')) ~ '(UTILITY|KELISTRIKAN)')))
@@ -566,11 +586,12 @@ export async function GET(req: NextRequest) {
       const byMachine = new Map<string, Stop[]>();
       let completed = 0, completedMs = 0;
       for (const r of intervals) {
+        if (!r.ready_at && !r.active) continue;
         const start = new Date(r.stop_at).getTime();
         const end = r.ready_at ? new Date(r.ready_at).getTime() : null;
         if (Math.min(end ?? hi, hi) <= Math.max(lo, start)) continue;
         const group = byMachine.get(r.machine) ?? [];
-        group.push({ machine: r.machine, ticket: String(r.no_spk), start, end, active: false });
+        group.push({ machine: r.machine, ticket: String(r.no_spk), start, end, active: Boolean(r.active) });
         byMachine.set(r.machine, group);
         if (end !== null && start >= lo && end <= hi) { completed++; completedMs += end - start; }
       }
@@ -606,8 +627,8 @@ export async function GET(req: NextRequest) {
       const status = (q.get('status') || 'ALL').trim().toUpperCase();
       const requestedPic = (q.get('pic') || 'ALL').trim();
       const effectivePic = isAdmin ? requestedPic : user.nama_panggilan;
-      const page = Math.max(1, Number(q.get('page') || 1));
-      const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
+      const page = parsePositivePage(q.get('page'), 1);
+      const pageSize = parsePageSize(q.get('pageSize'), 25, 10, 100);
       const offset = (page - 1) * pageSize;
 
       const [summaryRows, rows, predictiveSeries] = await Promise.all([
@@ -784,6 +805,7 @@ export async function GET(req: NextRequest) {
             masalah, teknisi, action, status
           FROM spk_corrective
           WHERE stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)
+            AND UPPER(TRIM(status)) <> 'CLOSED'
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
           ORDER BY stop_at ASC
           LIMIT 50
@@ -856,8 +878,8 @@ export async function GET(req: NextRequest) {
     if (type === 'templates') {
       const search = (q.get('q') || '').trim();
       const freq = (q.get('freq') || 'ALL').trim();
-      const page = Math.max(1, Number(q.get('page') || 1));
-      const pageSize = Math.min(100, Math.max(10, Number(q.get('pageSize') || 25)));
+      const page = parsePositivePage(q.get('page'), 1);
+      const pageSize = parsePageSize(q.get('pageSize'), 25, 10, 100);
       const offset = (page - 1) * pageSize;
       const like = `%${search}%`;
 

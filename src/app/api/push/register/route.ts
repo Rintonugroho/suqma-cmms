@@ -10,7 +10,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const isAdmin = isCmmsAdmin(user.role_akses);
+    const isAdmin = Boolean(user.is_system_admin) || isCmmsAdmin(user.role_akses);
     const rows = isAdmin
       ? await sql`
           SELECT
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
     const token = String(body?.token || '').trim();
     const platform = String(body?.platform || 'android').trim().slice(0, 20);
 
-    if (!token || token.length < 20) {
+    if (!token || token.length < 20 || token.length > 512) {
       return NextResponse.json({ error: 'Token perangkat tidak valid.' }, { status: 400 });
     }
 

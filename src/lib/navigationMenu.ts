@@ -319,7 +319,7 @@ export function matchesMenuSearch(
   const q = rawQuery.trim().toLowerCase();
   if (!q) return { matchedItem: true, matchedSubIds: [] };
 
-  const tokens = q.split(/s+/).filter(Boolean);
+  const tokens = q.split(/\s+/).filter(Boolean);
   const haystack = [item.labelId, item.labelEn, ...item.aliases].join(' ').toLowerCase();
   const directMatch = tokens.every((t) => haystack.includes(t));
 

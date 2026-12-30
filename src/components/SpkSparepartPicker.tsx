@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { canCreatePp, canExecuteMaintenance, type UserRole, canAccessPurchaseRequest } from '@/lib/roles';
+import { fetchMasterCached } from '@/lib/clientCache';
 
 interface PartSuggestion {
   item_id: string;
@@ -37,6 +38,7 @@ interface LinkedPr {
 interface SpkSparepartPickerProps {
   noSpk: number;
   equipment: string;
+  kodeEquipment?: string | null;
   userName: string;
   userRole: UserRole;
   onPartIssued?: (entryText: string, spkVersion?: string | null) => void;
@@ -61,6 +63,7 @@ function shortPrStatus(st: string): string {
 export default function SpkSparepartPicker({
   noSpk,
   equipment,
+  kodeEquipment,
   userName,
   userRole,
   onPartIssued,
@@ -70,6 +73,7 @@ export default function SpkSparepartPicker({
   const allowPr = canCreatePp(userRole);
   const allowViewPr = canAccessPurchaseRequest(userRole);
 
+  const [resolvedKodeEquipment, setResolvedKodeEquipment] = useState<string>('');
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<PartSuggestion[]>([]);
   const [selected, setSelected] = useState<PartSuggestion | null>(null);
@@ -82,6 +86,25 @@ export default function SpkSparepartPicker({
 
   const [linkedTx, setLinkedTx] = useState<LinkedTx[]>([]);
   const [linkedPr, setLinkedPr] = useState<LinkedPr[]>([]);
+
+  useEffect(() => {
+    const direct = String(kodeEquipment || '').trim();
+    if (direct || !equipment.trim()) return;
+    let active = true;
+    const eqTarget = equipment.trim().toUpperCase();
+    fetchMasterCached<{ equipmentSub?: Array<{ equipment?: string; kode_equipment?: string }> }>()
+      .then((d) => {
+        if (!active) return;
+        const match = (d.equipmentSub || []).find(
+          (row) => String(row.equipment || '').trim().toUpperCase() === eqTarget
+        );
+        setResolvedKodeEquipment(match?.kode_equipment ? String(match.kode_equipment).trim() : '');
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [equipment, kodeEquipment]);
 
   const loadLinked = useCallback(async () => {
     if (!noSpk) return;
@@ -202,9 +225,11 @@ export default function SpkSparepartPicker({
       }
       issueReqIdRef.current = null;
       issueDraftKeyRef.current = '';
+      const entryText = `${selected.item_id} ${selected.descriptions} (${qty} ${selected.unit})`;
       if (!d.duplicate) {
-        const entryText = `${selected.item_id} ${selected.descriptions} (${qty} ${selected.unit})`;
         onPartIssued?.(entryText, d.spk_version ? String(d.spk_version) : null);
+      } else if (d.spk_version) {
+        onPartIssued?.(entryText, String(d.spk_version));
       }
       setMsg({ type: 'ok', text: d.message || 'Stok berhasil dipotong & dicatat ke SPK.' });
       setSelected(null);
@@ -226,6 +251,14 @@ export default function SpkSparepartPicker({
     submittingRef.current = true;
     setBusy(true);
     setMsg(null);
+    const spkKodeEquipment =
+      String(kodeEquipment || '').trim() ||
+      resolvedKodeEquipment ||
+      (selected.equipment &&
+      selected.equipment.trim().toUpperCase() === equipment.trim().toUpperCase() &&
+      selected.kode_equipment
+        ? selected.kode_equipment.trim()
+        : '');
     try {
       const res = await fetch('/api/sparepart/pr', {
         method: 'POST',
@@ -233,6 +266,7 @@ export default function SpkSparepartPicker({
         body: JSON.stringify({
           no_spk: noSpk,
           equipment,
+          kode_equipment: spkKodeEquipment,
           purpose: 'Breakdown',
           urgency: 'Urgent',
           remark: `Pengajuan otomatis dari SPK #${noSpk} (${equipment})`,
@@ -241,7 +275,7 @@ export default function SpkSparepartPicker({
               item_id: selected.item_id,
               qty,
               equipment,
-              kode_equipment: selected.kode_equipment,
+              kode_equipment: spkKodeEquipment,
             },
           ],
         }),

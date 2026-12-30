@@ -207,42 +207,48 @@ async function sendNativePush(spk: SpkNotifyPayload): Promise<boolean> {
       spk.masalah || 'Laporan baru masuk'
     ).slice(0, 140)}`;
 
-    const response = await messaging.sendEachForMulticast({
-      tokens,
-      notification: { title, body },
-      android: {
-        priority: 'high',
-        notification: {
-          channelId: 'spk_urgent',
-          sound: 'default',
-          defaultVibrateTimings: true,
-          visibility: 'public',
-        },
-      },
-      data: {
-        no_spk: String(spk.no_spk),
-        url: '/dashboard',
-      },
-    });
-
+    let sent = 0;
     const staleTokens: string[] = [];
-    response.responses.forEach((resp: SendResponse, idx: number) => {
-      if (!resp.success && resp.error) {
-        const code = resp.error.code;
-        if (
-          code === 'messaging/registration-token-not-registered' ||
-          code === 'messaging/invalid-registration-token'
-        ) {
-          staleTokens.push(tokens[idx]);
+
+    for (let start = 0; start < tokens.length; start += 500) {
+      const chunk = tokens.slice(start, start + 500);
+      const response = await messaging.sendEachForMulticast({
+        tokens: chunk,
+        notification: { title, body },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'spk_urgent',
+            sound: 'default',
+            defaultVibrateTimings: true,
+            visibility: 'public',
+          },
+        },
+        data: {
+          no_spk: String(spk.no_spk),
+          url: '/dashboard',
+        },
+      });
+
+      sent += response.successCount;
+      response.responses.forEach((resp: SendResponse, idx: number) => {
+        if (!resp.success && resp.error) {
+          const code = resp.error.code;
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token'
+          ) {
+            staleTokens.push(chunk[idx]);
+          }
         }
-      }
-    });
+      });
+    }
 
     if (staleTokens.length > 0) {
       await sql`DELETE FROM device_push_tokens WHERE fcm_token = ANY(${staleTokens}::text[])`;
     }
 
-    return response.successCount > 0;
+    return sent > 0;
   } catch (err) {
     console.error('Gagal kirim native FCM push:', err);
     return false;

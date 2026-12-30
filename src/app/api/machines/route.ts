@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { isEligibleForPm, normalizeAssetStatus } from '@/lib/assetLifecycle';
 import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
+import { mergedDuration, type Stop } from '@/lib/availability';
 
 function isUtilityGroup(groupName: string): boolean {
   const g = groupName.trim().toUpperCase();
@@ -55,6 +56,7 @@ export async function GET(req: NextRequest) {
         FROM spk_corrective
         WHERE stop_at IS NOT NULL
           AND ready_at IS NULL
+          AND UPPER(TRIM(status)) <> 'CLOSED'
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         GROUP BY UPPER(TRIM(equipment))
       `,
@@ -79,28 +81,32 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT
           UPPER(TRIM(equipment)) AS machine_key,
+          no_spk,
+          stop_at,
           COALESCE(
-            ROUND(
-              SUM(
-                GREATEST(
-                  0,
-                  EXTRACT(
-                    EPOCH FROM (
-                      LEAST(COALESCE(ready_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
-                      - GREATEST(stop_at, CURRENT_TIMESTAMP - INTERVAL '30 days')
-                    )
-                  ) / 60.0
-                )
-              )
-            ),
-            0
-          )::int AS downtime_30d_min
+            ready_at,
+            CASE
+              WHEN UPPER(TRIM(status)) = 'CLOSED'
+                THEN COALESCE(selesai_perbaikan, (to_jsonb(spk_corrective)->>'closed_at')::timestamptz)
+              ELSE NULL
+            END
+          ) AS effective_ready_at,
+          UPPER(TRIM(status)) <> 'CLOSED' AS active
         FROM spk_corrective
         WHERE stop_at IS NOT NULL
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
-          AND (ready_at IS NULL OR ready_at >= CURRENT_TIMESTAMP - INTERVAL '30 days')
           AND stop_at <= CURRENT_TIMESTAMP
-        GROUP BY UPPER(TRIM(equipment))
+          AND (
+            (ready_at IS NULL AND UPPER(TRIM(status)) <> 'CLOSED')
+            OR COALESCE(
+              ready_at,
+              CASE
+                WHEN UPPER(TRIM(status)) = 'CLOSED'
+                  THEN COALESCE(selesai_perbaikan, (to_jsonb(spk_corrective)->>'closed_at')::timestamptz)
+                ELSE NULL
+              END
+            ) >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+          )
       `.catch(() => []),
     ]);
 
@@ -126,9 +132,32 @@ export async function GET(req: NextRequest) {
       if (r.next_pm_date) nextPmMap.set(String(r.kode_key), String(r.next_pm_date).slice(0, 10));
     }
 
-    const downtime30dMap = new Map<string, number>();
+    const nowMs = Date.now();
+    const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+    const stopsByMachine = new Map<string, Stop[]>();
     for (const r of downtime30d) {
-      downtime30dMap.set(String(r.machine_key), Number(r.downtime_30d_min || 0));
+      if (!r.active && !r.effective_ready_at) continue;
+      const startMs = r.stop_at ? new Date(r.stop_at).getTime() : Number.NaN;
+      const endMs = r.effective_ready_at ? new Date(r.effective_ready_at).getTime() : null;
+      if (!Number.isFinite(startMs) || startMs > nowMs) continue;
+      if (endMs !== null && (!Number.isFinite(endMs) || endMs <= startMs)) continue;
+      const key = String(r.machine_key);
+      const list = stopsByMachine.get(key) ?? [];
+      list.push({
+        machine: key,
+        start: startMs,
+        end: endMs,
+        ticket: String(r.no_spk),
+        active: Boolean(r.active),
+      });
+      stopsByMachine.set(key, list);
+    }
+
+    const downtime30dMap = new Map<string, number>();
+    for (const [key, stops] of stopsByMachine) {
+      stops.sort((a, b) => a.start - b.start);
+      const mergedMs = mergedDuration(stops, thirtyDaysAgoMs, nowMs);
+      downtime30dMap.set(key, Math.round(mergedMs / 60000));
     }
 
     const mapped = machines.map((m) => {
@@ -138,12 +167,13 @@ export async function GET(req: NextRequest) {
       const statusAset = normalizeAssetStatus(m.status_aset);
       const key = nama.toUpperCase();
       const stop = stopMap.get(key);
-      const isStopped = Boolean(stop);
+      const isOperationalAsset = statusAset !== 'ON_ORDER' && statusAset !== 'INACTIVE';
+      const isStopped = isOperationalAsset && Boolean(stop);
       const openSpkCount = openSpkMap.get(key) || 0;
       const dt30Min = downtime30dMap.get(key) || 0;
       const avail30Pct = Math.max(0, Math.min(100, 100 * (1 - dt30Min / (30 * 24 * 60))));
 
-      let opStatus: 'RUNNING' | 'ABNORMAL' | 'STOP' | 'ON_ORDER' | 'INACTIVE' = 'RUNNING';
+      let opStatus: 'RUNNING' | 'ABNORMAL' | 'STOP' | 'COMMISSIONING' | 'ON_ORDER' | 'INACTIVE' = 'RUNNING';
       let healthPct: number | null = null;
 
       if (statusAset === 'ON_ORDER' || statusAset === 'INACTIVE') {
@@ -152,6 +182,9 @@ export async function GET(req: NextRequest) {
       } else if (isStopped) {
         opStatus = 'STOP';
         healthPct = Math.max(10, Math.min(58, Math.round(avail30Pct - 42 - Math.min(15, openSpkCount * 3))));
+      } else if (statusAset === 'COMMISSIONING') {
+        opStatus = 'COMMISSIONING';
+        healthPct = Math.max(60, Math.min(100, Math.round(avail30Pct)));
       } else if (openSpkCount > 0) {
         opStatus = 'ABNORMAL';
         healthPct = Math.max(35, Math.min(84, Math.round(avail30Pct - 16 - Math.min(10, (openSpkCount - 1) * 4))));
@@ -216,7 +249,9 @@ export async function GET(req: NextRequest) {
           totalMachines: mapped.length,
           productionMachines: mapped.filter((m) => m.kategori_aset === 'PRODUCTION').length,
           utilityMachines: mapped.filter((m) => m.kategori_aset === 'UTILITY').length,
-          stoppedNow: mapped.filter((m) => m.is_stopped).length,
+          stoppedNow: mapped.filter(
+            (m) => m.is_stopped && m.status_aset !== 'ON_ORDER' && m.status_aset !== 'INACTIVE'
+          ).length,
           abnormalNow: mapped.filter((m) => m.op_status === 'ABNORMAL').length,
           runningNow: mapped.filter((m) => m.op_status === 'RUNNING').length,
           activeMachines: mapped.filter((m) => m.status_aset === 'ACTIVE').length,

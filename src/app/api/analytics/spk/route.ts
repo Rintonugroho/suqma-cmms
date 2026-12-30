@@ -92,6 +92,21 @@ export function parseSpkAnalyticsFilters(q: URLSearchParams): SpkAnalyticsFilter
   };
 }
 
+function parseCalendarDateUtcMs(ymd: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() + 1 !== m ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  const ms = dt.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export async function loadSpkAnalyticsData(req: NextRequest) {
   const user = await getSessionUser();
   if (!user) {
@@ -104,18 +119,30 @@ export async function loadSpkAnalyticsData(req: NextRequest) {
   const full = String(user.nama_karyawan || '').trim();
 
   // Batas lookback aman agar tidak menarik seluruh riwayat tabel (tetap mencakup periode pembanding, repeat window, & seluruh SPK aktif)
-  const cutoffYmd = (() => {
-    const dayMs = 86400000;
-    if (filter.period === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(filter.from)) {
-      const fromMs = Date.parse(`${filter.from}T00:00:00Z`);
-      const toMs = /^\d{4}-\d{2}-\d{2}$/.test(filter.to) ? Date.parse(`${filter.to}T00:00:00Z`) : Date.now();
-      const spanDays = Number.isFinite(fromMs) && Number.isFinite(toMs) ? Math.max(1, Math.ceil((toMs - fromMs) / dayMs)) : 31;
-      const lookbackDays = Math.max(filter.repeatDays + 15, spanDays + 15, 100);
-      return new Date(fromMs - lookbackDays * dayMs).toISOString().slice(0, 10);
+  const dayMs = 86400000;
+  let cutoffYmd: string;
+  if (filter.period === 'custom') {
+    const fromMs = parseCalendarDateUtcMs(filter.from);
+    const toMs = parseCalendarDateUtcMs(filter.to);
+    if (fromMs === null || toMs === null || !Number.isFinite(fromMs) || !Number.isFinite(toMs)) {
+      return {
+        status: 400 as const,
+        error: 'Rentang tanggal kustom (from & to) tidak valid. Gunakan format YYYY-MM-DD dengan tanggal kalender yang benar.',
+      };
     }
+    if (toMs < fromMs) {
+      return {
+        status: 400 as const,
+        error: 'Tanggal akhir tidak boleh lebih awal dari tanggal mulai.',
+      };
+    }
+    const spanDays = Math.max(1, Math.ceil((toMs - fromMs) / dayMs));
+    const lookbackDays = Math.max(filter.repeatDays + 15, spanDays + 15, 100);
+    cutoffYmd = new Date(fromMs - lookbackDays * dayMs).toISOString().slice(0, 10);
+  } else {
     const lookbackDays = filter.repeatDays + 95;
-    return new Date(Date.now() - lookbackDays * dayMs).toISOString().slice(0, 10);
-  })();
+    cutoffYmd = new Date(Date.now() - lookbackDays * dayMs).toISOString().slice(0, 10);
+  }
 
     const [spkRows, techRows, trackingRows, statusHistoryRows] = await Promise.all([
     sql`
@@ -134,6 +161,8 @@ export async function loadSpkAnalyticsData(req: NextRequest) {
         AND (
           UPPER(TRIM(status)) <> 'CLOSED'
           OR tanggal >= ${cutoffYmd}::date
+          OR closed_at >= (${cutoffYmd}::date AT TIME ZONE 'Asia/Jakarta')
+          OR ready_at >= (${cutoffYmd}::date AT TIME ZONE 'Asia/Jakarta')
         )
         AND (
           ${canViewAll}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { ensureUserSchema, getSessionUser } from '@/lib/auth';
+import { sanitizeSignatureDataUrl } from '@/lib/signature';
 
 const MAX_DATA_URL_LENGTH = 260_000; // ~190 KB batas aman untuk data-URI JPEG/WebP 200x200
 
@@ -13,9 +14,9 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const dataUrl = String(body.avatar_url || '').trim();
+    const dataUrl = sanitizeSignatureDataUrl(body.avatar_url);
 
-    if (!dataUrl.startsWith('data:image/jpeg;base64,') && !dataUrl.startsWith('data:image/webp;base64,') && !dataUrl.startsWith('data:image/png;base64,')) {
+    if (!dataUrl) {
       return NextResponse.json(
         { error: 'Format foto tidak didukung. Gunakan gambar JPG, PNG, atau WebP.' },
         { status: 400 }

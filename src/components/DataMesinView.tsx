@@ -27,7 +27,7 @@ interface MachineItem {
   stop_tickets: number[];
   open_spk_count: number;
   downtime_30d_min?: number;
-  op_status?: 'RUNNING' | 'ABNORMAL' | 'STOP' | 'ON_ORDER' | 'INACTIVE';
+  op_status?: 'RUNNING' | 'ABNORMAL' | 'STOP' | 'COMMISSIONING' | 'ON_ORDER' | 'INACTIVE';
   health_pct?: number | null;
   next_pm_date: string | null;
 }
@@ -124,6 +124,9 @@ function getOpVisual(m: MachineItem): {
   if (m.is_stopped || m.op_status === 'STOP') {
     return { label: 'STOP', dotCls: 'bg-rose-500', textCls: 'text-rose-600', barCls: 'bg-rose-500' };
   }
+  if (m.op_status === 'COMMISSIONING' || m.status_aset === 'COMMISSIONING') {
+    return { label: 'COMMISSIONING', dotCls: 'bg-amber-500', textCls: 'text-amber-700', barCls: 'bg-amber-400' };
+  }
   if (m.open_spk_count > 0 || m.op_status === 'ABNORMAL') {
     return { label: 'ABNORMAL', dotCls: 'bg-amber-500', textCls: 'text-amber-600', barCls: 'bg-amber-500' };
   }
@@ -161,8 +164,10 @@ export default function DataMesinView({
   // Profile Modal state
   const [selectedKode, setSelectedKode] = useState<string | null>(null);
   const [profileTab, setProfileTab] = useState<'RINGKASAN' | 'SUB' | 'SPK' | 'PM'>('RINGKASAN');
-  const [profile, setProfile] = useState<MachineProfilePayload | null>(null);
-  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileState, setProfileState] = useState<{
+    key: string;
+    data: MachineProfilePayload | null;
+  }>({ key: '', data: null });
 
   // Lifecycle Editor state
   const [editStatus, setEditStatus] = useState<AssetLifecycleStatus>('ACTIVE');
@@ -170,6 +175,13 @@ export default function DataMesinView({
   const [editNote, setEditNote] = useState('');
   const [savingLifecycle, setSavingLifecycle] = useState(false);
   const [lifecycleMsg, setLifecycleMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const profileRequestKey = selectedKode ? `${selectedKode}:${reloadKey}` : '';
+  const profileLoading = Boolean(selectedKode) && profileState.key !== profileRequestKey;
+  const profile =
+    selectedKode && profileState.data?.machine.kode_equipment === selectedKode
+      ? profileState.data
+      : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -189,14 +201,9 @@ export default function DataMesinView({
   }, [mode, scope, statusFilter, search, reloadKey]);
 
   useEffect(() => {
-    if (!selectedKode) {
-      setProfile(null);
-      setLifecycleMsg(null);
-      return;
-    }
+    if (!selectedKode) return;
+    const reqKey = `${selectedKode}:${reloadKey}`;
     const controller = new AbortController();
-    setProfileLoading(true);
-    setLifecycleMsg(null);
     fetch(`/api/machines/${encodeURIComponent(selectedKode)}`, {
       signal: controller.signal,
       cache: 'no-store',
@@ -204,17 +211,14 @@ export default function DataMesinView({
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Gagal memuat profil mesin.'))))
       .then((d: MachineProfilePayload) => {
         if (!controller.signal.aborted) {
-          setProfile(d);
+          setProfileState({ key: reqKey, data: d });
           setEditStatus(normalizeAssetStatus(d.machine.status_aset));
           setEditActiveSince(d.machine.active_since ? String(d.machine.active_since).slice(0, 10) : '');
           setEditNote(d.machine.lifecycle_note || '');
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setProfile(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setProfileLoading(false);
+        if (!controller.signal.aborted) setProfileState({ key: reqKey, data: null });
       });
     return () => controller.abort();
   }, [selectedKode, reloadKey]);
@@ -225,14 +229,27 @@ export default function DataMesinView({
     setSavingLifecycle(true);
     setLifecycleMsg(null);
     try {
+      const trimmedDate = editActiveSince.trim();
+      const prevActiveSince = profile?.machine.active_since
+        ? String(profile.machine.active_since).slice(0, 10)
+        : '';
+      const payloadBody: Record<string, unknown> = {
+        status_aset: editStatus,
+        lifecycle_note: editNote.trim(),
+      };
+      if (editStatus === 'ON_ORDER') {
+        // Biarkan backend mereset active_since ke null secara otomatis
+      } else if (trimmedDate) {
+        payloadBody.active_since = trimmedDate;
+      } else if (prevActiveSince) {
+        // Pengguna sengaja menghapus tanggal aktif yang sebelumnya tersimpan
+        payloadBody.active_since = null;
+      }
+
       const res = await fetch(`/api/machines/${encodeURIComponent(selectedKode)}/lifecycle`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status_aset: editStatus,
-          active_since: editActiveSince.trim() || null,
-          lifecycle_note: editNote.trim(),
-        }),
+        body: JSON.stringify(payloadBody),
       });
       const d = await res.json();
       if (!res.ok || !d.success) {
@@ -248,7 +265,7 @@ export default function DataMesinView({
     }
   }
 
-  const allRows = payload?.data ?? [];
+  const allRows = useMemo(() => payload?.data ?? [], [payload]);
 
   // Bangun pohon hierarki: Plant -> Grup Equipment -> Equipment -> Sub-Equipments
   const treeGroups = useMemo(() => {
@@ -261,13 +278,10 @@ export default function DataMesinView({
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], 'id'));
   }, [allRows]);
 
-  // Otomatis expand grup pertama saat data baru dimuat
-  useEffect(() => {
-    if (treeGroups.length > 0 && Object.keys(expandedGroups).length === 0) {
-      setExpandedGroups({ [treeGroups[0][0]]: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [treeGroups.length]);
+  const firstGroupName = treeGroups[0]?.[0] ?? null;
+  const hasExpandedOverride = Object.keys(expandedGroups).length > 0;
+  const isGroupExpanded = (groupName: string) =>
+    hasExpandedOverride ? Boolean(expandedGroups[groupName]) : groupName === firstGroupName;
 
   const visibleMachines = useMemo(() => {
     if (selectedGroup === 'ALL') return allRows;
@@ -280,13 +294,25 @@ export default function DataMesinView({
     return base;
   }, [payload?.groups, treeGroups]);
 
-  function openProfile(kode: string) {
+  function openProfile(kode: string, tab: 'RINGKASAN' | 'SUB' | 'SPK' | 'PM' = 'RINGKASAN') {
     setSelectedKode(kode);
-    setProfileTab('RINGKASAN');
+    setProfileTab(tab);
+    setLifecycleMsg(null);
+  }
+
+  function closeProfile() {
+    setSelectedKode(null);
+    setLifecycleMsg(null);
   }
 
   function toggleGroupTree(groupName: string) {
-    setExpandedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }));
+    setExpandedGroups((prev) => {
+      const base =
+        Object.keys(prev).length === 0 && firstGroupName
+          ? { [firstGroupName]: true }
+          : prev;
+      return { ...base, [groupName]: !base[groupName] };
+    });
   }
 
   function toggleMachineTree(kode: string) {
@@ -557,7 +583,7 @@ export default function DataMesinView({
                 <p className="py-4 text-center text-[11px] text-slate-400">Tidak ada aset cocok.</p>
               ) : (
                 treeGroups.map(([groupName, groupMachines]) => {
-                  const isOpen = Boolean(expandedGroups[groupName]);
+                  const isOpen = isGroupExpanded(groupName);
                   const isGroupSelected = selectedGroup === groupName;
                   const groupStopCount = groupMachines.filter((m) => m.is_stopped).length;
 
@@ -640,10 +666,7 @@ export default function DataMesinView({
                                       <button
                                         key={`${m.kode_equipment}-sub-${idx}`}
                                         type="button"
-                                        onClick={() => {
-                                          setSelectedKode(m.kode_equipment);
-                                          setProfileTab('SUB');
-                                        }}
+                                        onClick={() => openProfile(m.kode_equipment, 'SUB')}
                                         className="block w-full truncate py-0.5 text-left text-[10px] text-slate-500 hover:text-sky-700"
                                       >
                                         {subName}
@@ -652,10 +675,7 @@ export default function DataMesinView({
                                     {subs.length > 8 && (
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          setSelectedKode(m.kode_equipment);
-                                          setProfileTab('SUB');
-                                        }}
+                                        onClick={() => openProfile(m.kode_equipment, 'SUB')}
                                         className="text-[10px] font-semibold text-sky-600 hover:underline"
                                       >
                                         +{subs.length - 8} sub-unit lainnya
@@ -817,7 +837,7 @@ export default function DataMesinView({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedKode(null)}
+                onClick={closeProfile}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100"
               >
                 Tutup

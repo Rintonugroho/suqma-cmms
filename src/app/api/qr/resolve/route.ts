@@ -9,7 +9,6 @@ import {
   canCreatePp,
   canExecuteMaintenance,
   canManageInventory,
-  canManagePo,
   normalizeRole,
 } from '@/lib/roles';
 import { parseUniversalQr, type ParsedQrPayload, type QrEntityType } from '@/lib/qrParser';
@@ -55,7 +54,7 @@ async function resolveEquipment(code: string, role: ReturnType<typeof normalizeR
 
   const [spkRows, pmRows, partCountRows] = await Promise.all([
     sql`
-      SELECT id_spk, no_spk, sub_equipment, kondisi, masalah, status, teknisi
+      SELECT id_spk, no_spk, sub_equipment, kondisi_mesin_saat_lapor, masalah, status, teknisi
       FROM spk_corrective
       WHERE UPPER(TRIM(equipment)) = UPPER(${eqName})
         AND UPPER(TRIM(status)) <> 'CLOSED'
@@ -80,7 +79,7 @@ async function resolveEquipment(code: string, role: ReturnType<typeof normalizeR
   ]);
 
   const hasStopped = spkRows.some((s) => {
-    const k = String(s.kondisi || '').toUpperCase();
+    const k = String(s.kondisi_mesin_saat_lapor || '').toUpperCase();
     return k.includes('STOP') || k.includes('BREAKDOWN');
   });
   const hasAbnormal = spkRows.length > 0;
@@ -201,8 +200,11 @@ async function resolvePart(code: string, role: ReturnType<typeof normalizeRole>,
 
   const stock = Number(part.current_stock ?? 0);
   const minStock = Number(part.min_stock ?? 0);
-  const statusLabel =
-    String(part.category || '').toUpperCase() === 'SERVICE'
+  const isActive = Boolean(part.aktif);
+  const isService = String(part.category || '').toUpperCase() === 'SERVICE';
+  const statusLabel = !isActive
+    ? 'INACTIVE'
+    : isService
       ? 'SERVICE'
       : stock <= 0
         ? 'OUT OF STOCK'
@@ -211,19 +213,31 @@ async function resolvePart(code: string, role: ReturnType<typeof normalizeRole>,
           : 'AVAILABLE';
 
   const actions: QrResolvedAction[] = [];
-  if (canExecuteMaintenance(role)) {
-    actions.push({ id: 'PART_ISSUE', labelId: 'Barang Keluar (OUT)', labelEn: 'Issue Material (OUT)', primary: true });
+  if (isActive && !isService) {
+    if (canExecuteMaintenance(role)) {
+      actions.push({ id: 'PART_ISSUE', labelId: 'Barang Keluar (OUT)', labelEn: 'Issue Material (OUT)', primary: true });
+    }
+    if (canManageInventory(role)) {
+      actions.push({ id: 'PART_RECEIVE', labelId: 'Barang Masuk (IN)', labelEn: 'Receive Material (IN)' });
+    }
+    if (canAccessStockOpname(role, isSystemAdmin) && canManageInventory(role)) {
+      actions.push({ id: 'PART_OPNAME', labelId: 'Stock Opname', labelEn: 'Stock Opname' });
+    }
   }
-  if (canManageInventory(role)) {
-    actions.push({ id: 'PART_RECEIVE', labelId: 'Barang Masuk (IN)', labelEn: 'Receive Material (IN)' });
+  if (isActive && canCreatePp(role)) {
+    actions.push({
+      id: 'PART_CREATE_PP',
+      labelId: 'Buat PP',
+      labelEn: 'Create PR',
+      ...(actions.length === 0 ? { primary: true } : {}),
+    });
   }
-  if (canAccessStockOpname(role, isSystemAdmin) && canManageInventory(role)) {
-    actions.push({ id: 'PART_OPNAME', labelId: 'Stock Opname', labelEn: 'Stock Opname' });
-  }
-  if (canCreatePp(role)) {
-    actions.push({ id: 'PART_CREATE_PP', labelId: 'Buat PP', labelEn: 'Create PR' });
-  }
-  actions.push({ id: 'OPEN_PART_CATALOG', labelId: 'Buka di Katalog', labelEn: 'Open in Catalog' });
+  actions.push({
+    id: 'OPEN_PART_CATALOG',
+    labelId: 'Buka di Katalog',
+    labelEn: 'Open in Catalog',
+    ...(actions.length === 0 ? { primary: true } : {}),
+  });
 
   return {
     entityType: 'PART' as const,
@@ -287,7 +301,7 @@ async function resolveSpk(code: string) {
   if (!Number.isSafeInteger(num) || num <= 0) return null;
 
   const rows = await sql`
-    SELECT id_spk, no_spk, equipment, sub_equipment, kondisi, masalah, status, teknisi, requester
+    SELECT id_spk, no_spk, equipment, sub_equipment, kondisi_mesin_saat_lapor, masalah, status, teknisi, requester
     FROM spk_corrective
     WHERE no_spk = ${num} OR id_spk = ${num}
     ORDER BY CASE WHEN no_spk = ${num} THEN 0 ELSE 1 END
@@ -314,6 +328,7 @@ async function resolvePp(code: string, role: ReturnType<typeof normalizeRole>, i
     return { forbidden: 'Akun Anda tidak memiliki akses ke dokumen Purchase Request (PP).' as const };
   }
   const clean = code.trim();
+  const restrictPurchasingApproved = role === 'PURCHASING' && !isSystemAdmin;
   const rows = await sql`
     SELECT
       pp_no,
@@ -326,6 +341,7 @@ async function resolvePp(code: string, role: ReturnType<typeof normalizeRole>, i
       COUNT(*)::int AS item_count
     FROM purchase_requests
     WHERE UPPER(TRIM(pp_no)) = UPPER(${clean})
+      AND (${restrictPurchasingApproved} = FALSE OR approval_status = 'APPROVED_PLANT_MGR')
     GROUP BY pp_no
     LIMIT 1
   `.catch(() => []);
@@ -372,7 +388,7 @@ async function resolvePo(code: string, role: ReturnType<typeof normalizeRole>, i
   const actions: QrResolvedAction[] = [
     { id: 'OPEN_PO_MONITORING', labelId: 'Buka Proses Purchasing', labelEn: 'Open Purchasing Process', primary: true },
   ];
-  if (canAccessPurchaseOrder(role, isSystemAdmin) || canManagePo(role)) {
+  if (canAccessPurchaseOrder(role, isSystemAdmin)) {
     actions.push({ id: 'OPEN_PO_DOC', labelId: 'Buka Dokumen PO', labelEn: 'Open PO Document' });
   }
 
@@ -400,7 +416,9 @@ async function resolveInspectionPoint(
          ${eqHint || null}::text IS NOT NULL
          AND UPPER(TRIM(COALESCE(kode_equipment, ''))) = UPPER(${eqHint || ''})
        )
-    ORDER BY date DESC
+    ORDER BY
+      CASE WHEN UPPER(TRIM(COALESCE(kode_task, ''))) = UPPER(${clean}) THEN 0 ELSE 1 END,
+      date DESC
     LIMIT 5
   `.catch(() => []);
 
@@ -452,7 +470,10 @@ async function handleResolve(rawCode: string) {
 
   switch (parsed.type) {
     case 'EQUIPMENT':
-      result = await resolveEquipment(parsed.code, role);
+      result =
+        (await resolveEquipment(parsed.code, role)) ||
+        (await resolveSubEquipment(parsed.code, parsed.secondaryCode, role)) ||
+        (await resolveInspectionPoint(parsed.code, parsed.secondaryCode, 'PM_POINT'));
       break;
     case 'SUB_EQUIPMENT':
       result = await resolveSubEquipment(parsed.code, parsed.secondaryCode, role);

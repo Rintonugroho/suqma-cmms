@@ -4,7 +4,7 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { sendRolePushNotification } from '@/lib/notify';
 import { canApprovePp, canCheckPp, canCreatePp, normalizeRole, canAccessPurchaseRequest } from '@/lib/roles';
-import { generateNextPpNo, getWibDateString, toPositiveNumber } from '@/lib/sparepart';
+import { getWibDateString, parsePositiveInt, toPositiveNumber } from '@/lib/sparepart';
 
 interface PrLineInput {
   item_id?: string;
@@ -92,8 +92,8 @@ export async function GET(req: NextRequest) {
     const q = (searchParams.get('q') || '').trim();
     const noSpkParam = searchParams.get('no_spk');
     const noSpk = noSpkParam && /^\d+$/.test(noSpkParam) ? Number(noSpkParam) : null;
-    const page = Math.max(1, Number(searchParams.get('page') || 1));
-    const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 60)));
+    const page = parsePositiveInt(searchParams.get('page'), 1, 1, 100000);
+    const limit = parsePositiveInt(searchParams.get('limit'), 60, 10, 200);
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
     const rawMonth = (searchParams.get('month') || 'ALL').trim();
@@ -202,7 +202,10 @@ export async function POST(req: NextRequest) {
   try {
     await ensurePrExtraCols();
     const user = await getSessionUser();
-    if (!user || !canCreatePp(user.role_akses)) {
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canCreatePp(user.role_akses)) {
       return NextResponse.json(
         { error: 'Akun Anda tidak memiliki akses membuat Purchase Request (PP).' },
         { status: 403 }
@@ -283,7 +286,7 @@ export async function POST(req: NextRequest) {
     ];
     const roman = PR_ROMAN_MONTHS[Math.max(0, Math.min(11, Number(monthStr) - 1))];
     const suffixPattern = `013/%/SMP/%/${yearStr}`;
-    const lockScope = manualPpNo ? `PR_MANUAL:${manualPpNo}` : `PR_AUTO:${yearStr}`;
+    const lockScope = `PR_CREATE:${yearStr}`;
 
     const lineOffsets: number[] = [];
     const kodeEqs: string[] = [];
@@ -376,6 +379,14 @@ export async function POST(req: NextRequest) {
       WITH tx_lock AS MATERIALIZED (
         SELECT pg_advisory_xact_lock(hashtext(${lockScope})) AS locked, 1 AS ok
       ),
+      manual_dup AS (
+        SELECT 1 AS exists_flag
+        FROM purchase_requests pr
+        JOIN tx_lock tl ON tl.ok = 1
+        WHERE ${manualPpNo}::text IS NOT NULL
+          AND UPPER(TRIM(pr.pp_no)) = UPPER(TRIM(${manualPpNo}::text))
+        LIMIT 1
+      ),
       next_seq_cte AS (
         SELECT
           tl.ok,
@@ -406,6 +417,7 @@ export async function POST(req: NextRequest) {
               '/SMP/' || ${roman} || '/' || ${yearStr}
           END AS pp_no
         FROM next_seq_cte ns
+        WHERE NOT EXISTS (SELECT 1 FROM manual_dup)
       ),
       base_line AS (
         SELECT
@@ -480,19 +492,32 @@ export async function POST(req: NextRequest) {
       RETURNING *
     `;
 
+    if (inserted.length === 0) {
+      if (manualPpNo) {
+        return NextResponse.json(
+          { error: `Nomor PP "${manualPpNo}" sudah digunakan.` },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ error: 'Gagal menyimpan pengajuan Purchase Request.' }, { status: 500 });
+    }
+
     const savedPpNo = String(inserted[0]?.pp_no || manualPpNo || '');
+    const insertedIds = inserted
+      .map((r) => Number(r.id_pp))
+      .filter((n) => Number.isSafeInteger(n) && n > 0);
     const initialStatusForActor = normalizeRole(user.role_akses);
     let finalItems = inserted;
 
-    if (initialStatusForActor === 'MGR_MAINTENANCE' && savedPpNo) {
+    if (initialStatusForActor === 'MGR_MAINTENANCE' && insertedIds.length > 0) {
       const checkedRows = await sql`
         UPDATE purchase_requests
         SET approval_status = 'MENUNGGU_APPROVE_PM', checked_by = ${user.nama_karyawan}, checked_at = NOW()
-        WHERE pp_no = ${savedPpNo} AND approval_status = 'MENUNGGU_CHECK_MGR'
+        WHERE id_pp = ANY(${insertedIds}::int[]) AND approval_status = 'MENUNGGU_CHECK_MGR'
         RETURNING *
       `;
       if (checkedRows.length > 0) finalItems = checkedRows;
-    } else if (initialStatusForActor === 'PLANT_MANAGER' && savedPpNo) {
+    } else if (initialStatusForActor === 'PLANT_MANAGER' && insertedIds.length > 0) {
       const approvedRows = await sql`
         UPDATE purchase_requests
         SET
@@ -501,7 +526,7 @@ export async function POST(req: NextRequest) {
           checked_at = COALESCE(checked_at, NOW()),
           approved_by = ${user.nama_karyawan},
           approved_at = NOW()
-        WHERE pp_no = ${savedPpNo} AND approval_status = 'MENUNGGU_CHECK_MGR'
+        WHERE id_pp = ANY(${insertedIds}::int[]) AND approval_status = 'MENUNGGU_CHECK_MGR'
         RETURNING *
       `;
       if (approvedRows.length > 0) finalItems = approvedRows;
@@ -891,10 +916,22 @@ export async function PATCH(req: NextRequest) {
 
     // AJUKAN ULANG SETELAH REVISI
     if (action === 'RESUBMIT') {
-      if (!canCreatePp(user.role_akses) || !idPp) {
-        return NextResponse.json({ error: 'Akses ditolak atau id_pp tidak ditemukan.' }, { status: 403 });
+      if (!canCreatePp(user.role_akses)) {
+        return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
       }
-      const nextQty = body.qty !== undefined ? toPositiveNumber(body.qty) : null;
+      if (!idPp) {
+        return NextResponse.json({ error: 'id_pp wajib disertakan untuk pengajuan ulang.' }, { status: 400 });
+      }
+      let nextQty: number | null = null;
+      if (body.qty !== undefined) {
+        nextQty = toPositiveNumber(body.qty);
+        if (nextQty === null) {
+          return NextResponse.json(
+            { error: 'Qty revisi harus berupa angka valid lebih besar dari 0.' },
+            { status: 400 }
+          );
+        }
+      }
       const updated = await sql`
         UPDATE purchase_requests
         SET

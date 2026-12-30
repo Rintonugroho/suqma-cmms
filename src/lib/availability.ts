@@ -63,7 +63,8 @@ export function formatProdYmd(dayStartMs: number): string {
 export function parseProdYmd(ymd: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
   const ms = Date.parse(`${ymd}T08:00:00+07:00`);
-  return Number.isFinite(ms) ? ms : null;
+  if (!Number.isFinite(ms)) return null;
+  return formatProdYmd(ms) === ymd ? ms : null;
 }
 
 /** Gabungkan interval stop tumpang tindih pada mesin yang sama menjadi episode gangguan fisik. */
@@ -274,7 +275,16 @@ export function reportRange({
   const resolvedFailureCount = periodResolvedEpisodes.size;
   const activeFailureCount = periodActiveEpisodes.size;
   const uptimeMs = Math.max(0, available - down);
-  const mttrMs = resolvedFailureCount > 0 ? Math.round(resolvedDownMs / resolvedFailureCount) : null;
+  let resolvedEpisodeTotalMs = 0;
+  for (const epKey of periodResolvedEpisodes) {
+    const sepIdx = epKey.lastIndexOf('#');
+    const mName = epKey.slice(0, sepIdx);
+    const epIdx = Number(epKey.slice(sepIdx + 1));
+    const ep = machineEpisodes.get(mName)?.[epIdx];
+    if (ep) resolvedEpisodeTotalMs += Math.max(0, ep.end - ep.start);
+  }
+  const mttrMs =
+    resolvedFailureCount > 0 ? Math.round(resolvedEpisodeTotalMs / resolvedFailureCount) : null;
   const mtbfMs = failureCount > 0 ? Math.round(uptimeMs / failureCount) : null;
 
   const machineMetrics: MachinePeriodMetric[] = uniqueMachines.map((machine) => {
@@ -283,7 +293,16 @@ export function reportRange({
     const mResolvedDown = machineResolvedDown.get(machine) || 0;
     const mActiveDown = machineActiveDown.get(machine) || 0;
     const mFailures = machinePeriodEpisodes.get(machine)?.size || 0;
-    const mResolvedFailures = machineResolvedEpisodes.get(machine)?.size || 0;
+    const mResolvedSet = machineResolvedEpisodes.get(machine);
+    const mResolvedFailures = mResolvedSet?.size || 0;
+    let mResolvedEpisodeTotalMs = 0;
+    if (mResolvedSet) {
+      const eps = machineEpisodes.get(machine) || [];
+      for (const epIdx of mResolvedSet) {
+        const ep = eps[epIdx];
+        if (ep) mResolvedEpisodeTotalMs += Math.max(0, ep.end - ep.start);
+      }
+    }
     const mUptime = Math.max(0, mAvail - mDown);
     return {
       machine,
@@ -294,7 +313,10 @@ export function reportRange({
       availabilityPct: mAvail > 0 ? 100 * (1 - mDown / mAvail) : null,
       breakdownCount: mFailures,
       resolvedBreakdownCount: mResolvedFailures,
-      mttrMs: mResolvedFailures > 0 ? Math.round(mResolvedDown / mResolvedFailures) : null,
+      mttrMs:
+        mResolvedFailures > 0
+          ? Math.round(mResolvedEpisodeTotalMs / mResolvedFailures)
+          : null,
       mtbfMs: mFailures > 0 ? Math.round(mUptime / mFailures) : null,
     };
   });

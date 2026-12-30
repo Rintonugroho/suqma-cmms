@@ -264,7 +264,7 @@ export default function OnDutyTechniciansCard({
       )}
 
       {/* Ringkasan 4 Bidang */}
-      {data && data.hasSchedule && (
+      {data && (data.hasSchedule || data.onDutyNow.length > 0) && (
         <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-2">
           {CORE_GROUPS.map((gKey) => {
             const meta = GROUP_STYLE[gKey];
@@ -299,7 +299,7 @@ export default function OnDutyTechniciansCard({
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
             {error}
           </div>
-        ) : !data?.hasSchedule ? (
+        ) : !data || (!data.isApprovedSchedule && (viewMode !== 'NOW' || data.onDutyNow.length === 0)) ? (
           <div className={`rounded-xl border border-dashed px-3.5 py-4 text-center ${data?.hasUnapprovedSchedule ? 'border-amber-300 bg-amber-50/80' : 'border-slate-300 bg-slate-50/80'}`}>
             <p className={`text-xs font-bold ${data?.hasUnapprovedSchedule ? 'text-amber-900' : 'text-slate-700'}`}>
               {data?.hasUnapprovedSchedule

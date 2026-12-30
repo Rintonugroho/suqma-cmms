@@ -300,28 +300,43 @@ export default function PmExcelImporter({ onImported, onBanner }: PmExcelImporte
         if (cancelRef.current) break;
 
         const batch = parsedRows.slice(offset, offset + BATCH_SIZE);
-        const res = await fetch('/api/pm/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rows: batch, skipDuplicates }),
-        });
+        const batchLabel = `Batch baris ${batch[0].rowNum}-${batch[batch.length - 1].rowNum}`;
+        try {
+          const res = await fetch('/api/pm/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rows: batch, skipDuplicates }),
+          });
 
-        const data = await res.json();
-        if (!res.ok) {
+          let data: Record<string, unknown> = {};
+          try {
+            data = (await res.json()) as Record<string, unknown>;
+          } catch {
+            data = { error: `Respon server tidak valid (HTTP ${res.status})` };
+          }
+
+          if (!res.ok) {
+            totalFailed += batch.length;
+            if (collectedErrors.length < 30) {
+              collectedErrors.push(
+                `${batchLabel}: ${String(data.error || `Error server (HTTP ${res.status})`)}`
+              );
+            }
+          } else {
+            totalInserted += Number(data.inserted || 0);
+            totalDuplicates += Number(data.duplicates || 0);
+            totalFailed += Number(data.failed || 0);
+            if (Array.isArray(data.errors)) {
+              for (const errMsg of data.errors) {
+                if (collectedErrors.length < 30) collectedErrors.push(String(errMsg));
+              }
+            }
+          }
+        } catch (batchErr) {
           totalFailed += batch.length;
           if (collectedErrors.length < 30) {
-            collectedErrors.push(
-              `Batch baris ${batch[0].rowNum}-${batch[batch.length - 1].rowNum}: ${data.error || 'Error server'}`
-            );
-          }
-        } else {
-          totalInserted += Number(data.inserted || 0);
-          totalDuplicates += Number(data.duplicates || 0);
-          totalFailed += Number(data.failed || 0);
-          if (Array.isArray(data.errors)) {
-            for (const errMsg of data.errors) {
-              if (collectedErrors.length < 30) collectedErrors.push(String(errMsg));
-            }
+            const msg = batchErr instanceof Error ? batchErr.message : 'Koneksi terputus saat mengunggah batch.';
+            collectedErrors.push(`${batchLabel}: ${msg}`);
           }
         }
 
@@ -342,7 +357,9 @@ export default function PmExcelImporter({ onImported, onBanner }: PmExcelImporte
 
       if (totalInserted > 0) {
         onBanner(
-          `Impor Jadwal PM selesai: ${totalInserted.toLocaleString('id-ID')} baris baru masuk ke Neon (${totalDuplicates.toLocaleString('id-ID')} duplikat dilewati).`
+          totalFailed > 0
+            ? `Impor Jadwal PM selesai sebagian: ${totalInserted.toLocaleString('id-ID')} baris masuk, ${totalDuplicates.toLocaleString('id-ID')} duplikat, ${totalFailed.toLocaleString('id-ID')} gagal.`
+            : `Impor Jadwal PM selesai: ${totalInserted.toLocaleString('id-ID')} baris baru masuk ke Neon (${totalDuplicates.toLocaleString('id-ID')} duplikat dilewati).`
         );
         onImported(dateRange?.min || null);
       }

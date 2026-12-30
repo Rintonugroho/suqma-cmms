@@ -6,14 +6,23 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
+function extractRightmostIp(headerValue: string | null): string | null {
+  if (!headerValue) return null;
+  const parts = headerValue
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  return parts[parts.length - 1].slice(0, 64);
+}
+
 export function getClientIp(req: Request): string {
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
-  }
+  const vercelIp = extractRightmostIp(req.headers.get('x-vercel-forwarded-for'));
+  if (vercelIp) return vercelIp;
   const realIp = req.headers.get('x-real-ip')?.trim();
   if (realIp) return realIp.slice(0, 64);
+  const xffIp = extractRightmostIp(req.headers.get('x-forwarded-for'));
+  if (xffIp) return xffIp;
   return 'unknown';
 }
 

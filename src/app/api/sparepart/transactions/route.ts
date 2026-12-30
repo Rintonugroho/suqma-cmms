@@ -4,8 +4,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { sendRolePushNotification } from '@/lib/notify';
-import { canExecuteMaintenance, canManageInventory } from '@/lib/roles';
-import { getWibDateString, toPositiveNumber } from '@/lib/sparepart';
+import { canExecuteMaintenance, canManageInventory, canViewAllCmms } from '@/lib/roles';
+import { getWibDateString, parsePositiveInt, toPositiveNumber } from '@/lib/sparepart';
 
 let txInfraReadyPromise: Promise<void> | null = null;
 
@@ -71,8 +71,8 @@ export async function GET(req: NextRequest) {
     const noSpkParam = searchParams.get('no_spk');
     const noSpk = noSpkParam && /^\d+$/.test(noSpkParam) ? Number(noSpkParam) : null;
     const q = (searchParams.get('q') || '').trim();
-    const page = Math.max(1, Number(searchParams.get('page') || 1));
-    const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 50)));
+    const page = parsePositiveInt(searchParams.get('page'), 1, 1, 100000);
+    const limit = parsePositiveInt(searchParams.get('limit'), 50, 10, 200);
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
     const rawMonth = (searchParams.get('month') || 'ALL').trim();
@@ -214,17 +214,28 @@ export async function POST(req: NextRequest) {
     if (requestId) {
       const existing = await sql`
         SELECT
-          id_tx, tx_code, tx_type, item_id, qty::float8 AS qty, unit,
+          id_tx, tx_code, tx_type, item_id, qty::float8 AS qty, unit, no_spk,
           stock_before::float8 AS stock_before, stock_after::float8 AS stock_after
         FROM part_transactions
         WHERE request_id = ${requestId}
         LIMIT 1
       `;
       if (existing[0]) {
+        let dupSpkVersion: string | null = null;
+        if (existing[0].no_spk) {
+          const spkVerRows = await sql`
+            SELECT xmin::text AS version
+            FROM spk_corrective
+            WHERE no_spk = ${Number(existing[0].no_spk)}
+            LIMIT 1
+          `;
+          dupSpkVersion = spkVerRows[0]?.version ? String(spkVerRows[0].version) : null;
+        }
         return NextResponse.json({
           success: true,
           duplicate: true,
           transaction: existing[0],
+          ...(dupSpkVersion ? { spk_version: dupSpkVersion } : {}),
           message: `Transaksi sudah tercatat sebelumnya (${existing[0].tx_code}). Saldo akhir tetap ${existing[0].stock_after} ${existing[0].unit || ''}.`,
         });
       }
@@ -252,11 +263,51 @@ export async function POST(req: NextRequest) {
         : null;
 
     if (txType === 'OUT') {
+      if (noSpk) {
+        const spkRows = await sql`
+          SELECT id_spk, no_spk, status, teknisi
+          FROM spk_corrective
+          WHERE no_spk = ${noSpk}
+          LIMIT 1
+        `;
+        const spk = spkRows[0];
+        if (!spk) {
+          return NextResponse.json({ error: `SPK #${noSpk} tidak ditemukan.` }, { status: 404 });
+        }
+        if (String(spk.status || '').trim().toUpperCase() === 'CLOSED') {
+          return NextResponse.json(
+            { error: `SPK #${noSpk} sudah berstatus CLOSED dan tidak dapat ditambah pengeluaran sparepart.` },
+            { status: 400 }
+          );
+        }
+        if (!canViewAllCmms(user.role_akses)) {
+          const assignedList = String(spk.teknisi || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
+          if (assignedList.length > 0) {
+            const nick = String(user.nama_panggilan || '').trim().toLowerCase();
+            const full = String(user.nama_karyawan || '').trim().toLowerCase();
+            const isAssigned = assignedList.some((n) => (nick && n === nick) || (full && n === full));
+            if (!isAssigned) {
+              return NextResponse.json(
+                {
+                  error: `SPK #${noSpk} ditugaskan ke teknisi lain (${String(spk.teknisi).trim()}). Anda hanya dapat mengeluarkan sparepart untuk SPK yang ditugaskan kepada Anda atau belum ditugaskan.`,
+                },
+                { status: 403 }
+              );
+            }
+          }
+        }
+      }
+
       const result = await sql`
         WITH upd AS (
           UPDATE master_parts
           SET current_stock = current_stock - ${qty}::numeric, updated_at = NOW()
           WHERE item_id = ${itemId}
+            AND aktif = TRUE
+            AND UPPER(COALESCE(category, '')) <> 'SERVICE'
             AND current_stock >= ${qty}::numeric
           RETURNING
             item_id,
@@ -307,13 +358,25 @@ export async function POST(req: NextRequest) {
 
       if (!result[0]) {
         const partCheck = await sql`
-          SELECT item_id, current_stock::float8 AS current_stock, unit
+          SELECT item_id, current_stock::float8 AS current_stock, unit, aktif, category
           FROM master_parts
           WHERE item_id = ${itemId}
           LIMIT 1
         `;
         if (!partCheck[0]) {
           return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog.` }, { status: 404 });
+        }
+        if (partCheck[0].aktif === false) {
+          return NextResponse.json(
+            { error: `Item ${itemId} berstatus Nonaktif dan tidak dapat diproses transaksi stok.` },
+            { status: 400 }
+          );
+        }
+        if (String(partCheck[0].category || '').trim().toUpperCase() === 'SERVICE') {
+          return NextResponse.json(
+            { error: `Item ${itemId} berkategori Jasa (SERVICE) bersifat non-stok dan tidak dapat dicatat melalui mutasi stok.` },
+            { status: 400 }
+          );
         }
         return NextResponse.json(
           { error: `Stok ${itemId} tidak mencukupi (tersedia: ${partCheck[0].current_stock} ${partCheck[0].unit}).` },
@@ -370,7 +433,9 @@ export async function POST(req: NextRequest) {
             m.current_status,
             pr.no_spk,
             COALESCE(NULLIF(TRIM(pr.unit), ''), mp.unit, 'pcs') AS po_unit,
-            COALESCE(mp.unit, 'pcs') AS part_unit
+            COALESCE(mp.unit, 'pcs') AS part_unit,
+            mp.aktif AS part_aktif,
+            mp.category AS part_category
           FROM purchase_orders_monitoring m
           LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
           LEFT JOIN master_parts mp ON mp.item_id = m.item_id
@@ -381,6 +446,8 @@ export async function POST(req: NextRequest) {
           SELECT *
           FROM locked_po
           WHERE item_id = ${itemId}
+            AND COALESCE(part_aktif, FALSE) = TRUE
+            AND UPPER(COALESCE(part_category, '')) <> 'SERVICE'
             AND current_status IN ('In Order', 'Partial Received')
             AND GREATEST(0, qty_ordered - qty_received) >= ${qty}::numeric
             AND LOWER(TRIM(po_unit)) = LOWER(TRIM(part_unit))
@@ -394,6 +461,8 @@ export async function POST(req: NextRequest) {
             updated_at    = NOW()
           FROM valid_po vp
           WHERE mp.item_id = vp.item_id
+            AND mp.aktif = TRUE
+            AND UPPER(COALESCE(mp.category, '')) <> 'SERVICE'
           RETURNING
             mp.item_id,
             mp.descriptions,
@@ -493,6 +562,8 @@ export async function POST(req: NextRequest) {
             m.current_status,
             COALESCE(NULLIF(TRIM(pr.unit), ''), mp.unit, 'pcs') AS po_unit,
             mp.item_id AS part_exists,
+            mp.aktif AS part_aktif,
+            mp.category AS part_category,
             COALESCE(mp.unit, 'pcs') AS part_unit
           FROM purchase_orders_monitoring m
           LEFT JOIN purchase_requests pr ON pr.id_pp = m.pp_id
@@ -512,6 +583,18 @@ export async function POST(req: NextRequest) {
         }
         if (!row.part_exists) {
           return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog Master Parts.` }, { status: 404 });
+        }
+        if (row.part_aktif === false) {
+          return NextResponse.json(
+            { error: `Item ${itemId} berstatus Nonaktif dan tidak dapat menerima stok gudang.` },
+            { status: 400 }
+          );
+        }
+        if (String(row.part_category || '').trim().toUpperCase() === 'SERVICE') {
+          return NextResponse.json(
+            { error: `Item ${itemId} berkategori Jasa (SERVICE) bersifat non-stok (selesaikan via BAST, bukan Barang Masuk gudang).` },
+            { status: 400 }
+          );
         }
         if (row.current_status !== 'In Order' && row.current_status !== 'Partial Received') {
           return NextResponse.json(
@@ -640,6 +723,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Barang Masuk (IN) non-PO — validasi part aktif & bukan SERVICE terlebih dahulu
+    const nonPoPartCheck = await sql`
+      SELECT item_id, aktif, category
+      FROM master_parts
+      WHERE item_id = ${itemId}
+      LIMIT 1
+    `;
+    if (!nonPoPartCheck[0]) {
+      return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog.` }, { status: 404 });
+    }
+    if (nonPoPartCheck[0].aktif === false) {
+      return NextResponse.json(
+        { error: `Item ${itemId} berstatus Nonaktif dan tidak dapat menerima stok gudang.` },
+        { status: 400 }
+      );
+    }
+    if (String(nonPoPartCheck[0].category || '').trim().toUpperCase() === 'SERVICE') {
+      return NextResponse.json(
+        { error: `Item ${itemId} berkategori Jasa (SERVICE) bersifat non-stok dan tidak dapat dicatat melalui Barang Masuk gudang.` },
+        { status: 400 }
+      );
+    }
+
     // Barang Masuk (IN) non-PO — P0 #8: cek PO aktif sebelum izinkan penerimaan non-PO
     const nonPoConfirmed = Boolean(body.non_po_confirmed);
     const nonPoReason = String(body.non_po_reason || '').trim();
@@ -687,6 +793,8 @@ export async function POST(req: NextRequest) {
           location      = COALESCE(${reqLocation}::text, location),
           updated_at    = NOW()
         WHERE item_id = ${itemId}
+          AND aktif = TRUE
+          AND UPPER(COALESCE(category, '')) <> 'SERVICE'
         RETURNING
           item_id,
           descriptions,
@@ -736,7 +844,25 @@ export async function POST(req: NextRequest) {
     `;
 
     if (!result[0]) {
-      return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog.` }, { status: 404 });
+      const partRecheck = await sql`
+        SELECT item_id, aktif, category FROM master_parts WHERE item_id = ${itemId} LIMIT 1
+      `;
+      if (!partRecheck[0]) {
+        return NextResponse.json({ error: `Item ${itemId} tidak ditemukan di katalog.` }, { status: 404 });
+      }
+      if (partRecheck[0].aktif === false) {
+        return NextResponse.json(
+          { error: `Item ${itemId} berstatus Nonaktif dan tidak dapat menerima stok gudang.` },
+          { status: 400 }
+        );
+      }
+      if (String(partRecheck[0].category || '').trim().toUpperCase() === 'SERVICE') {
+        return NextResponse.json(
+          { error: `Item ${itemId} berkategori Jasa (SERVICE) bersifat non-stok dan tidak dapat dicatat melalui Barang Masuk gudang.` },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({ error: `Gagal mencatat barang masuk untuk ${itemId}.` }, { status: 400 });
     }
 
     return NextResponse.json(
@@ -751,17 +877,28 @@ export async function POST(req: NextRequest) {
     if (requestId && isUniqueRequestIdError(error)) {
       const existing = await sql`
         SELECT
-          id_tx, tx_code, tx_type, item_id, qty::float8 AS qty, unit,
+          id_tx, tx_code, tx_type, item_id, qty::float8 AS qty, unit, no_spk,
           stock_before::float8 AS stock_before, stock_after::float8 AS stock_after
         FROM part_transactions
         WHERE request_id = ${requestId}
         LIMIT 1
       `;
       if (existing[0]) {
+        let dupSpkVersion: string | null = null;
+        if (existing[0].no_spk) {
+          const spkVerRows = await sql`
+            SELECT xmin::text AS version
+            FROM spk_corrective
+            WHERE no_spk = ${Number(existing[0].no_spk)}
+            LIMIT 1
+          `;
+          dupSpkVersion = spkVerRows[0]?.version ? String(spkVerRows[0].version) : null;
+        }
         return NextResponse.json({
           success: true,
           duplicate: true,
           transaction: existing[0],
+          ...(dupSpkVersion ? { spk_version: dupSpkVersion } : {}),
           message: `Transaksi sudah tercatat sebelumnya (${existing[0].tx_code}). Saldo akhir tetap ${existing[0].stock_after} ${existing[0].unit || ''}.`,
         });
       }

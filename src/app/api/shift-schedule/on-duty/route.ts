@@ -354,7 +354,7 @@ export async function GET() {
         currentShift,
         currentShiftLabel,
         currentShiftHours: activeReg.hours,
-        hasSchedule: isTodayScheduleApproved,
+        hasSchedule: isTodayScheduleApproved || onDutyNow.length > 0,
         hasUnapprovedSchedule: Boolean(todaySchedule) && !isTodayScheduleApproved,
         isApprovedSchedule: isTodayScheduleApproved,
         scheduleDocNo: todaySchedule ? String(todaySchedule.doc_no || '') : null,

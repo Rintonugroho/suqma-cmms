@@ -15,6 +15,51 @@ function getTodayWib(): string {
   }).format(new Date());
 }
 
+function isValidCalendarYmd(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() + 1 === m &&
+    dt.getUTCDate() === d
+  );
+}
+
+const EVAL_SEVERITY: Record<string, number> = {
+  NG: 5,
+  WARNING: 4,
+  NORMAL: 3,
+  INFO: 2,
+  BELUM_DIEVALUASI: 1,
+  NA: 0,
+};
+
+function pointSeverityScore(m: {
+  nilai_aktual: number | null;
+  aturan_eval: string;
+  batas_min: number | null;
+  batas_max: number | null;
+}): number {
+  const val = m.nilai_aktual;
+  if (val === null || !Number.isFinite(val)) return -Infinity;
+  const mode = m.aturan_eval.toUpperCase();
+  if (mode === 'MIN_ONLY') {
+    return -val; // lower value is worse
+  }
+  if (mode === 'RANGE') {
+    if (m.batas_min !== null && m.batas_max !== null) {
+      if (val < m.batas_min) return m.batas_min - val;
+      if (val > m.batas_max) return val - m.batas_max;
+      return Math.abs(val - (m.batas_min + m.batas_max) / 2);
+    }
+    if (m.batas_min !== null) return m.batas_min - val;
+    if (m.batas_max !== null) return val - m.batas_max;
+    return val;
+  }
+  return val; // MAX_ONLY / INFO_ONLY: higher value is worse
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -24,7 +69,14 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const mode = (searchParams.get('mode') || 'list').trim().toLowerCase();
-    const date = searchParams.get('date') || getTodayWib();
+    const rawDateParam = searchParams.get('date');
+    const date = rawDateParam !== null ? rawDateParam.trim() : getTodayWib();
+    if (!isValidCalendarYmd(date)) {
+      return NextResponse.json(
+        { error: 'Parameter tanggal (date) tidak valid. Gunakan format YYYY-MM-DD yang benar.' },
+        { status: 400 }
+      );
+    }
     const daysRaw = Number(searchParams.get('days') || '1');
     const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.floor(daysRaw), 1), 7) : 1;
     const endOffset = days - 1;
@@ -320,12 +372,49 @@ export async function PATCH(req: NextRequest) {
       if (!isCmmsAdmin(user.role_akses)) {
         return NextResponse.json({ error: 'Hanya Admin yang dapat mengubah PIC PM.' }, { status: 403 });
       }
-      await sql`
-        UPDATE jadwal_pm
-        SET responsible_party = ${String(new_pic)}
-        WHERE id_jadwal = ${Number(id_jadwal)}
+      const idJadwalNum = Number(id_jadwal);
+      if (!Number.isSafeInteger(idJadwalNum) || idJadwalNum <= 0) {
+        return NextResponse.json({ error: 'ID jadwal PM tidak valid.' }, { status: 400 });
+      }
+      const targetPic = String(new_pic || '').trim();
+      if (!targetPic) {
+        return NextResponse.json({ error: 'Pilih teknisi PIC tujuan.' }, { status: 400 });
+      }
+      const validTech = await sql`
+        SELECT nama_panggilan
+        FROM master_teknisi
+        WHERE LOWER(TRIM(nama_panggilan)) = LOWER(${targetPic})
+          AND aktif = TRUE
+          AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
+        LIMIT 1
       `;
-      return NextResponse.json({ success: true, message: `PIC jadwal PM diubah ke ${new_pic}.` });
+      if (!validTech[0]) {
+        return NextResponse.json(
+          { error: `Teknisi "${targetPic}" tidak terdaftar atau tidak aktif di master_teknisi.` },
+          { status: 400 }
+        );
+      }
+      const canonicalPic = String(validTech[0].nama_panggilan);
+      const updated = await sql`
+        UPDATE jadwal_pm
+        SET responsible_party = ${canonicalPic}
+        WHERE id_jadwal = ${idJadwalNum}
+          AND UPPER(TRIM(COALESCE(status, 'OPEN'))) = 'OPEN'
+        RETURNING id_jadwal
+      `;
+      if (!updated[0]) {
+        const existsRow = await sql`
+          SELECT status FROM jadwal_pm WHERE id_jadwal = ${idJadwalNum} LIMIT 1
+        `;
+        if (!existsRow[0]) {
+          return NextResponse.json({ error: 'Jadwal PM tidak ditemukan.' }, { status: 404 });
+        }
+        return NextResponse.json(
+          { error: 'Jadwal PM ini sudah selesai dikerjakan dan tidak dapat diganti PIC-nya.' },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ success: true, message: `PIC jadwal PM diubah ke ${canonicalPic}.` });
     }
 
     if (mode === 'REASSIGN_EQUIPMENT') {
@@ -425,6 +514,11 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
+    const idJadwalNum = Number(id_jadwal);
+    if (!Number.isSafeInteger(idJadwalNum) || idJadwalNum <= 0) {
+      return NextResponse.json({ error: 'ID jadwal PM tidak valid.' }, { status: 400 });
+    }
+
     const existingRows = await sql`
       SELECT
         j.*,
@@ -433,7 +527,7 @@ export async function PATCH(req: NextRequest) {
         t.batas_min, t.batas_warning, t.batas_max, t.aturan_eval
       FROM jadwal_pm j
       LEFT JOIN master_task_list t ON j.kode_task = t.kode_task
-      WHERE j.id_jadwal = ${Number(id_jadwal)}
+      WHERE j.id_jadwal = ${idJadwalNum}
         AND (${isCmmsAdmin(user.role_akses)} OR j.responsible_party = ${user.nama_panggilan})
       LIMIT 1
     `;
@@ -441,6 +535,13 @@ export async function PATCH(req: NextRequest) {
     const existing = existingRows[0];
     if (!existing) {
       return NextResponse.json({ error: 'Jadwal PM tidak ditemukan atau bukan tugas Anda.' }, { status: 403 });
+    }
+
+    if (String(existing.status || 'OPEN').trim().toUpperCase() !== 'OPEN') {
+      return NextResponse.json(
+        { error: 'Jadwal PM ini sudah selesai dikerjakan.' },
+        { status: 409 }
+      );
     }
 
     let pointDefs;
@@ -480,6 +581,9 @@ export async function PATCH(req: NextRequest) {
       na_reason: string | null;
       hasil_eval: string;
       is_primary: boolean;
+      aturan_eval: string;
+      batas_min: number | null;
+      batas_max: number | null;
     }> = [];
 
     if (pointDefs.length > 0) {
@@ -526,6 +630,9 @@ export async function PATCH(req: NextRequest) {
             na_reason: naReason,
             hasil_eval: 'NA',
             is_primary: Boolean(pt.is_primary),
+            aturan_eval: pt.aturan_eval ? String(pt.aturan_eval) : 'MAX_ONLY',
+            batas_min: pt.batas_min !== null && pt.batas_min !== undefined ? Number(pt.batas_min) : null,
+            batas_max: pt.batas_max !== null && pt.batas_max !== undefined ? Number(pt.batas_max) : null,
           });
           savedSummaries.push(`${label}: N/A (${naReason})`);
           continue;
@@ -569,6 +676,9 @@ export async function PATCH(req: NextRequest) {
           na_reason: null,
           hasil_eval: ptEval,
           is_primary: Boolean(pt.is_primary),
+          aturan_eval: ptCfg.aturan_eval,
+          batas_min: ptCfg.batas_min,
+          batas_max: ptCfg.batas_max,
         });
         savedSummaries.push(ptEval === 'INFO' ? `${label}: ${parsed} ${ptUnit}` : `${label}: ${parsed} ${ptUnit} (${ptEval})`);
         if (ptEval === 'NG') {
@@ -584,20 +694,24 @@ export async function PATCH(req: NextRequest) {
       if (existing.is_predictive) {
         const primaryNumeric = toPersist.filter((m) => m.is_primary && !m.is_na && m.nilai_aktual !== null);
         if (primaryNumeric.length > 0) {
-          const worst = primaryNumeric.reduce((a, b) =>
-            (b.nilai_aktual ?? -Infinity) > (a.nilai_aktual ?? -Infinity) ? b : a
-          );
+          const worst = primaryNumeric.reduce((a, b) => {
+            const sevA = EVAL_SEVERITY[a.hasil_eval] ?? 0;
+            const sevB = EVAL_SEVERITY[b.hasil_eval] ?? 0;
+            if (sevB !== sevA) return sevB > sevA ? b : a;
+            return pointSeverityScore(b) > pointSeverityScore(a) ? b : a;
+          });
           numericValue = worst.nilai_aktual;
           unit = worst.satuan;
         }
       }
 
-      if (toPersist.some((m) => m.hasil_eval === 'NG')) evalStatus = 'NG';
+      if (toPersist.length === 0) evalStatus = null;
+      else if (toPersist.some((m) => m.hasil_eval === 'NG')) evalStatus = 'NG';
       else if (toPersist.some((m) => m.hasil_eval === 'WARNING')) evalStatus = 'WARNING';
       else if (toPersist.some((m) => m.hasil_eval === 'NORMAL')) evalStatus = 'NORMAL';
-      else if (toPersist.some((m) => m.hasil_eval === 'INFO')) evalStatus = 'INFO';
       else if (toPersist.some((m) => m.hasil_eval === 'BELUM_DIEVALUASI')) evalStatus = 'BELUM_DIEVALUASI';
-      else if (toPersist.every((m) => m.hasil_eval === 'NA')) evalStatus = 'NA';
+      else if (toPersist.some((m) => m.hasil_eval === 'INFO')) evalStatus = 'INFO';
+      else if (toPersist.some((m) => m.hasil_eval === 'NA') && toPersist.every((m) => m.hasil_eval === 'NA')) evalStatus = 'NA';
     } else if (existing.is_predictive) {
       const parsed =
         nilai_aktual !== undefined && nilai_aktual !== null && String(nilai_aktual).trim() !== ''
@@ -685,7 +799,8 @@ export async function PATCH(req: NextRequest) {
           hasil_eval = ${evalStatus},
           executed_at = NOW(),
           executed_by = ${user.nama_panggilan}
-        WHERE id_jadwal = ${Number(id_jadwal)}
+        WHERE id_jadwal = ${idJadwalNum}
+          AND UPPER(TRIM(COALESCE(status, 'OPEN'))) = 'OPEN'
         RETURNING *
       `,
       ...(wantsSpk
@@ -730,6 +845,12 @@ export async function PATCH(req: NextRequest) {
     ]);
 
     const pmRow = txResults[toPersist.length]?.[0];
+    if (!pmRow) {
+      return NextResponse.json(
+        { error: 'Jadwal PM ini sudah selesai dikerjakan.' },
+        { status: 409 }
+      );
+    }
     let createdSpk: number | null = null;
 
     if (wantsSpk) {

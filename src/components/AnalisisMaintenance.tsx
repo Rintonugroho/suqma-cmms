@@ -23,6 +23,7 @@ import type {
   RunningStopItem,
   TrendPoint,
 } from '@/lib/availability';
+import { safeExcelText } from '@/lib/pmAnalytics';
 
 type ScopeKey = 'PRODUCTION' | 'UTILITY' | 'ALL';
 type PeriodPreset =
@@ -715,16 +716,16 @@ export default function AnalisisMaintenance({
     try {
       const XLSX = await import('xlsx');
       const rows = filteredPerf.map((r) => ({
-        'Kode Equipment': r.kode_equipment || '-',
-        'Machine Name': r.machine,
-        Group: r.grup_equipment || '-',
+        'Kode Equipment': safeExcelText(r.kode_equipment || '-'),
+        'Machine Name': safeExcelText(r.machine),
+        Group: safeExcelText(r.grup_equipment || '-'),
         'Availability (%)':
           r.availabilityPct !== null ? Number(r.availabilityPct.toFixed(1)) : 'N/A',
         'Total Downtime (min)': Math.round(r.downMs / 60000),
         'Breakdown Count': r.breakdownCount,
         'MTTR (min)': r.mttrMs !== null ? Math.round(r.mttrMs / 60000) : 'N/A',
         'MTBF (hr)': r.mtbfMs !== null ? Number((r.mtbfMs / 3600000).toFixed(1)) : 'N/A',
-        'Current Status': r.currentStatus,
+        'Current Status': safeExcelText(r.currentStatus),
       }));
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();

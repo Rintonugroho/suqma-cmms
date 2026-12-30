@@ -4,7 +4,7 @@ import SpkAssignModal from '@/components/SpkAssignModal';
 import type { QrResolvePayload } from '@/app/api/qr/resolve/route';
 import { fetchMasterCached, invalidateMasterCache } from '@/lib/clientCache';
 import dynamic from 'next/dynamic';
-import { type UserRole, isCmmsAdmin, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart, canAccessSparepartSubTab } from '@/lib/roles';
+import { type UserRole, isCmmsAdmin, canViewAllCmms, normalizeRole, canManageUsers, canExecuteMaintenance, canDeleteSpk, canEditMasterPart, canRegisterMasterPart, canAccessSparepartSubTab } from '@/lib/roles';
 
 import { wibInput, labelWib, downtimeMinutes, spanMinutes, spkTimeWarnings } from '@/lib/spk-time';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
@@ -219,16 +219,18 @@ export default function DashboardPage() {
   const bellButtonRef = useRef<HTMLButtonElement | null>(null);
   const notifCenter = useNotificationCenter(Boolean(currentUser));
 
+  const currentUserId = currentUser?.id_teknisi ?? null;
+  const currentUserRole = currentUser?.role_akses ?? null;
   useEffect(() => {
-    if (!currentUser) return;
-    if (normalizeRole(currentUser.role_akses) === 'PURCHASING') {
+    if (!currentUserId || !currentUserRole) return;
+    if (normalizeRole(currentUserRole) === 'PURCHASING') {
       const timer = window.setTimeout(() => {
         setActiveSection('sparepart');
         setSparepartSubTab('PO');
       }, 0);
       return () => window.clearTimeout(timer);
     }
-  }, [currentUser]);
+  }, [currentUserId, currentUserRole]);
   const [tab, setTab] = useState<'SPK' | 'PM' | 'USERS' | 'AVAILABILITY'>('AVAILABILITY');
   const [pmNearestDate, setPmNearestDate] = useState<string | null>(null);
   const [showPmFilter, setShowPmFilter] = useState(false);
@@ -373,14 +375,14 @@ export default function DashboardPage() {
   const checkAuth = useCallback(async () => {
     setAuthLoading(true);
     try {
-      const res = await fetch('/api/auth/me');
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
       const d = await res.json();
       setCurrentUser(d.user || null);
       setHasAdmin(Boolean(d.hasAdmin));
       setUnregisteredList(d.unregisteredList || []);
       if (d.user) {
         resetSpkFilters(d.user.role_akses);
-        setPmPic(isCmmsAdmin(d.user.role_akses) ? 'ALL' : d.user.nama_panggilan);
+        setPmPic(canViewAllCmms(d.user.role_akses) ? 'ALL' : d.user.nama_panggilan);
       } else if (!d.hasAdmin) {
         setAuthMode('REGISTER');
       }
@@ -529,7 +531,7 @@ export default function DashboardPage() {
   }, [loadPm]);
 
   const loadAdminUsers = useCallback(async () => {
-    const res = await fetch('/api/admin/users');
+    const res = await fetch('/api/admin/users', { cache: 'no-store' });
     if (res.ok) {
       const d = await res.json();
       const regs: PendingRegRow[] = d.pendingRegistrations || [];
@@ -566,7 +568,7 @@ export default function DashboardPage() {
     if (!currentUser) return;
     const timer = window.setTimeout(() => {
       void loadMaster();
-      if (isCmmsAdmin(currentUser.role_akses)) {
+      if (canManageUsers(currentUser.role_akses, currentUser.is_system_admin)) {
         void loadAdminUsers();
       }
     }, 0);
@@ -640,7 +642,7 @@ export default function DashboardPage() {
     if (res.ok && d.success) {
       setCurrentUser(d.user);
       resetSpkFilters(d.user.role_akses);
-      setPmPic(isCmmsAdmin(d.user.role_akses) ? 'ALL' : d.user.nama_panggilan);
+      setPmPic(canViewAllCmms(d.user.role_akses) ? 'ALL' : d.user.nama_panggilan);
       setLoginPass('');
     } else {
       setAuthMsg({ type: 'err', text: d.error || 'Gagal login.' });
@@ -657,6 +659,15 @@ export default function DashboardPage() {
     setAuthBusy(true);
     setAuthMsg(null);
 
+    const mappedJabatan =
+      regSeksi === 'Maintenance'
+        ? 'Engineer / Staff'
+        : ['Manager Maintenance', 'Plant Manager', 'Purchasing', 'Audit / Viewer'].includes(regSeksi)
+        ? regSeksi
+        : regSeksi === 'Lainnya'
+        ? 'Staff'
+        : `Teknisi ${regSeksi}`;
+
     const res = await fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -664,7 +675,7 @@ export default function DashboardPage() {
         id_teknisi: !hasAdmin ? (regPersonId === 'NEW' ? 'NEW' : Number(regPersonId)) : undefined,
         nama_karyawan: regNamaLengkap,
         nama_panggilan: regNamaPanggilan,
-        jabatan_role: regSeksi === 'Maintenance' ? 'Engineer / Staff' : `Teknisi ${regSeksi}`,
+        jabatan_role: mappedJabatan,
         seksi_line: regSeksi,
         username: regUsername,
         password: regPassword,
@@ -695,6 +706,26 @@ export default function DashboardPage() {
 
   function handleUniversalQrAction(payload: QrResolvePayload, actionId: string) {
     const d = payload.data || {};
+    const emitSparepartDeepLink = (subTab: SparepartSubTab) => {
+      const detail = {
+        subTab,
+        actionId,
+        item_id: d.item_id ? String(d.item_id) : undefined,
+        location: d.location ? String(d.location) : undefined,
+        pp_no: d.pp_no ? String(d.pp_no) : undefined,
+        po_no: d.po_no ? String(d.po_no) : undefined,
+        kode_equipment: d.kode_equipment ? String(d.kode_equipment) : undefined,
+        search: String(
+          d.item_id || d.po_no || d.pp_no || d.location || d.kode_equipment || payload.parsed.code || ''
+        ),
+      };
+      setSparepartSubTab(subTab);
+      handleSelectSection('sparepart');
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('suqma:sparepart-deeplink', { detail }));
+      }, 120);
+    };
+
     if (actionId === 'OPEN_EQUIPMENT') {
       const kode = String(d.kode_equipment || payload.parsed.code || '');
       if (kode) setSelectedEquipmentKode(kode);
@@ -715,44 +746,43 @@ export default function DashboardPage() {
       return;
     }
     if (actionId === 'OPEN_PM_EQ' || actionId === 'OPEN_PM_POINT') {
+      const query = String(d.kode_task || d.kode_equipment || d.equipment || payload.parsed.code || '').trim();
+      if (query) {
+        setPmSearch(query);
+        setPmPage(1);
+      }
       handleSelectSection('pm');
       return;
     }
     if (actionId === 'PART_ISSUE' || actionId === 'PART_RECEIVE') {
-      setSparepartSubTab('TRANSAKSI');
-      handleSelectSection('sparepart');
+      emitSparepartDeepLink('TRANSAKSI');
       return;
     }
     if (actionId === 'PART_OPNAME' || actionId === 'OPEN_OPNAME') {
       if (canAccessSparepartSubTab('OPNAME', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
-        setSparepartSubTab('OPNAME');
-        handleSelectSection('sparepart');
+        emitSparepartDeepLink('OPNAME');
       }
       return;
     }
     if (actionId === 'PART_CREATE_PP' || actionId === 'OPEN_PR_DOC') {
       if (canAccessSparepartSubTab('PR', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
-        setSparepartSubTab('PR');
-        handleSelectSection('sparepart');
+        emitSparepartDeepLink('PR');
       }
       return;
     }
     if (actionId === 'OPEN_PO_MONITORING') {
       if (canAccessSparepartSubTab('PO', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
-        setSparepartSubTab('PO');
-        handleSelectSection('sparepart');
+        emitSparepartDeepLink('PO');
       }
       return;
     }
     if (actionId === 'OPEN_PO_DOC') {
       if (canAccessSparepartSubTab('PO_DOC', currentUser?.role_akses, Boolean(currentUser?.is_system_admin))) {
-        setSparepartSubTab('PO_DOC');
-        handleSelectSection('sparepart');
+        emitSparepartDeepLink('PO_DOC');
       }
       return;
     }
-    setSparepartSubTab('KATALOG');
-    handleSelectSection('sparepart');
+    emitSparepartDeepLink('KATALOG');
   }
   async function handleOpenNotificationItem(item: NotificationItemDto) {
     setNotifCenterOpen(false);
@@ -871,7 +901,7 @@ export default function DashboardPage() {
       setTab('PM');
       void loadPm();
     } else if (section === 'pengaturan') {
-      if (currentUser?.role_akses === 'ADMIN') {
+      if (canManageUsers(currentUser?.role_akses, currentUser?.is_system_admin)) {
         setTab('USERS');
         void loadAdminUsers();
       }
@@ -893,7 +923,7 @@ export default function DashboardPage() {
       return;
     }
     try {
-      const lookupScope = isCmmsAdmin(currentUser?.role_akses) ? 'ALL' : 'ACCESSIBLE';
+      const lookupScope = canViewAllCmms(currentUser?.role_akses) ? 'ALL' : 'ACCESSIBLE';
       const res = await fetch(`/api/spk?no_spk=${encodeURIComponent(String(num))}&scope=${lookupScope}`, { cache: 'no-store' });
       if (!res.ok) {
         setBanner(`Gagal memuat SPK #${num}. Silakan coba kembali.`);
@@ -929,6 +959,7 @@ export default function DashboardPage() {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     } finally {
+      invalidateMasterCache();
       setCurrentUser(null);
       setTab('SPK');
       setAuthMode('LOGIN');
@@ -1315,7 +1346,7 @@ export default function DashboardPage() {
       setBanner(`Generator PM H-3 selesai: ${d.spk_pm_terbit} paket SPK PM diterbitkan untuk jadwal ${pmDate}.`);
       loadSpk();
     } else {
-      setBanner(d.error || 'Gagal generate SPK PM');
+      setBanner(d.error || d.message || 'Gagal generate SPK PM');
     }
   }
 
@@ -1473,7 +1504,7 @@ export default function DashboardPage() {
           {!hasAdmin ? (
             <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
               <b>Aktivasi Admin Pertama:</b> Belum ada akun Admin terdaftar. Buat akun Admin pertama di bawah ini
-              menggunakan kode verifikasi pabrik (<code>2027</code>).
+              menggunakan kode verifikasi pabrik.
             </div>
           ) : (
             <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-900 p-1">
@@ -1797,7 +1828,7 @@ export default function DashboardPage() {
                   <input
                     type="password"
                     required
-                    placeholder="Masukkan PIN pabrik (2027)"
+                    placeholder="Masukkan PIN verifikasi pabrik"
                     value={regSetupPin}
                     onChange={(e) => setRegSetupPin(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-amber-500/60 bg-slate-900 p-2.5 text-sm text-white"
@@ -2480,7 +2511,8 @@ export default function DashboardPage() {
                 <AdminUsersPanel
                   currentUserId={currentUser.id_teknisi}
                   onChanged={() => {
-                    void loadMaster();
+                    invalidateMasterCache();
+                    void loadMaster(true);
                   }}
                 />
               ) : null
@@ -2608,7 +2640,7 @@ export default function DashboardPage() {
               </select>
             </div>
 
-            {currentUser?.role_akses === 'ADMIN' && <label className="block text-xs"><input type="checkbox" checked={correctTimes} onChange={e => setCorrectTimes(e.target.checked)} /> Koreksi waktu berdasarkan log shift</label>}
+            {isCmmsAdmin(currentUser?.role_akses) && <label className="block text-xs"><input type="checkbox" checked={correctTimes} onChange={e => setCorrectTimes(e.target.checked)} /> Koreksi waktu berdasarkan log shift</label>}
             {correctTimes && <div className="space-y-2"><label className="block text-xs">Kejadian (WIB)<input type="datetime-local" value={eventWib} onChange={e=>setEventWib(e.target.value)} className="block w-full rounded border p-2" /></label><label className="block text-xs">Alasan koreksi dan referensi log shift<input required value={reason} onChange={e=>setReason(e.target.value)} className="block w-full rounded border p-2" /></label></div>}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div><label className="block text-xs font-semibold">Mesin stop sejak (WIB)<input type="datetime-local" value={stopWib} disabled={!!editingSpk.stop_at && !correctTimes} onChange={e=>setStopWib(e.target.value)} className="block w-full rounded border p-2" /></label>

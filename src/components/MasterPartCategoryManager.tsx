@@ -29,32 +29,6 @@ export default function MasterPartCategoryManager({
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const allowExport = typeof canExport === 'boolean' ? canExport : canEdit;
-
-  async function handleExportExcel() {
-    setExporting(true);
-    setNotice(null);
-    try {
-      const qs = new URLSearchParams({ type: 'kategori_sparepart', category: catFilter });
-      if (search.trim()) qs.set('q', search.trim());
-      const res = await fetch('/api/master/export?' + qs.toString(), { cache: 'no-store' });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        setNotice({ type: 'err', text: err.error || 'Gagal mengekspor Kategori Sparepart.' });
-        return;
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Master_Kategori_Sparepart_SUQMA_${new Date().toISOString().slice(0, 10)}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } finally {
-      setExporting(false);
-    }
-  }
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Filter
@@ -87,7 +61,34 @@ export default function MasterPartCategoryManager({
   const [renamingFamily, setRenamingFamily] = useState<string | null>(null);
   const [renameFamilyTo, setRenameFamilyTo] = useState('');
 
-  const loadData = useCallback(async () => {
+  async function handleExportExcel() {
+    setExporting(true);
+    setNotice(null);
+    try {
+      const qs = new URLSearchParams({ type: 'kategori_sparepart', category: catFilter });
+      if (catFilter !== 'ALL' && familyFilter !== 'ALL') qs.set('family', familyFilter);
+      if (search.trim()) qs.set('q', search.trim());
+      const res = await fetch('/api/master/export?' + qs.toString(), { cache: 'no-store' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setNotice({ type: 'err', text: err.error || 'Gagal mengekspor Kategori Sparepart.' });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Master_Kategori_Sparepart_SUQMA_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function loadData() {
     setLoading(true);
     try {
       const res = await fetch('/api/sparepart/categories', { cache: 'no-store' });
@@ -102,13 +103,33 @@ export default function MasterPartCategoryManager({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let active = true;
+    fetch('/api/sparepart/categories', { cache: 'no-store' })
+      .then(async (res) => ({ ok: res.ok, d: await res.json() }))
+      .then(({ ok, d }) => {
+        if (!active) return;
+        if (!ok) {
+          setNotice({ type: 'err', text: d.error || 'Gagal memuat kategori sparepart.' });
+          return;
+        }
+        setRows(Array.isArray(d.data) ? d.data : []);
+      })
+      .catch(() => {
+        if (active) setNotice({ type: 'err', text: 'Gagal terhubung ke server.' });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function notifyChanged() {
+    invalidateMasterCache();
     window.dispatchEvent(new Event('suqma:refresh-part-categories'));
   }
 

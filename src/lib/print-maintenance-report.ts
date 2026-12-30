@@ -33,6 +33,13 @@ function fmtHrs(ms: number | null): string {
   return (ms / 3600000).toFixed(1) + 'j';
 }
 
+function fmtAgingCell(hours: number, lang: 'id' | 'en'): string {
+  if (hours >= 24) {
+    return `${(hours / 24).toFixed(1)}${lang === 'en' ? 'd' : 'hr'}`;
+  }
+  return `${hours}${lang === 'en' ? 'h' : 'j'}`;
+}
+
 function fmtWibTime(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -235,7 +242,7 @@ export function printMaintenanceReportPdf(
           <td>${esc(r.masalah)}</td>
           <td class="center">${esc(r.shift)}</td>
           <td>${esc(r.teknisi)}</td>
-          <td class="nowrap">${r.aging_hours >= 24 ? `${(r.aging_hours / 24).toFixed(1)}h` : `${r.aging_hours}j`}</td>
+          <td class="nowrap">${esc(fmtAgingCell(r.aging_hours, lang))}</td>
           <td class="nowrap"><strong>${esc(r.status_at_period_end)}</strong></td>
           <td>${esc(r.waiting_part)}</td>
           <td>${esc(r.follow_up)}</td>
@@ -420,15 +427,31 @@ export function printMaintenanceReportPdf(
 </body>
 </html>`;
 
+  const autoPrintScript = `
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () { window.print(); }, 250);
+    });
+  </script>`;
+  const htmlEnd = `
+</body>
+</html>`;
+  const baseHtml = html.replace(
+    /\s*<script>\s*window\.addEventListener\('load'[\s\S]*?<\/script>\s*<\/body>\s*<\/html>\s*$/,
+    ''
+  );
+  const popupHtml = `${baseHtml}${autoPrintScript}${htmlEnd}`;
+  const iframeHtml = `${baseHtml}${htmlEnd}`;
+
   const w = window.open('', '_blank', 'width=1280,height=820');
   if (w) {
     w.document.open();
-    w.document.write(html);
+    w.document.write(popupHtml);
     w.document.close();
     return;
   }
 
-  // Fallback jika pop-up diblokir browser / WebView Android
+  // Fallback jika pop-up diblokir browser / WebView Android (tanpa auto-print script ganda)
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -437,15 +460,31 @@ export function printMaintenanceReportPdf(
   iframe.style.height = '0';
   iframe.style.border = '0';
   document.body.appendChild(iframe);
-  const doc = iframe.contentWindow?.document;
-  if (doc) {
+  const win = iframe.contentWindow;
+  const doc = win?.document;
+  if (win && doc) {
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      iframe.remove();
+    };
+    win.addEventListener('afterprint', cleanup, { once: true });
+    const safetyTimer = window.setTimeout(cleanup, 60_000);
+    win.addEventListener('afterprint', () => window.clearTimeout(safetyTimer), { once: true });
+
     doc.open();
-    doc.write(html);
+    doc.write(iframeHtml);
     doc.close();
-    setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => iframe.remove(), 2000);
+    window.setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        cleanup();
+      }
     }, 300);
+  } else {
+    iframe.remove();
   }
 }

@@ -5,7 +5,7 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { sendRolePushNotification } from '@/lib/notify';
 import { canManageInventory, canPostOpname, canAccessStockOpname } from '@/lib/roles';
-import { getWibDateString } from '@/lib/sparepart';
+import { getWibDateString, parsePositiveInt, toNumber } from '@/lib/sparepart';
 
 let opInfraPromise: Promise<void> | null = null;
 async function ensureOpInfra(): Promise<void> {
@@ -55,7 +55,9 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const processStatus = (searchParams.get('status') || 'ALL').trim().toUpperCase();
     const q = (searchParams.get('q') || '').trim();
-    const limit = Math.min(500, Math.max(10, Number(searchParams.get('limit') || 200)));
+    const page = parsePositiveInt(searchParams.get('page'), 1, 1, 100000);
+    const limit = parsePositiveInt(searchParams.get('limit'), 200, 10, 500);
+    const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
 
     const rows = await sql`
@@ -79,6 +81,7 @@ export async function GET(req: NextRequest) {
                 WHEN t.tx_type = 'IN' THEN t.qty
                 WHEN t.tx_type = 'OUT' THEN -t.qty
                 WHEN t.tx_type = 'OPNAME_ADJ' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
+                WHEN t.tx_type = 'REVERSAL' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
                 ELSE 0
               END
             )::float8
@@ -104,6 +107,7 @@ export async function GET(req: NextRequest) {
         o.opname_date DESC,
         o.created_at DESC
       LIMIT ${limit}
+      OFFSET ${offset}
     `;
 
     return NextResponse.json({ data: rows });
@@ -114,16 +118,8 @@ export async function GET(req: NextRequest) {
 }
 
 function parseStrictActualStock(raw: unknown): number | null {
-  if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
-  if (typeof raw === 'number') {
-    if (!Number.isFinite(raw) || raw < 0) return null;
-    return Math.round(raw * 10000) / 10000;
-  }
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim().replace(',', '.');
-  if (!trimmed || !/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
-  const n = Number(trimmed);
-  if (!Number.isFinite(n) || n < 0) return null;
+  const n = toNumber(raw);
+  if (n === null || n < 0) return null;
   return Math.round(n * 10000) / 10000;
 }
 
@@ -131,7 +127,10 @@ export async function POST(req: NextRequest) {
   try {
     await ensureOpInfra();
     const user = await getSessionUser();
-    if (!user || !canManageInventory(user.role_akses)) {
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canManageInventory(user.role_akses)) {
       return NextResponse.json(
         { error: 'Hanya Staff/Supervisor atau Manager Maintenance yang dapat membuat draf Stock Opname.' },
         { status: 403 }
@@ -152,7 +151,7 @@ export async function POST(req: NextRequest) {
     }
 
     const partRows = await sql`
-      SELECT item_id, descriptions, location, current_stock::float8 AS current_stock
+      SELECT item_id, descriptions, category, aktif, location, current_stock::float8 AS current_stock
       FROM master_parts
       WHERE item_id = ${itemId}
       LIMIT 1
@@ -160,6 +159,18 @@ export async function POST(req: NextRequest) {
     const part = partRows[0];
     if (!part) {
       return NextResponse.json({ error: `Item ${itemId} tidak ditemukan.` }, { status: 404 });
+    }
+    if (part.aktif === false) {
+      return NextResponse.json(
+        { error: `Item ${itemId} berstatus Nonaktif dan tidak dapat dibuatkan draf Stock Opname.` },
+        { status: 400 }
+      );
+    }
+    if (String(part.category || '').trim().toUpperCase() === 'SERVICE') {
+      return NextResponse.json(
+        { error: `Item ${itemId} berkategori Jasa (SERVICE) bersifat non-stok dan tidak dapat dilakukan Stock Opname.` },
+        { status: 400 }
+      );
     }
 
     const capturedAtIso = parseCapturedAtIso(body.captured_at) || new Date().toISOString();
@@ -171,6 +182,7 @@ export async function POST(req: NextRequest) {
           WHEN tx_type = 'IN' THEN qty
           WHEN tx_type = 'OUT' THEN -qty
           WHEN tx_type = 'OPNAME_ADJ' THEN (COALESCE(stock_after, 0) - COALESCE(stock_before, 0))
+          WHEN tx_type = 'REVERSAL' THEN (COALESCE(stock_after, 0) - COALESCE(stock_before, 0))
           ELSE 0
         END
       ), 0)::float8 AS net_after
@@ -273,14 +285,21 @@ export async function PATCH(req: NextRequest) {
       const targetBatch = action === 'POST_BATCH' ? batchId : null;
       const auditIdsParam = auditIds.length > 0 ? auditIds : null;
       const bulkPosted = await sql`
-        WITH target_drafts AS (
-          SELECT DISTINCT ON (l.item_id)
-            l.audit_id, l.item_id, l.actual_stock, l.remark,
+        WITH locked_logs AS (
+          SELECT
+            l.audit_id, l.item_id, l.actual_stock, l.remark, l.created_at,
             COALESCE(l.captured_at, l.created_at) AS captured_ts
           FROM stock_opname_logs l
           WHERE l.process_status = 'DRAFT'
             AND (${auditIdsParam}::text[] IS NULL OR l.audit_id = ANY(${auditIdsParam}::text[]))
             AND (${targetBatch}::text IS NULL OR l.batch_id = ${targetBatch})
+          ORDER BY l.item_id, l.created_at DESC
+          FOR UPDATE OF l
+        ),
+        target_drafts AS (
+          SELECT DISTINCT ON (l.item_id)
+            l.audit_id, l.item_id, l.actual_stock, l.remark, l.captured_ts
+          FROM locked_logs l
           ORDER BY l.item_id, l.created_at DESC
         ),
         locked_parts AS (
@@ -293,6 +312,7 @@ export async function PATCH(req: NextRequest) {
                   WHEN t.tx_type = 'IN' THEN t.qty
                   WHEN t.tx_type = 'OUT' THEN -t.qty
                   WHEN t.tx_type = 'OPNAME_ADJ' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
+                  WHEN t.tx_type = 'REVERSAL' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
                   ELSE 0
                 END
               )
@@ -502,8 +522,24 @@ export async function PATCH(req: NextRequest) {
       const txCode = `ADJ-${auditId}`;
 
       const posted = await sql`
-        WITH prev AS (
+        WITH locked_log AS (
           SELECT
+            l.audit_id,
+            l.item_id,
+            l.actual_stock,
+            l.remark AS log_remark,
+            COALESCE(l.captured_at, l.created_at) AS captured_ts
+          FROM stock_opname_logs l
+          WHERE l.audit_id = ${auditId}
+            AND l.process_status = 'DRAFT'
+          FOR UPDATE
+        ),
+        prev AS (
+          SELECT
+            ll.audit_id,
+            ll.actual_stock,
+            ll.log_remark,
+            ll.captured_ts,
             mp.item_id, mp.current_stock, mp.unit, mp.kode_equipment, mp.equipment, mp.location,
             COALESCE((
               SELECT SUM(
@@ -511,21 +547,22 @@ export async function PATCH(req: NextRequest) {
                   WHEN t.tx_type = 'IN' THEN t.qty
                   WHEN t.tx_type = 'OUT' THEN -t.qty
                   WHEN t.tx_type = 'OPNAME_ADJ' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
+                  WHEN t.tx_type = 'REVERSAL' THEN (COALESCE(t.stock_after, 0) - COALESCE(t.stock_before, 0))
                   ELSE 0
                 END
               )
               FROM part_transactions t
               WHERE t.item_id = mp.item_id
-                AND t.created_at > ${op.captured_ts}::timestamptz
+                AND t.created_at > ll.captured_ts
             ), 0) AS net_after
           FROM master_parts mp
-          WHERE mp.item_id = ${op.item_id}
+          JOIN locked_log ll ON ll.item_id = mp.item_id
           FOR UPDATE OF mp
         ),
         calc AS (
           SELECT
             *,
-            (${actualStock}::numeric + net_after) AS target_stock
+            (actual_stock + net_after) AS target_stock
           FROM prev
         ),
         upd_part AS (
@@ -536,6 +573,8 @@ export async function PATCH(req: NextRequest) {
             AND c.target_stock >= 0
           RETURNING
             mp.item_id,
+            c.audit_id,
+            c.log_remark,
             c.current_stock AS stock_before,
             mp.current_stock AS stock_after,
             c.net_after,
@@ -562,7 +601,7 @@ export async function PATCH(req: NextRequest) {
             ${user.nama_karyawan},
             u.location,
             TRIM(
-              COALESCE(${op.remark || null}::text, 'Posting Stock Opname ' || ${auditId}) ||
+              COALESCE(u.log_remark, 'Posting Stock Opname ' || u.audit_id) ||
               CASE
                 WHEN u.net_after <> 0 THEN ' [Mutasi pasca-hitung: ' || CASE WHEN u.net_after > 0 THEN '+' ELSE '' END || u.net_after::text || ']'
                 ELSE ''
@@ -593,7 +632,7 @@ export async function PATCH(req: NextRequest) {
             posted_by      = ${user.nama_karyawan},
             posted_at      = NOW()
           FROM upd_part u
-          WHERE l.audit_id = ${auditId}
+          WHERE l.audit_id = u.audit_id
             AND l.process_status = 'DRAFT'
           RETURNING
             l.audit_id, l.item_id,
@@ -608,12 +647,22 @@ export async function PATCH(req: NextRequest) {
       `;
 
       if (!posted[0]) {
+        const recheckLog = await sql`
+          SELECT process_status FROM stock_opname_logs WHERE audit_id = ${auditId} LIMIT 1
+        `;
+        if (!recheckLog[0] || recheckLog[0].process_status !== 'DRAFT') {
+          return NextResponse.json(
+            { error: 'Draf opname sudah diposting atau dibatalkan oleh pengguna lain.' },
+            { status: 409 }
+          );
+        }
         const negCheck = await sql`
           SELECT COALESCE(SUM(
             CASE
               WHEN tx_type = 'IN' THEN qty
               WHEN tx_type = 'OUT' THEN -qty
               WHEN tx_type = 'OPNAME_ADJ' THEN (COALESCE(stock_after, 0) - COALESCE(stock_before, 0))
+              WHEN tx_type = 'REVERSAL' THEN (COALESCE(stock_after, 0) - COALESCE(stock_before, 0))
               ELSE 0
             END
           ), 0)::float8 AS net_after

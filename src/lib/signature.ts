@@ -140,27 +140,52 @@ export function sanitizeSignatureDataUrl(raw?: string | null): string | null {
   return s;
 }
 
+function normalizePersonName(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function findSignatureByName(
   entries: SignatureMapEntry[],
   approverName?: string | null
 ): string | null {
-  const target = String(approverName || '').trim().toLowerCase();
+  const target = normalizePersonName(approverName);
   if (!target || entries.length === 0) return null;
 
-  const exact = entries.find(
-    (e) =>
-      e.nama_karyawan.trim().toLowerCase() === target ||
-      e.nama_panggilan.trim().toLowerCase() === target
-  );
+  const exact = entries.find((e) => {
+    const full = normalizePersonName(e.nama_karyawan);
+    const nick = normalizePersonName(e.nama_panggilan);
+    return (full && full === target) || (nick && nick === target);
+  });
   if (exact?.signature_url) return sanitizeSignatureDataUrl(exact.signature_url);
 
-  const partial = entries.find((e) => {
-    const full = e.nama_karyawan.trim().toLowerCase();
-    const nick = e.nama_panggilan.trim().toLowerCase();
-    return (
-      (full.length >= 3 && (target.includes(full) || full.includes(target))) ||
-      (nick.length >= 3 && (target.includes(nick) || nick.includes(target)))
-    );
+  const targetTokens = target.split(' ').filter((t) => t.length >= 2);
+  if (targetTokens.length === 0) return null;
+  const targetTokenSet = new Set(targetTokens);
+
+  const tokenMatches = entries.filter((e) => {
+    const full = normalizePersonName(e.nama_karyawan);
+    const nick = normalizePersonName(e.nama_panggilan);
+    const fullTokens = full ? full.split(' ').filter((t) => t.length >= 2) : [];
+    const nickTokens = nick ? nick.split(' ').filter((t) => t.length >= 2) : [];
+
+    if (nickTokens.length > 0 && nickTokens.every((t) => targetTokenSet.has(t))) {
+      return true;
+    }
+    if (fullTokens.length > 0) {
+      const fullTokenSet = new Set(fullTokens);
+      if (targetTokens.every((t) => fullTokenSet.has(t))) return true;
+      if (fullTokens.every((t) => targetTokenSet.has(t))) return true;
+    }
+    return false;
   });
-  return sanitizeSignatureDataUrl(partial?.signature_url);
+
+  if (tokenMatches.length === 1 && tokenMatches[0].signature_url) {
+    return sanitizeSignatureDataUrl(tokenMatches[0].signature_url);
+  }
+  return null;
 }

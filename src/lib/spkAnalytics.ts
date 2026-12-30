@@ -140,11 +140,16 @@ export function extractDateYmd(v: string | Date | null | undefined): string {
 export function getEventTimestampMs(row: RawSpkRow): number | null {
   const ymd = extractDateYmd(row.tanggal);
   const rawClock = String(row.jam_kejadian || '').trim();
-  const clock = /^\d{2}:\d{2}(:\d{2})?$/.test(rawClock)
-    ? rawClock.length === 5
-      ? `${rawClock}:00`
-      : rawClock
-    : '08:00:00';
+  const match = rawClock.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/);
+  let clock = '08:00:00';
+  if (match) {
+    const hh = Number(match[1]);
+    const mm = Number(match[2]);
+    const ss = match[3] ? Number(match[3]) : 0;
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+      clock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+    }
+  }
   if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
     const ms = Date.parse(`${ymd}T${clock}+07:00`);
     if (Number.isFinite(ms)) return ms;
@@ -155,6 +160,16 @@ export function getEventTimestampMs(row: RawSpkRow): number | null {
     if (Number.isFinite(ms)) return ms;
   }
   return null;
+}
+
+function safeDowntimeMinutes(row: RawSpkRow, now: number): number | null {
+  const st = normalizeSpkStatus(row.status);
+  if (st === 'CLOSED' && row.stop_at && !row.ready_at) {
+    const fallbackEnd = row.selesai_perbaikan || row.closed_at || null;
+    if (!fallbackEnd) return null;
+    return downtimeMinutes({ ...row, ready_at: fallbackEnd }, now);
+  }
+  return downtimeMinutes(row, now);
 }
 
 export function getReportReceivedMs(row: RawSpkRow): number | null {
@@ -263,7 +278,8 @@ function matchesStaticFilters(
   const st = normalizeSpkStatus(row.status);
   const techs = splitTechnicians(row.teknisi);
   const isWaitingPart =
-    st === 'PENDING PART' || String(row.apakah_menunggu_part || '').trim().toUpperCase() === 'Y';
+    st !== 'CLOSED' &&
+    (st === 'PENDING PART' || String(row.apakah_menunggu_part || '').trim().toUpperCase() === 'Y');
 
   if (f.scope === 'UTILITY' && !isUtilityGroup(grp)) return false;
   if (f.scope === 'PRODUCTION' && isUtilityGroup(grp)) return false;
@@ -302,7 +318,13 @@ function computeMergedDowntimeByMachine(
     const stopIso = toIsoOrNull(r.stop_at);
     if (!stopIso) continue;
     const start = Date.parse(stopIso);
-    const readyIso = toIsoOrNull(r.ready_at);
+    const st = normalizeSpkStatus(r.status);
+    const readyIso =
+      toIsoOrNull(r.ready_at) ||
+      (st === 'CLOSED'
+        ? toIsoOrNull(r.selesai_perbaikan) || toIsoOrNull(r.closed_at)
+        : null);
+    if (st === 'CLOSED' && !readyIso) continue;
     const end = readyIso ? Date.parse(readyIso) : null;
     if (!Number.isFinite(start) || start > hi) continue;
     if (end !== null && (!Number.isFinite(end) || end < start)) continue;
@@ -1016,7 +1038,7 @@ export function buildSpkAnalytics({
           sparepart_dipakai: s.sparepart_dipakai || '—',
           teknisi: s.teknisi || null,
           status: normalizeSpkStatus(s.status),
-          downtimeMin: downtimeMinutes(s, now),
+          downtimeMin: safeDowntimeMinutes(s, now),
         })),
       };
     })
@@ -1095,7 +1117,7 @@ export function buildSpkAnalytics({
   const detailEnriched = baseTableSource
     .map((r) => {
       const st = normalizeSpkStatus(r.status);
-      const dtMin = downtimeMinutes(r, now);
+      const dtMin = safeDowntimeMinutes(r, now);
       const recvMs = getReportReceivedMs(r);
       const agingMin =
         st !== 'CLOSED' && recvMs !== null && now >= recvMs
@@ -1125,7 +1147,8 @@ export function buildSpkAnalytics({
         hasPic: techs.length > 0,
         status: st,
         isPendingPart:
-          st === 'PENDING PART' || String(r.apakah_menunggu_part || '').trim().toUpperCase() === 'Y',
+          st !== 'CLOSED' &&
+          (st === 'PENDING PART' || String(r.apakah_menunggu_part || '').trim().toUpperCase() === 'Y'),
         downtimeMin: dtMin,
         agingMin,
         start_perbaikan: toIsoOrNull(r.start_perbaikan),

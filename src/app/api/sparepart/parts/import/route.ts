@@ -3,6 +3,9 @@ import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { canManageUsers } from '@/lib/roles';
+import { toNumber } from '@/lib/sparepart';
+
+const MAX_IMPORT_ROWS = 2000;
 
 const ALLOWED_CATEGORIES = new Set(['MECHANICAL', 'ELECTRICAL', 'CONSUMABLE', 'SERVICE']);
 const CATEGORY_PREFIX: Record<string, string> = {
@@ -46,10 +49,10 @@ function parseBoolFlag(raw: string): boolean {
 }
 
 function parseOptionalNumber(raw: string): number | null {
-  const clean = raw.replace(/,/g, '').trim();
-  if (!clean) return null;
-  const n = Number(clean);
-  return Number.isFinite(n) ? n : NaN;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const n = toNumber(trimmed);
+  return n === null ? NaN : n;
 }
 
 export async function POST(req: NextRequest) {
@@ -207,7 +210,9 @@ export async function POST(req: NextRequest) {
     let skippedCount = 0;
     const errors: Array<{ row: number; item_id: string; reason: string }> = [];
 
-    const maxRow = Math.min(ws.rowCount, 2001);
+    const totalDataRows = Math.max(0, ws.rowCount - 1);
+    const truncatedCount = Math.max(0, totalDataRows - MAX_IMPORT_ROWS);
+    const maxRow = Math.min(ws.rowCount, MAX_IMPORT_ROWS + 1);
     for (let r = 2; r <= maxRow; r++) {
       const row = ws.getRow(r);
       const getVal = (col: number | null) => (col ? cellToText(row.getCell(col).value) : '');
@@ -256,12 +261,15 @@ export async function POST(req: NextRequest) {
         (curStockNum !== null && (Number.isNaN(curStockNum) || curStockNum < 0)) ||
         (minStockNum !== null && (Number.isNaN(minStockNum) || minStockNum < 0)) ||
         (maxStockNum !== null && (Number.isNaN(maxStockNum) || maxStockNum < 0)) ||
-        (leadNum !== null && (Number.isNaN(leadNum) || leadNum < 0))
+        (leadNum !== null && (Number.isNaN(leadNum) || leadNum < 1))
       ) {
         errors.push({
           row: r,
           item_id: rawId || '(Auto)',
-          reason: 'Nilai angka Current Stock / Min Stock / Max Stock / Lead Time tidak valid atau negatif.',
+          reason:
+            leadNum !== null && !Number.isNaN(leadNum) && leadNum < 1
+              ? 'Nilai Lead Time minimal 1 hari.'
+              : 'Nilai angka Current Stock / Min Stock / Max Stock / Lead Time tidak valid atau negatif.',
         });
         continue;
       }
@@ -269,7 +277,15 @@ export async function POST(req: NextRequest) {
       const currentStock = isService ? 0 : curStockNum ?? 0;
       const minStock = isService ? 0 : minStockNum ?? 1;
       const maxStock = isService ? null : maxStockNum;
-      const leadTimeDays = leadNum !== null ? Math.round(leadNum) : 7;
+      if (!isService && maxStock !== null && maxStock < minStock) {
+        errors.push({
+          row: r,
+          item_id: rawId || '(Auto)',
+          reason: `Stok Maksimum (${maxStock}) tidak boleh lebih kecil dari Stok Minimum (${minStock}).`,
+        });
+        continue;
+      }
+      const leadTimeDays = leadNum !== null ? Math.max(1, Math.round(leadNum)) : 7;
 
       const rawLocImp = getVal(idxLocalImp).toLowerCase();
       const localImport = rawLocImp === 'import' ? 'Import' : 'Local';
@@ -343,7 +359,7 @@ export async function POST(req: NextRequest) {
               sub_equipment = ${subEquipment},
               location = COALESCE(${location}::text, location),
               min_stock = ${minStock}::numeric,
-              max_stock = COALESCE(${maxStock}::numeric, max_stock),
+              max_stock = CASE WHEN ${isService}::boolean THEN NULL ELSE COALESCE(${maxStock}::numeric, max_stock) END,
               lead_time_days = ${leadTimeDays}::int,
               local_import = ${localImport},
               risk_level = ${riskLevel},
@@ -425,15 +441,24 @@ export async function POST(req: NextRequest) {
     if (updatedCount > 0) messageParts.push(`${updatedCount} diperbarui`);
     if (skippedCount > 0) messageParts.push(`${skippedCount} dilewati`);
     if (errors.length > 0) messageParts.push(`${errors.length} baris gagal`);
+    const warning =
+      truncatedCount > 0
+        ? `Peringatan: File berisi ${totalDataRows} baris data; hanya ${MAX_IMPORT_ROWS} baris pertama yang diproses (${truncatedCount} baris selebihnya tidak diimpor).`
+        : null;
+    if (warning) {
+      messageParts.push(`${truncatedCount} baris melewati batas ${MAX_IMPORT_ROWS} baris`);
+    }
 
     return NextResponse.json({
       success: true,
       insertedCount,
       updatedCount,
       skippedCount,
+      truncatedCount,
+      ...(warning ? { warning } : {}),
       errorCount: errors.length,
       errors: errors.slice(0, 50),
-      message: `Import Excel selesai: ${messageParts.join(', ')}.`,
+      message: `Import Excel selesai: ${messageParts.join(', ')}.${warning ? ` ${warning}` : ''}`,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memproses file Excel sparepart';

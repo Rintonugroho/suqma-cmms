@@ -7,6 +7,7 @@ import { sql } from '@/lib/db';
 import { report, productionDay } from '@/lib/availability';
 import { buildMaintenanceReportData, parseMaintenanceReportParams } from '@/lib/maintenanceReport';
 import { safeExcelText } from '@/lib/pmAnalytics';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
 function parseDateParam(raw: string | null): string | null {
   if (!raw) return null;
@@ -344,6 +345,7 @@ export async function GET(req: NextRequest) {
           SELECT no_spk, equipment, sub_equipment, stop_at, masalah, teknisi, action, status
           FROM spk_corrective
           WHERE stop_at <= CURRENT_TIMESTAMP AND (ready_at IS NULL OR ready_at > CURRENT_TIMESTAMP)
+            AND UPPER(TRIM(status)) <> 'CLOSED'
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
           ORDER BY stop_at ASC
         `,
@@ -383,7 +385,15 @@ export async function GET(req: NextRequest) {
         { header: 'Tindakan Terakhir', key: 'action', width: 35 },
       ];
       stopped.forEach((r) =>
-        ws1.addRow({ ...r, stop_at: fmtDateTimeWib(r.stop_at), teknisi: r.teknisi || '-' })
+        ws1.addRow({
+          no_spk: r.no_spk,
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          stop_at: fmtDateTimeWib(r.stop_at),
+          teknisi: safeExcelText(r.teknisi || '-'),
+          masalah: safeExcelText(r.masalah),
+          action: safeExcelText(r.action),
+        })
       );
 
       const ws2 = wb.addWorksheet('SPK Tanpa PIC');
@@ -397,7 +407,18 @@ export async function GET(req: NextRequest) {
         { header: 'Kondisi', key: 'kondisi_mesin_saat_lapor', width: 24 },
         { header: 'Masalah', key: 'masalah', width: 35 },
       ];
-      unassigned.forEach((r) => ws2.addRow({ ...r, tanggal: fmtDate(r.tanggal) }));
+      unassigned.forEach((r) =>
+        ws2.addRow({
+          no_spk: r.no_spk,
+          tanggal: fmtDate(r.tanggal),
+          jam_kejadian: safeExcelText(r.jam_kejadian),
+          shift: safeExcelText(r.shift),
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          kondisi_mesin_saat_lapor: safeExcelText(r.kondisi_mesin_saat_lapor),
+          masalah: safeExcelText(r.masalah),
+        })
+      );
 
       const ws3 = wb.addWorksheet('Pending Part');
       ws3.columns = [
@@ -410,7 +431,18 @@ export async function GET(req: NextRequest) {
         { header: 'Tindakan / Tindak Lanjut', key: 'action', width: 35 },
         { header: 'Status', key: 'status', width: 16 },
       ];
-      pending.forEach((r) => ws3.addRow({ ...r, tanggal: fmtDate(r.tanggal) }));
+      pending.forEach((r) =>
+        ws3.addRow({
+          no_spk: r.no_spk,
+          tanggal: fmtDate(r.tanggal),
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          teknisi: safeExcelText(r.teknisi),
+          sparepart_dipakai: safeExcelText(r.sparepart_dipakai),
+          action: safeExcelText(r.action),
+          status: safeExcelText(r.status),
+        })
+      );
     } else if (type === 'spk') {
       const fromDate = parseDateParam(q.get('from'));
       const toDate = parseDateParam(q.get('to'));
@@ -468,7 +500,30 @@ export async function GET(req: NextRequest) {
         { header: 'Durasi perbaikan (menit)', key: 'repair', width: 22 },
         { header: 'Downtime tiket (Menit)', key: 'total_downtime_menit', width: 18 },
       ];
-      rows.forEach((r) => ws.addRow({ ...r, tanggal: fmtDate(r.tanggal), timestamp_input: fmtDateTimeWib(r.timestamp_input), stop_at: fmtDateTimeWib(r.stop_at), ready_at: fmtDateTimeWib(r.ready_at), start_perbaikan: fmtDateTimeWib(r.start_perbaikan), selesai_perbaikan: fmtDateTimeWib(r.selesai_perbaikan), repair: spanMinutes(r.start_perbaikan, r.selesai_perbaikan), total_downtime_menit: downtimeMinutes(r) }));
+      rows.forEach((r) =>
+        ws.addRow({
+          no_spk: r.no_spk,
+          tanggal: fmtDate(r.tanggal),
+          jam_kejadian: safeExcelText(r.jam_kejadian),
+          shift: safeExcelText(r.shift),
+          grup_equipment: safeExcelText(r.grup_equipment),
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          kondisi_mesin_saat_lapor: safeExcelText(r.kondisi_mesin_saat_lapor),
+          masalah: safeExcelText(r.masalah),
+          teknisi: safeExcelText(r.teknisi),
+          action: safeExcelText(r.action),
+          sparepart_dipakai: safeExcelText(r.sparepart_dipakai),
+          status: safeExcelText(r.status),
+          timestamp_input: fmtDateTimeWib(r.timestamp_input),
+          stop_at: fmtDateTimeWib(r.stop_at),
+          ready_at: fmtDateTimeWib(r.ready_at),
+          start_perbaikan: fmtDateTimeWib(r.start_perbaikan),
+          selesai_perbaikan: fmtDateTimeWib(r.selesai_perbaikan),
+          repair: spanMinutes(r.start_perbaikan, r.selesai_perbaikan),
+          total_downtime_menit: downtimeMinutes(r),
+        })
+      );
     } else if (type === 'pm') {
       const fromDate = parseDateParam(q.get('from')) || today;
       const toDate = parseDateParam(q.get('to')) || fromDate;
@@ -560,14 +615,27 @@ export async function GET(req: NextRequest) {
         const klasifikasi = stUpper.includes('NG') || evUpper === 'NG' ? 'NG' : stUpper === 'OPEN' ? 'Open' : 'OK';
         const details = mpMap.get(Number(r.id_jadwal)) || [];
         ws.addRow({
-          ...r,
           date: fmtDate(r.date),
+          week_no: safeExcelText(r.week_no),
+          kode_equipment: safeExcelText(r.kode_equipment),
+          equipment: safeExcelText(r.equipment),
+          sub_equipment: safeExcelText(r.sub_equipment),
+          kode_task: safeExcelText(r.kode_task),
+          maintenance_task: safeExcelText(r.maintenance_task),
+          frequency: safeExcelText(r.frequency),
+          responsible_party: safeExcelText(r.responsible_party),
+          status: safeExcelText(r.status),
           executed_at: fmtDateTimeWib(r.executed_at),
+          executed_by: safeExcelText(r.executed_by),
+          nilai_aktual: r.nilai_aktual,
+          satuan_aktual: safeExcelText(r.satuan_aktual),
+          hasil_eval: safeExcelText(r.hasil_eval),
           klasifikasi,
           detail_multipoint: safeExcelText(details.join('; ')),
         });
       });
     } else if (type === 'availability') {
+      await ensureAssetLifecycleColumns();
       const days = [1, 7, 30].includes(Number(q.get('days'))) ? Number(q.get('days')) : 7;
       const shift = [0, 1, 2, 3].includes(Number(q.get('shift'))) ? Number(q.get('shift')) : 0;
       const scope = (q.get('scope') || 'ALL').trim().toUpperCase();
@@ -578,12 +646,14 @@ export async function GET(req: NextRequest) {
 
       const [masterRows, rows, tracking] = await Promise.all([
         sql`
-          SELECT DISTINCT
+          SELECT
             UPPER(TRIM(equipment)) AS machine,
-            COALESCE(NULLIF(TRIM(grup_equipment), ''), '') AS grup_equipment
+            MAX(COALESCE(NULLIF(TRIM(grup_equipment), ''), '')) AS grup_equipment,
+            MAX(active_since)::text AS active_since
           FROM master_equipment_sub
           WHERE NULLIF(TRIM(equipment), '') IS NOT NULL
             AND UPPER(TRIM(COALESCE(status_aset, 'ACTIVE'))) = 'ACTIVE'
+          GROUP BY UPPER(TRIM(equipment))
           ORDER BY 1
         `,
         sql`
@@ -593,23 +663,36 @@ export async function GET(req: NextRequest) {
           FROM spk_corrective
           WHERE stop_at IS NOT NULL
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
-            AND (ready_at IS NULL OR ready_at >= ${fromIso}::timestamptz OR UPPER(TRIM(status)) <> 'CLOSED')
+            AND (
+              (ready_at IS NULL AND UPPER(TRIM(status)) <> 'CLOSED')
+              OR ready_at >= ${fromIso}::timestamptz
+              OR UPPER(TRIM(status)) <> 'CLOSED'
+            )
         `,
         sql`SELECT started_at FROM availability_tracking WHERE singleton LIMIT 1`,
       ]);
 
-      const scopedMachines = masterRows
-        .filter((r) => {
-          const grp = String(r.grup_equipment || '');
-          if (scope === 'UTILITY') return isUtilityGroup(grp);
-          if (scope === 'PRODUCTION') return !isUtilityGroup(grp);
-          return true;
-        })
-        .map((r) => String(r.machine));
+      const scopedRows = masterRows.filter((r) => {
+        const grp = String(r.grup_equipment || '');
+        if (scope === 'UTILITY') return isUtilityGroup(grp);
+        if (scope === 'PRODUCTION') return !isUtilityGroup(grp);
+        return true;
+      });
+      const scopedMachines = scopedRows.map((r) => String(r.machine));
+      const machineSince: Record<string, number> = {};
+      for (const r of scopedRows) {
+        if (r.active_since) {
+          const ymd = String(r.active_since).slice(0, 10);
+          const ms = Date.parse(`${ymd}T08:00:00+07:00`);
+          if (Number.isFinite(ms)) {
+            machineSince[String(r.machine)] = ms;
+          }
+        }
+      }
 
       const allowed = new Set(scopedMachines);
       const events = rows
-        .filter((r) => allowed.has(String(r.machine)))
+        .filter((r) => allowed.has(String(r.machine)) && (Boolean(r.ready_at) || Boolean(r.active)))
         .map((r) => ({
           machine: String(r.machine),
           ticket: String(r.no_spk),
@@ -619,7 +702,7 @@ export async function GET(req: NextRequest) {
         }));
 
       const sinceMs = tracking[0]?.started_at ? new Date(tracking[0].started_at).getTime() : now;
-      const res = report(scopedMachines, events, days, now, sinceMs, shift);
+      const res = report(scopedMachines, events, days, now, sinceMs, shift, machineSince);
 
       const ws1 = wb.addWorksheet('Tren Availability');
       ws1.columns = [
@@ -627,7 +710,7 @@ export async function GET(req: NextRequest) {
         { header: 'Availability (%)', key: 'value', width: 18 },
       ];
       res.trend.forEach((t) =>
-        ws1.addRow({ day: t.day, value: t.value === null ? 'Belum ada data' : Number(t.value.toFixed(2)) })
+        ws1.addRow({ day: safeExcelText(t.day), value: t.value === null ? 'Belum ada data' : Number(t.value.toFixed(2)) })
       );
 
       const ws2 = wb.addWorksheet('Top Downtime');
@@ -635,7 +718,7 @@ export async function GET(req: NextRequest) {
         { header: 'Mesin', key: 'machine', width: 28 },
         { header: 'Downtime (Menit)', key: 'minutes', width: 18 },
       ];
-      res.ranking.forEach(([m, ms]) => ws2.addRow({ machine: m, minutes: Math.round(ms / 60000) }));
+      res.ranking.forEach(([m, ms]) => ws2.addRow({ machine: safeExcelText(m), minutes: Math.round(ms / 60000) }));
     } else {
       return NextResponse.json({ error: 'Tipe ekspor tidak valid.' }, { status: 400 });
     }

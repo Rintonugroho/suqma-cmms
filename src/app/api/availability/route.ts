@@ -198,7 +198,14 @@ export async function GET(req: NextRequest) {
         upper(trim(equipment)) AS machine,
         no_spk,
         stop_at,
-        ready_at,
+        COALESCE(
+          ready_at,
+          CASE
+            WHEN upper(trim(status)) = 'CLOSED'
+              THEN COALESCE(selesai_perbaikan, (to_jsonb(spk_corrective)->>'closed_at')::timestamptz)
+            ELSE NULL
+          END
+        ) AS effective_ready_at,
         upper(trim(status)) <> 'CLOSED' AS active,
         coalesce(nullif(trim(masalah), ''), '') AS masalah,
         coalesce(nullif(trim(sub_equipment), ''), '') AS sub_equipment,
@@ -207,8 +214,15 @@ export async function GET(req: NextRequest) {
       WHERE stop_at IS NOT NULL
         AND coalesce(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         AND (
-          ready_at IS NULL
-          OR ready_at >= ${earliestNeededIso}::timestamptz
+          (ready_at IS NULL AND upper(trim(status)) <> 'CLOSED')
+          OR COALESCE(
+            ready_at,
+            CASE
+              WHEN upper(trim(status)) = 'CLOSED'
+                THEN COALESCE(selesai_perbaikan, (to_jsonb(spk_corrective)->>'closed_at')::timestamptz)
+              ELSE NULL
+            END
+          ) >= ${earliestNeededIso}::timestamptz
           OR upper(trim(status)) <> 'CLOSED'
         )
     `,
@@ -305,11 +319,12 @@ export async function GET(req: NextRequest) {
   const allowedSet = new Set(targetMachines);
   const events: Stop[] = rows
     .filter((r) => allowedSet.has(String(r.machine)))
+    .filter((r) => Boolean(r.active) || Boolean(r.effective_ready_at))
     .map((r) => ({
       machine: String(r.machine),
       ticket: String(r.no_spk),
       start: new Date(r.stop_at).getTime(),
-      end: r.ready_at ? new Date(r.ready_at).getTime() : null,
+      end: r.effective_ready_at ? new Date(r.effective_ready_at).getTime() : null,
       active: Boolean(r.active),
       description: r.masalah ? String(r.masalah) : null,
       subEquipment: r.sub_equipment ? String(r.sub_equipment) : null,

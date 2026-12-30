@@ -791,7 +791,7 @@ export default function BerandaView({
                 label={tr('Mesin abnormal', 'Abnormal')}
                 value={formatLocaleNumber(health.abnormal, lang)}
                 tone="warning"
-                onClick={() => openSpkTarget({ scope: 'ALL', status: 'OPEN' })}
+                onClick={() => openSpkTarget({ scope: 'ALL', status: 'ALL' })}
                 icon={
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-5 w-5">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 4 3 19h18L12 4Zm0 6v4m0 3h.01" />
@@ -1027,7 +1027,7 @@ export default function BerandaView({
             label={tr('Mesin berhenti', 'Machines stopped')}
             value={formatLocaleNumber(health.stopped, lang)}
             tone="danger"
-            onClick={() => openSpkTarget({ scope: 'ALL', status: 'OPEN' })}
+            onClick={() => openSpkTarget({ scope: 'ALL', status: 'ALL' })}
             icon={
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6">
                 <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2" />
@@ -1038,7 +1038,7 @@ export default function BerandaView({
             label={tr('Mesin abnormal', 'Abnormal machines')}
             value={formatLocaleNumber(health.abnormal, lang)}
             tone="warning"
-            onClick={() => openSpkTarget({ scope: 'ALL', status: 'OPEN' })}
+            onClick={() => openSpkTarget({ scope: 'ALL', status: 'ALL' })}
             icon={
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-6 w-6">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4 3 19h18L12 4Zm0 6v4m0 3h.01" />

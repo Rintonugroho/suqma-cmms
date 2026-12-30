@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { parsePositiveInt } from '@/lib/sparepart';
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,7 +12,7 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const rawQ = (searchParams.get('q') || '').trim().replace(/^#+/, '');
-    const limit = Math.min(150, Math.max(10, Number(searchParams.get('limit') || 60)));
+    const limit = parsePositiveInt(searchParams.get('limit'), 60, 10, 150);
     const qPattern = rawQ ? `%${rawQ}%` : null;
 
     const rows = await sql`

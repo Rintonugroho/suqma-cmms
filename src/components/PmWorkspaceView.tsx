@@ -206,15 +206,64 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
   const isServerPaginated =
     typeof pmPage === 'number' && typeof pmTotalPages === 'number' && Boolean(onChangePage);
   const serverTotalCount = typeof pmTotal === 'number' ? pmTotal : pmList.length;
-  const [qrVerified, setQrVerified] = useState<{ kode_equipment: string; equipment: string; scannedAt: string } | null>(null);
+  const currentFilterKey = `${activeDate}|${pmPic}|${pmFreq}`;
+  const [qrState, setQrState] = useState<{
+    kode_equipment: string;
+    equipment: string;
+    scannedAt: string;
+    filterKey: string;
+  } | null>(null);
+  const qrVerified = useMemo(
+    () => (qrState && qrState.filterKey === currentFilterKey ? qrState : null),
+    [qrState, currentFilterKey]
+  );
+  const [extraQrMachines, setExtraQrMachines] = useState<Array<{ kode_equipment: string; equipment: string }>>([]);
+
+  // Bila daftar PM terpaginasi (> 1 halaman), lengkapi daftar mesin untuk verifikasi QR agar mesin di halaman 2+ tidak ditolak
+  useEffect(() => {
+    if (!isServerPaginated || serverTotalCount <= pmList.length) {
+      queueMicrotask(() => setExtraQrMachines([]));
+      return;
+    }
+    const controller = new AbortController();
+    const qs = new URLSearchParams({
+      date: activeDate,
+      pic: pmPic,
+      freq: pmFreq,
+      page: '1',
+      limit: '300',
+    });
+    fetch('/api/pm?' + qs.toString(), { signal: controller.signal, cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { data?: Array<{ kode_equipment?: string; equipment?: string }> } | null) => {
+        if (controller.signal.aborted || !d || !Array.isArray(d.data)) return;
+        const list: Array<{ kode_equipment: string; equipment: string }> = [];
+        for (const item of d.data) {
+          const k = String(item.kode_equipment || '').trim();
+          if (k) list.push({ kode_equipment: k, equipment: String(item.equipment || k) });
+        }
+        setExtraQrMachines(list);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isServerPaginated, serverTotalCount, pmList.length, activeDate, pmPic, pmFreq]);
+
   const qrAvailableMachines = useMemo(() => {
     const map = new Map<string, { kode_equipment: string; equipment: string }>();
     for (const item of pmList) {
       const k = String(item.kode_equipment || '').trim();
-      if (k && !map.has(k)) map.set(k, { kode_equipment: k, equipment: item.equipment });
+      if (k && !map.has(k.toUpperCase())) {
+        map.set(k.toUpperCase(), { kode_equipment: k, equipment: item.equipment });
+      }
+    }
+    for (const item of extraQrMachines) {
+      const k = String(item.kode_equipment || '').trim();
+      if (k && !map.has(k.toUpperCase())) {
+        map.set(k.toUpperCase(), { kode_equipment: k, equipment: item.equipment });
+      }
     }
     return Array.from(map.values());
-  }, [pmList]);
+  }, [pmList, extraQrMachines]);
   const [showAdminTools, setShowAdminTools] = useState(false);
 
 
@@ -277,8 +326,9 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
 
   const matches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const verifiedCode = qrVerified?.kode_equipment.trim().toUpperCase() || '';
     return pmList.filter(pm =>
-      (!qrVerified || pm.kode_equipment?.trim() === qrVerified.kode_equipment.trim()) &&
+      (!verifiedCode || String(pm.kode_equipment || '').trim().toUpperCase() === verifiedCode) &&
       (!q || [pm.kode_task,pm.kode_equipment,pm.equipment,pm.sub_equipment,pm.maintenance_task,pm.responsible_party,pm.frequency].join(' ').toLowerCase().includes(q))
     );
   }, [pmList, searchQuery, qrVerified]);
@@ -368,7 +418,26 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
           </div>
         </div>
         <PmQrVerificationBanner availableMachines={qrAvailableMachines} verifiedEquipment={qrVerified}
-          onVerified={info=>{setQrVerified(info);setSearchQuery('');setExpandedTask(null);}}/>
+          onVerified={info=>{
+            if (!info) {
+              setQrState(null);
+              setSearchQuery('');
+              setExpandedTask(null);
+              return;
+            }
+            setQrState({ ...info, filterKey: currentFilterKey });
+            setExpandedTask(null);
+            const codeUpper = info.kode_equipment.trim().toUpperCase();
+            const inCurrentPage = pmList.some(
+              (item) => String(item.kode_equipment || '').trim().toUpperCase() === codeUpper
+            );
+            if (!inCurrentPage && onChangeServerSearch) {
+              onChangeServerSearch(info.kode_equipment.trim());
+              onChangePage?.(1);
+            } else {
+              setSearchQuery('');
+            }
+          }}/>
         {!filterOpen && <p className="break-words text-xs text-slate-600 md:hidden">{FREQ_OPTIONS.find(o=>o.key===pmFreq)?.label} · {pmPic==='ALL' ? tr('Semua PIC','All technicians') : pmPic} {searchQuery && ' · '+searchQuery}</p>}
       </div>
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(320px,38fr)_minmax(0,62fr)] 2xl:grid-cols-[minmax(320px,35fr)_minmax(0,65fr)]">
@@ -443,7 +512,7 @@ export default function PmWorkspaceView<T extends PmBaseItem>({
                 <div><strong>{tr('Tidak ada tugas sesuai tanggal dan filter.','No tasks for this date and filter.')}</strong>
                   {next && <p>{next>activeDate?'Jadwal berikutnya':'Jadwal sebelumnya'} · {formatReadableDateId(next)}</p>}</div>
                 {next && <button type="button" className={primary} onClick={()=>selectDate(next)}>{tr('Buka jadwal','Open schedule')}</button>}
-                {(searchQuery || qrVerified) && <button type="button" className={btn} onClick={()=>{setSearchQuery('');setQrVerified(null);}}>Reset</button>}
+                {(searchQuery || qrVerified) && <button type="button" className={btn} onClick={()=>{setSearchQuery('');setQrState(null);}}>Reset</button>}
               </div>}
             {groups.slice(0,limit).map(([key,items],index)=>{
               const first=items[0];

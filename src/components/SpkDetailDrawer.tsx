@@ -116,7 +116,10 @@ export default function SpkDetailDrawer({
   const { lang, tr } = useAppPreferences();
   const [detail, setDetail] = useState<DetailEnrichmentPayload | null>(null);
   const [loadedId, setLoadedId] = useState<number | null>(null);
-  const [err, setErr] = useState<string>('');
+  const [errState, setErrState] = useState<{ id: number | null; message: string }>({
+    id: null,
+    message: '',
+  });
   const [openSec, setOpenSec] = useState<Record<string, boolean>>({
     info: true,
     equip: true,
@@ -128,6 +131,7 @@ export default function SpkDetailDrawer({
   });
 
   const targetId = spk?.id_spk ?? null;
+  const err = errState.id === targetId ? errState.message : '';
   const loading = targetId !== null && loadedId !== targetId && !err;
 
   useEffect(() => {
@@ -145,12 +149,15 @@ export default function SpkDetailDrawer({
       .then((payload) => {
         if (controller.signal.aborted) return;
         setDetail(payload);
-        setErr('');
+        setErrState({ id: targetId, message: '' });
         setLoadedId(targetId);
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
-        setErr(e instanceof Error ? e.message : 'Gagal memuat detail SPK.');
+        setErrState({
+          id: targetId,
+          message: e instanceof Error ? e.message : 'Gagal memuat detail SPK.',
+        });
         setLoadedId(targetId);
       });
     return () => controller.abort();

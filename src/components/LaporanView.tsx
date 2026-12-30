@@ -9,6 +9,7 @@ import {
   formatDurationCompact,
   formatPctLocale,
 } from '@/components/reports/MaintenanceReportCharts';
+import { formatProdYmd, productionDay } from '@/lib/availability';
 import { printMaintenanceReportPdf } from '@/lib/print-maintenance-report';
 import type {
   BacklogSpkRow,
@@ -40,12 +41,8 @@ const DEFAULT_FILTER: FilterDraft = {
 };
 
 function todayWibYmd(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  // Gunakan hari produksi (batas 08:00 WIB) agar cocok dengan maintenanceReport.ts pada 00:00-07:59 WIB
+  return formatProdYmd(productionDay(Date.now()));
 }
 
 function shiftYmd(ymd: string, deltaDays: number): string {

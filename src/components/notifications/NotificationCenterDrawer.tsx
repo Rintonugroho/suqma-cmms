@@ -568,7 +568,7 @@ export default function NotificationCenterDrawer({
                                       <span className="whitespace-nowrap text-[11.5px] font-medium text-[#64748B] dark:text-slate-400">
                                         {formatRelativeTime(item.event_at, lang)}
                                       </span>
-                                      {!item.is_read && (
+                                      {!item.is_read && !item.resolved_at && (
                                         <span
                                           className="h-2 w-2 rounded-full bg-[#0284C7]"
                                           title={tr('Belum dibaca', 'Unread')}
@@ -667,7 +667,7 @@ export default function NotificationCenterDrawer({
                                     <span className="whitespace-nowrap text-[11.5px] font-medium text-[#64748B] dark:text-slate-400">
                                       {formatRelativeTime(item.event_at, lang)}
                                     </span>
-                                    {!item.is_read && (
+                                    {!item.is_read && !item.resolved_at && (
                                       <span
                                         className="h-2 w-2 rounded-full bg-[#0284C7]"
                                         title={tr('Belum dibaca', 'Unread')}
@@ -734,11 +734,11 @@ export default function NotificationCenterDrawer({
                 <div className="px-4 pt-4 md:px-5">
                   <button
                     type="button"
-                    disabled={loading}
+                    disabled={loading || refreshing}
                     onClick={onLoadMore}
                     className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white text-[13px] font-semibold text-[#0284C7] transition hover:bg-sky-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-400"
                   >
-                    {loading
+                    {loading || refreshing
                       ? tr('Memuat...', 'Loading...')
                       : tr(
                           `Muat lebih banyak (${data.items.length} / ${data.pagination.total})`,

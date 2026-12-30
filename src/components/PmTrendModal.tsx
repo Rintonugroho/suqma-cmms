@@ -249,6 +249,8 @@ export default function PmTrendModal({
   const singlePointDef =
     activeTab?.kind === 'single' ? pointByKey.get(activeTab.pointKeys[0]) || null : null;
 
+  const firstPrimaryPointKey = points.find((p) => p.is_primary)?.point_key ?? null;
+
   // Data untuk mode SINGLE (baik dari multi-point maupun legacy single-point)
   const singleRows: TrendPoint[] = (() => {
     if (points.length === 0) return legacyHistory;
@@ -265,7 +267,9 @@ export default function PmTrendModal({
         executed_by: row.executed_by,
         rpm_context: row.rpm_context,
       }));
-    if (singlePointDef.is_primary && legacyHistory.length > fromMulti.length) {
+    const isFirstPrimary =
+      Boolean(singlePointDef.is_primary) && pk === firstPrimaryPointKey;
+    if (isFirstPrimary && legacyHistory.length > fromMulti.length) {
       return legacyHistory;
     }
     return fromMulti;

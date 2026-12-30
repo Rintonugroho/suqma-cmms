@@ -208,19 +208,64 @@ export async function POST(req: NextRequest) {
       finalTypeCode = `${pfx}-${makeShortToken(finalTypeName, 6)}`.slice(0, 10);
     }
 
-    const subCatCode = await generateUniqueSubCatCode(category, subCategory);
+    let row: Record<string, unknown> | null = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const subCatCode = await generateUniqueSubCatCode(category, subCategory);
+      try {
+        const inserted = await sql`
+          INSERT INTO master_part_categories (
+            sub_cat_code, category, type_code, type_name, sub_category, description
+          )
+          VALUES (
+            ${subCatCode}, ${category}, ${finalTypeCode}, ${finalTypeName}, ${subCategory}, ${description}
+          )
+          RETURNING sub_cat_code, category, type_code, type_name, sub_category, description
+        `;
+        if (inserted[0]) {
+          row = inserted[0] as Record<string, unknown>;
+          break;
+        }
+      } catch (insErr: unknown) {
+        const pgCode =
+          insErr && typeof insErr === 'object' && 'code' in insErr
+            ? String((insErr as { code?: unknown }).code || '')
+            : '';
+        if (pgCode === '23505' && attempt < 4) {
+          const dupRecheck = await sql`
+            SELECT sub_cat_code, category, type_code, type_name, sub_category, description
+            FROM master_part_categories
+            WHERE UPPER(TRIM(category)) = ${category}
+              AND LOWER(TRIM(sub_category)) = LOWER(${subCategory})
+            LIMIT 1
+          `;
+          if (dupRecheck[0]) {
+            return NextResponse.json({
+              success: true,
+              existed: true,
+              item: {
+                sub_cat_code: String(dupRecheck[0].sub_cat_code),
+                category: String(dupRecheck[0].category),
+                type_code: String(dupRecheck[0].type_code || ''),
+                type_name: String(dupRecheck[0].type_name),
+                sub_category: String(dupRecheck[0].sub_category),
+                description: String(dupRecheck[0].description || ''),
+                sku_count: 0,
+              },
+              message: `Jenis "${dupRecheck[0].sub_category}" sudah terdaftar pada kelompok "${dupRecheck[0].type_name}" — langsung digunakan tanpa membuat duplikat.`,
+            });
+          }
+          continue;
+        }
+        throw insErr;
+      }
+    }
 
-    const inserted = await sql`
-      INSERT INTO master_part_categories (
-        sub_cat_code, category, type_code, type_name, sub_category, description
-      )
-      VALUES (
-        ${subCatCode}, ${category}, ${finalTypeCode}, ${finalTypeName}, ${subCategory}, ${description}
-      )
-      RETURNING sub_cat_code, category, type_code, type_name, sub_category, description
-    `;
-
-    const row = inserted[0];
+    if (!row) {
+      return NextResponse.json(
+        { error: 'Gagal menghasilkan kode sub-kategori unik. Silakan coba lagi.' },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       {
         success: true,

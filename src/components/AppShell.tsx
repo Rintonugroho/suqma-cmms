@@ -381,6 +381,7 @@ export default function AppShell({
   }, []);
 
   // Android Back Button untuk Drawer / Bottom Sheet / Notification Panel
+  const skipOverlayBackRef = useRef(false);
   const anyOverlayOpen = tabletDrawerOpen || moreSheetOpen || isNotifPanelOpen || userMenuOpen;
   useEffect(() => {
     if (!anyOverlayOpen) return;
@@ -402,6 +403,17 @@ export default function AppShell({
     window.addEventListener('popstate', onPop);
     return () => {
       window.removeEventListener('popstate', onPop);
+      if (skipOverlayBackRef.current) {
+        skipOverlayBackRef.current = false;
+        if (pushed && window.history.state?.suqmaShellOverlay) {
+          try {
+            window.history.replaceState(null, '');
+          } catch {
+            // Abaikan
+          }
+        }
+        return;
+      }
       if (pushed && window.history.state?.suqmaShellOverlay) {
         try {
           window.history.back();
@@ -447,16 +459,20 @@ export default function AppShell({
   );
 
   const openScanner = useCallback(() => {
+    if (tabletDrawerOpen || moreSheetOpen || isNotifPanelOpen || userMenuOpen) {
+      skipOverlayBackRef.current = true;
+    }
     setTabletDrawerOpen(false);
     setMoreSheetOpen(false);
     setNotifOpen(false);
+    onToggleNotifRef.current?.(false);
     setUserMenuOpen(false);
     if (onOpenQrScanner) {
       onOpenQrScanner();
     } else {
       setQrOpen(true);
     }
-  }, [onOpenQrScanner]);
+  }, [isNotifPanelOpen, moreSheetOpen, onOpenQrScanner, tabletDrawerOpen, userMenuOpen]);
 
   const handleDefaultQrAction = useCallback(
     (payload: QrResolvePayload, actionId: string) => {

@@ -181,10 +181,14 @@ export function toRomanMonth(month1to12: number): string {
 }
 
 export function buildShiftDocNo(weekStartIso: string): string {
-  const [yStr, mStr] = weekStartIso.split('-');
+  const dt = parseUtcDate(weekStartIso);
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum); // Thursday of the ISO week determines ISO week-year
+  const isoYear = dt.getUTCFullYear();
+  const [, mStr] = weekStartIso.split('-');
   const wk = String(getIsoWeekNumber(weekStartIso)).padStart(2, '0');
   const roman = toRomanMonth(Number(mStr));
-  return `SHF/W${wk}/SMP/${roman}/${yStr}`;
+  return `SHF/W${wk}/SMP/${roman}/${isoYear}`;
 }
 
 export function formatShortDateId(iso: string): string {

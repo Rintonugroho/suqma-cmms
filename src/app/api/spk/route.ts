@@ -3,7 +3,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { notifyNewSpk } from '@/lib/notify';
-import { isCmmsAdmin } from '@/lib/roles';
+import { canViewAllCmms } from '@/lib/roles';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
+
+const ALLOWED_KONDISI_MESIN = [
+  'BREAKDOWN / STOP TOTAL',
+  'RUNNING ABNORMAL / MASIH JALAN',
+  'SUPPORT / MODIFIKASI',
+] as const;
 
 function parseDateParam(raw: string | null): string | null {
   if (!raw) return null;
@@ -20,7 +27,15 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const status = (searchParams.get('status') || 'ALL').trim().toUpperCase();
-    const scope = (searchParams.get('scope') || 'ALL').trim().toUpperCase();
+    const canViewAll = canViewAllCmms(user.role_akses);
+    const requestedScope = (searchParams.get('scope') || (canViewAll ? 'ALL' : 'ACCESSIBLE')).trim().toUpperCase();
+    const scope = canViewAll
+      ? requestedScope
+      : requestedScope === 'MINE'
+        ? 'MINE'
+        : requestedScope === 'UNASSIGNED'
+          ? 'UNASSIGNED'
+          : 'ACCESSIBLE';
     const fromDate = parseDateParam(searchParams.get('from'));
     const toDate = parseDateParam(searchParams.get('to'));
     const rawNoSpk = (searchParams.get('no_spk') || '').trim().replace(/^#?(?:SPK-)?/i, '');
@@ -30,7 +45,6 @@ export async function GET(req: NextRequest) {
     const offset = (page - 1) * limit;
     const userNick = String(user.nama_panggilan || '').trim().toLowerCase();
     const userFull = String(user.nama_karyawan || '').trim().toLowerCase();
-    const isAdmin = isCmmsAdmin(user.role_akses);
 
     // Pencarian langsung berdasarkan nomor SPK (membedakan FOUND / RESTRICTED / NOT_FOUND)
     if (rawNoSpk) {
@@ -64,9 +78,9 @@ export async function GET(req: NextRequest) {
       const isMine = techTokens.some((t) => (userNick && t === userNick) || (userFull && t === userFull));
       const allowed =
         scope === 'ALL'
-          ? true
+          ? canViewAll
           : scope === 'ACCESSIBLE'
-            ? isAdmin || isUnassigned || isMine
+            ? canViewAll || isUnassigned || isMine
             : scope === 'UNASSIGNED'
               ? isUnassigned
               : isMine;
@@ -92,14 +106,33 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT *, xmin::text AS version
         FROM spk_corrective
-        WHERE (${status} = 'ALL' OR UPPER(TRIM(status)) = ${status})
+        WHERE (
+            ${status} = 'ALL'
+            OR (${status} = 'ACTIVE' AND UPPER(TRIM(status)) <> 'CLOSED')
+            OR UPPER(TRIM(status)) = ${status}
+          )
           AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
           AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND (
             ${scope} = 'ALL'
             OR (${scope} = 'UNASSIGNED' AND (teknisi IS NULL OR TRIM(teknisi) = '') AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE')
             OR (
-              ${scope} NOT IN ('ALL', 'UNASSIGNED')
+              ${scope} = 'ACCESSIBLE'
+              AND (
+                ((teknisi IS NULL OR TRIM(teknisi) = '') AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE')
+                OR EXISTS (
+                  SELECT 1
+                  FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
+                  WHERE TRIM(t) <> ''
+                    AND (
+                      LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_panggilan}))
+                      OR LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_karyawan || ''}))
+                    )
+                )
+              )
+            )
+            OR (
+              ${scope} NOT IN ('ALL', 'UNASSIGNED', 'ACCESSIBLE')
               AND EXISTS (
                 SELECT 1
                 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
@@ -137,14 +170,33 @@ export async function GET(req: NextRequest) {
       sql`
         SELECT COUNT(*)::int AS total
         FROM spk_corrective
-        WHERE (${status} = 'ALL' OR UPPER(TRIM(status)) = ${status})
+        WHERE (
+            ${status} = 'ALL'
+            OR (${status} = 'ACTIVE' AND UPPER(TRIM(status)) <> 'CLOSED')
+            OR UPPER(TRIM(status)) = ${status}
+          )
           AND (${fromDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) >= (${fromDate}::date + time '08:00'))
           AND (${toDate}::date IS NULL OR (tanggal + coalesce(jam_kejadian, time '08:00')) < (${toDate}::date + 1 + time '08:00'))
           AND (
             ${scope} = 'ALL'
             OR (${scope} = 'UNASSIGNED' AND (teknisi IS NULL OR TRIM(teknisi) = '') AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE')
             OR (
-              ${scope} NOT IN ('ALL', 'UNASSIGNED')
+              ${scope} = 'ACCESSIBLE'
+              AND (
+                ((teknisi IS NULL OR TRIM(teknisi) = '') AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE')
+                OR EXISTS (
+                  SELECT 1
+                  FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
+                  WHERE TRIM(t) <> ''
+                    AND (
+                      LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_panggilan}))
+                      OR LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_karyawan || ''}))
+                    )
+                )
+              )
+            )
+            OR (
+              ${scope} NOT IN ('ALL', 'UNASSIGNED', 'ACCESSIBLE')
               AND EXISTS (
                 SELECT 1
                 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
@@ -203,27 +255,64 @@ function ensureSpkIdempotencyColumn(): Promise<void> {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const {
-      departemen,
-      tanggal,
-      jam_kejadian,
-      requester,
-      grup_equipment,
-      equipment,
-      sub_equipment,
-      kode_sub_equipment,
-      kondisi_mesin_saat_lapor,
-      masalah,
-    } = body;
+    const departemen = String(body.departemen ?? '').trim();
+    const tanggal = String(body.tanggal ?? '').trim();
+    const jam_kejadian = String(body.jam_kejadian ?? '').trim();
+    const requester = String(body.requester ?? '').trim();
+    const grup_equipment = String(body.grup_equipment ?? '').trim();
+    const equipment = String(body.equipment ?? '').trim();
+    const sub_equipment = String(body.sub_equipment ?? '').trim();
+    const kode_sub_equipment = String(body.kode_sub_equipment ?? '').trim();
+    const masalah = String(body.masalah ?? '').trim();
 
-    const event = wibInstant(String(tanggal) + 'T' + String(jam_kejadian));
+    if (!departemen || !tanggal || !jam_kejadian || !requester || !equipment || !masalah) {
+      return NextResponse.json({ error: 'Semua kolom wajib harus diisi.' }, { status: 400 });
+    }
+
+    const rawKondisi = String(body.kondisi_mesin_saat_lapor ?? '').trim().toUpperCase();
+    const kondisi_mesin_saat_lapor =
+      rawKondisi === ''
+        ? 'BREAKDOWN / STOP TOTAL'
+        : ALLOWED_KONDISI_MESIN.find((k) => k === rawKondisi) ?? null;
+    if (!kondisi_mesin_saat_lapor) {
+      return NextResponse.json(
+        { error: 'Kondisi mesin saat lapor tidak valid.' },
+        { status: 400 }
+      );
+    }
+
+    const event = wibInstant(tanggal + 'T' + jam_kejadian);
     if (!event || Date.parse(event) > Date.now()) {
       return NextResponse.json({ error: 'Masukkan waktu kejadian yang sudah terjadi dalam WIB.' }, { status: 400 });
     }
     const shift = shiftWib(jam_kejadian);
 
-    if (!departemen || !tanggal || !jam_kejadian || !requester || !equipment || !masalah) {
-      return NextResponse.json({ error: 'Semua kolom wajib harus diisi.' }, { status: 400 });
+    await ensureAssetLifecycleColumns().catch(() => {});
+    const equipStatusRows = await sql`
+      SELECT COALESCE(NULLIF(TRIM(status_aset), ''), 'ACTIVE') AS status_aset
+      FROM master_equipment_sub
+      WHERE UPPER(TRIM(equipment)) = UPPER(${equipment})
+    `;
+    if (equipStatusRows.length === 0) {
+      return NextResponse.json(
+        { error: `Equipment "${equipment}" tidak ditemukan pada master mesin.` },
+        { status: 400 }
+      );
+    }
+    const hasOperationalRow = equipStatusRows.some((r) => {
+      const st = String(r.status_aset || 'ACTIVE').trim().toUpperCase();
+      return st !== 'ON_ORDER' && st !== 'INACTIVE';
+    });
+    if (!hasOperationalRow) {
+      const statuses = Array.from(
+        new Set(equipStatusRows.map((r) => String(r.status_aset || '').trim().toUpperCase()))
+      ).join('/');
+      return NextResponse.json(
+        {
+          error: `Equipment "${equipment}" berstatus ${statuses} (tidak operasional) sehingga tidak dapat dibuatkan SPK lapangan.`,
+        },
+        { status: 400 }
+      );
     }
 
     await ensureSpkIdempotencyColumn();

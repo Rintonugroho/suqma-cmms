@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getRoleLabel } from '@/lib/roles';
 import { processSignatureFile } from '@/lib/signature';
 
@@ -32,35 +32,56 @@ export default function SignatureSettingsCard({
   const [busyOther, setBusyOther] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const loadSignatures = useCallback(async () => {
+  function applySignatureData(d: {
+    signature_url?: string | null;
+    canManageOthers?: boolean;
+    users?: ManagedSignatureUser[];
+  }) {
+    setSignatureUrl(d.signature_url || null);
+    setCanManageOthers(Boolean(d.canManageOthers));
+    const list: ManagedSignatureUser[] = Array.isArray(d.users) ? d.users : [];
+    setManagedUsers(list);
+    if (list.length > 0) {
+      setSelectedUserId((prev) => {
+        if (prev && list.some((u) => String(u.id_teknisi) === prev)) return prev;
+        const pm = list.find(
+          (u) =>
+            u.role_akses.toUpperCase() === 'PLANT_MANAGER' ||
+            u.nama_karyawan.toLowerCase().includes('mulyadi')
+        );
+        return String((pm || list[0]).id_teknisi);
+      });
+    }
+  }
+
+  async function loadSignatures() {
     setLoading(true);
     try {
       const res = await fetch('/api/auth/signature', { cache: 'no-store' });
       const d = await res.json();
       if (!res.ok) return;
-      setSignatureUrl(d.signature_url || null);
-      setCanManageOthers(Boolean(d.canManageOthers));
-      const list: ManagedSignatureUser[] = Array.isArray(d.users) ? d.users : [];
-      setManagedUsers(list);
-      if (list.length > 0) {
-        setSelectedUserId((prev) => {
-          if (prev && list.some((u) => String(u.id_teknisi) === prev)) return prev;
-          const pm = list.find(
-            (u) =>
-              u.role_akses.toUpperCase() === 'PLANT_MANAGER' ||
-              u.nama_karyawan.toLowerCase().includes('mulyadi')
-          );
-          return String((pm || list[0]).id_teknisi);
-        });
-      }
+      applySignatureData(d);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
-    void loadSignatures();
-  }, [loadSignatures]);
+    let active = true;
+    fetch('/api/auth/signature', { cache: 'no-store' })
+      .then(async (res) => ({ ok: res.ok, d: await res.json() }))
+      .then(({ ok, d }) => {
+        if (!active || !ok) return;
+        applySignatureData(d);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function uploadSignature(file: File | undefined, targetId?: number) {
     if (!file) return;

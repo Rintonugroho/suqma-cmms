@@ -14,6 +14,7 @@ interface ScannedPartInfo {
   current_stock: number;
   min_stock: number;
   category: string;
+  aktif?: boolean;
   kode_equipment?: string | null;
   equipment?: string | null;
 }
@@ -21,6 +22,7 @@ interface ScannedPartInfo {
 interface ScannedEquipmentInfo {
   kode_equipment: string;
   equipment: string;
+  kode_sub_equipment?: string;
   sub_equipment?: string;
 }
 
@@ -56,6 +58,7 @@ function DualScanSession({
   const [scanTarget, setScanTarget] = useState<'PART' | 'EQUIPMENT' | null>(null);
   const [partInfo, setPartInfo] = useState<ScannedPartInfo | null>(null);
   const [eqInfo, setEqInfo] = useState<ScannedEquipmentInfo | null>(null);
+  const [isGeneralMode, setIsGeneralMode] = useState(false);
   const [spkOptions, setSpkOptions] = useState<SpkOption[]>([]);
   const [selectedSpk, setSelectedSpk] = useState('');
   const [qty, setQty] = useState('1');
@@ -107,6 +110,26 @@ function DualScanSession({
           return;
         }
         const p = data.data || {};
+        const partCat = String(p.category || '').trim().toUpperCase();
+        const isAktif = p.aktif !== false;
+        if (!isAktif) {
+          setError(
+            tr(
+              `Item ${String(p.item_id || '')} berstatus Nonaktif dan tidak dapat dikeluarkan melalui Barang Keluar (OUT).`,
+              `Item ${String(p.item_id || '')} is inactive and cannot be issued.`
+            )
+          );
+          return;
+        }
+        if (partCat === 'SERVICE') {
+          setError(
+            tr(
+              `Item ${String(p.item_id || '')} berkategori Jasa (SERVICE / non-stok) dan tidak dapat diproses melalui Barang Keluar (OUT).`,
+              `Item ${String(p.item_id || '')} is a non-stock SERVICE item and cannot be issued.`
+            )
+          );
+          return;
+        }
         setPartInfo({
           item_id: String(p.item_id || data.parsed?.code || ''),
           descriptions: String(p.descriptions || ''),
@@ -115,9 +138,12 @@ function DualScanSession({
           current_stock: Number(p.current_stock ?? 0),
           min_stock: Number(p.min_stock ?? 0),
           category: String(p.category || ''),
+          aktif: isAktif,
           kode_equipment: p.kode_equipment ? String(p.kode_equipment) : null,
           equipment: p.equipment ? String(p.equipment) : null,
         });
+        setIsGeneralMode(false);
+        setEqInfo(null);
         requestIdRef.current =
           typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
             ? crypto.randomUUID()
@@ -136,9 +162,11 @@ function DualScanSession({
         return;
       }
       const e = data.data || {};
+      setIsGeneralMode(false);
       setEqInfo({
         kode_equipment: String(e.kode_equipment || ''),
         equipment: String(e.equipment || ''),
+        kode_sub_equipment: e.kode_sub_equipment ? String(e.kode_sub_equipment) : undefined,
         sub_equipment: e.sub_equipment ? String(e.sub_equipment) : undefined,
       });
       setStep('CONFIRM');
@@ -151,12 +179,30 @@ function DualScanSession({
 
   async function handleConfirmSubmit() {
     if (!partInfo || submittingRef.current) return;
+    if (partInfo.aktif === false) {
+      setError(
+        tr(
+          `Item ${partInfo.item_id} berstatus Nonaktif dan tidak dapat dikeluarkan.`,
+          `Item ${partInfo.item_id} is inactive and cannot be issued.`
+        )
+      );
+      return;
+    }
+    if (partInfo.category.trim().toUpperCase() === 'SERVICE') {
+      setError(
+        tr(
+          `Item ${partInfo.item_id} berkategori Jasa (SERVICE / non-stok) dan tidak dapat diproses melalui Barang Keluar (OUT).`,
+          `Item ${partInfo.item_id} is a non-stock SERVICE item and cannot be issued.`
+        )
+      );
+      return;
+    }
     const qtyNum = Number(qty);
     if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
       setError(tr('Jumlah pengeluaran harus lebih dari 0.', 'Issue quantity must be greater than 0.'));
       return;
     }
-    if (partInfo.category.toUpperCase() !== 'SERVICE' && qtyNum > partInfo.current_stock) {
+    if (qtyNum > partInfo.current_stock) {
       setError(
         tr(
           `Stok tidak mencukupi. Stok aktual ${partInfo.current_stock} ${partInfo.unit}.`,
@@ -178,6 +224,13 @@ function DualScanSession({
           : `ds-${Date.now()}`);
       requestIdRef.current = reqId;
 
+      const resolvedKodeEq = isGeneralMode
+        ? 'SMP-GEN'
+        : eqInfo?.kode_equipment || partInfo.kode_equipment || 'SMP-GEN';
+      const resolvedEq = isGeneralMode
+        ? 'GENERAL'
+        : eqInfo?.equipment || partInfo.equipment || 'GENERAL';
+
       const res = await fetch('/api/sparepart/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -186,13 +239,14 @@ function DualScanSession({
           item_id: partInfo.item_id,
           qty: qtyNum,
           unit: partInfo.unit,
-          kode_equipment: eqInfo?.kode_equipment || partInfo.kode_equipment || undefined,
-          equipment: eqInfo?.equipment || partInfo.equipment || 'GENERAL',
-          sub_equipment: eqInfo?.sub_equipment || undefined,
+          kode_equipment: resolvedKodeEq,
+          equipment: resolvedEq,
+          kode_sub_equipment: isGeneralMode ? undefined : eqInfo?.kode_sub_equipment || undefined,
+          sub_equipment: isGeneralMode ? undefined : eqInfo?.sub_equipment || undefined,
           no_spk: selectedSpk || undefined,
           technician_name: userName,
           location: partInfo.location || undefined,
-          purpose: eqInfo ? `Dual-Scan QR (${eqInfo.kode_equipment})` : 'Dual-Scan QR (Umum)',
+          purpose: !isGeneralMode && eqInfo ? `Dual-Scan QR (${eqInfo.kode_equipment})` : 'Dual-Scan QR (Umum)',
           remark: remark.trim() || undefined,
           request_id: reqId,
         }),
@@ -221,8 +275,9 @@ function DualScanSession({
   }
 
   const matchingSpks = spkOptions.filter((s) => {
-    if (!eqInfo?.equipment) return true;
-    return s.equipment.trim().toUpperCase() === eqInfo.equipment.trim().toUpperCase();
+    if (String(s.status || '').trim().toUpperCase() === 'CLOSED') return false;
+    if (isGeneralMode || !eqInfo?.equipment) return true;
+    return String(s.equipment || '').trim().toUpperCase() === eqInfo.equipment.trim().toUpperCase();
   });
 
   return (
@@ -330,6 +385,7 @@ function DualScanSession({
                   size="md"
                   onClick={() => {
                     setEqInfo(null);
+                    setIsGeneralMode(true);
                     setStep('CONFIRM');
                   }}
                 >
@@ -358,9 +414,11 @@ function DualScanSession({
                 <div className="flex justify-between gap-2">
                   <span className="text-[#64748B]">Equipment</span>
                   <span className="font-bold text-[#0369A1]">
-                    {eqInfo
-                      ? `${eqInfo.kode_equipment} — ${eqInfo.equipment}`
-                      : partInfo.equipment || 'GENERAL'}
+                    {isGeneralMode
+                      ? 'SMP-GEN — GENERAL'
+                      : eqInfo
+                        ? `${eqInfo.kode_equipment} — ${eqInfo.equipment}${eqInfo.sub_equipment ? ` (${eqInfo.sub_equipment})` : ''}`
+                        : partInfo.equipment || 'GENERAL'}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">

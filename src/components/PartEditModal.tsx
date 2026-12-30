@@ -2,7 +2,7 @@
 
 import PartCategoryPicker, { type CreatedPartCategory } from '@/components/PartCategoryPicker';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { MASTER_UNIT_GROUPS, findMasterUnit } from '@/lib/units';
 
 export interface EditablePartUsage {
@@ -81,7 +81,34 @@ const SERVICE_GROUPS: Array<{ code: string; label: string; examples: string }> =
   { code: 'SVC-TNA', label: 'Tenaga Ahli & Sewa Alat', examples: 'Kunjungan engineer maker, jasa teknisi, sewa crane/forklift' },
 ];
 
-export default function PartEditModal({
+function resolveInitialUsages(part: EditablePartRow): EditablePartUsage[] {
+  if (Array.isArray(part.usages) && part.usages.length > 0) {
+    return part.usages;
+  }
+  if (
+    part.kode_equipment &&
+    !['SMP-GEN', 'MULTI'].includes(part.kode_equipment.trim().toUpperCase()) &&
+    part.equipment &&
+    part.equipment.trim().toUpperCase() !== 'GENERAL'
+  ) {
+    return [
+      {
+        kode_equipment: part.kode_equipment.trim(),
+        equipment: part.equipment.trim(),
+        kode_sub_equipment: null,
+        sub_equipment: part.sub_equipment ? part.sub_equipment.trim() : null,
+      },
+    ];
+  }
+  return [];
+}
+
+export default function PartEditModal(props: PartEditModalProps) {
+  if (!props.part) return null;
+  return <PartEditModalContent key={props.part.item_id} {...props} part={props.part} />;
+}
+
+function PartEditModalContent({
   part,
   equipOptions,
   subEquipOptions,
@@ -91,73 +118,34 @@ export default function PartEditModal({
   onCategoryCreated,
   onClose,
   onSaved,
-}: PartEditModalProps) {
+}: Omit<PartEditModalProps, 'part'> & { part: EditablePartRow }) {
+  const initialCat = String(part.category || 'MECHANICAL').trim().toUpperCase();
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const [category, setCategory] = useState('MECHANICAL');
-  const [descriptions, setDescriptions] = useState('');
-  const [typeName, setTypeName] = useState('');
-  const [subCategory, setSubCategory] = useState('');
-  const [unit, setUnit] = useState('pcs');
-  const [location, setLocation] = useState('');
-  const [minStock, setMinStock] = useState('0');
-  const [maxStock, setMaxStock] = useState('');
-  const [leadTimeDays, setLeadTimeDays] = useState('7');
-  const [localImport, setLocalImport] = useState('Local');
-  const [riskLevel, setRiskLevel] = useState('Medium');
-  const [defaultSupplier, setDefaultSupplier] = useState('');
-  const [isCritical, setIsCritical] = useState(false);
+  const [category, setCategory] = useState(initialCat);
+  const [descriptions, setDescriptions] = useState(part.descriptions || '');
+  const [typeName, setTypeName] = useState(
+    part.type_name || (initialCat === 'SERVICE' ? 'Jasa / Service' : '')
+  );
+  const [subCategory, setSubCategory] = useState(part.sub_category || '');
+  const [unit, setUnit] = useState(part.unit || (initialCat === 'SERVICE' ? 'lot' : 'pcs'));
+  const [location, setLocation] = useState(part.location || '');
+  const [minStock, setMinStock] = useState(String(part.min_stock ?? 0));
+  const [maxStock, setMaxStock] = useState(
+    part.max_stock !== null && part.max_stock !== undefined ? String(part.max_stock) : ''
+  );
+  const [leadTimeDays, setLeadTimeDays] = useState(String(part.lead_time_days ?? 7));
+  const [localImport, setLocalImport] = useState(part.local_import || 'Local');
+  const [riskLevel, setRiskLevel] = useState(part.risk_level || 'Medium');
+  const [defaultSupplier, setDefaultSupplier] = useState(part.default_supplier || '');
+  const [isCritical, setIsCritical] = useState(Boolean(part.is_critical));
 
-  const [usages, setUsages] = useState<EditablePartUsage[]>([]);
+  const [usages, setUsages] = useState<EditablePartUsage[]>(() => resolveInitialUsages(part));
   const [pickKodeEq, setPickKodeEq] = useState('SMP-GEN');
   const [pickEqName, setPickEqName] = useState('GENERAL');
   const [pickKodeSub, setPickKodeSub] = useState('');
   const [pickSubName, setPickSubName] = useState('');
-
-  useEffect(() => {
-    if (!part) return;
-    setErr(null);
-    const cat = String(part.category || 'MECHANICAL').trim().toUpperCase();
-    setCategory(cat);
-    setDescriptions(part.descriptions || '');
-    setTypeName(part.type_name || (cat === 'SERVICE' ? 'Jasa / Service' : ''));
-    setSubCategory(part.sub_category || '');
-    setUnit(part.unit || (cat === 'SERVICE' ? 'lot' : 'pcs'));
-    setLocation(part.location || '');
-    setMinStock(String(part.min_stock ?? 0));
-    setMaxStock(part.max_stock !== null && part.max_stock !== undefined ? String(part.max_stock) : '');
-    setLeadTimeDays(String(part.lead_time_days ?? 7));
-    setLocalImport(part.local_import || 'Local');
-    setRiskLevel(part.risk_level || 'Medium');
-    setDefaultSupplier(part.default_supplier || '');
-    setIsCritical(Boolean(part.is_critical));
-
-    if (Array.isArray(part.usages) && part.usages.length > 0) {
-      setUsages(part.usages);
-    } else if (
-      part.kode_equipment &&
-      !['SMP-GEN', 'MULTI'].includes(part.kode_equipment.trim().toUpperCase()) &&
-      part.equipment &&
-      part.equipment.trim().toUpperCase() !== 'GENERAL'
-    ) {
-      setUsages([
-        {
-          kode_equipment: part.kode_equipment.trim(),
-          equipment: part.equipment.trim(),
-          kode_sub_equipment: null,
-          sub_equipment: part.sub_equipment ? part.sub_equipment.trim() : null,
-        },
-      ]);
-    } else {
-      setUsages([]);
-    }
-
-    setPickKodeEq('SMP-GEN');
-    setPickEqName('GENERAL');
-    setPickKodeSub('');
-    setPickSubName('');
-  }, [part]);
 
   const filteredSubs = useMemo(() => {
     const k = pickKodeEq.trim().toUpperCase();
@@ -172,44 +160,10 @@ export default function PartEditModal({
 
   const selectedUnitInfo = useMemo(() => findMasterUnit(unit), [unit]);
 
-  const categoryRowsForSelected = useMemo(() => {
-    const catUpper = category.trim().toUpperCase();
-    return partCategories.filter(
-      (c) => String(c.category || '').trim().toUpperCase() === catUpper
-    );
-  }, [partCategories, category]);
-
-  const filteredCategoryTypes = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of categoryRowsForSelected) {
-      const t = String(r.type_name || '').trim();
-      if (t) set.add(t);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [categoryRowsForSelected]);
-
-  const filteredSubCategories = useMemo(() => {
-    const tUpper = typeName.trim().toUpperCase();
-    const scoped = tUpper
-      ? categoryRowsForSelected.filter(
-          (r) => String(r.type_name || '').trim().toUpperCase() === tUpper
-        )
-      : categoryRowsForSelected;
-    const sourceRows = scoped.length > 0 ? scoped : categoryRowsForSelected;
-    const set = new Set<string>();
-    for (const r of sourceRows) {
-      const sc = String(r.sub_category || '').trim();
-      if (sc) set.add(sc);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [categoryRowsForSelected, typeName]);
-
-    const selectedServiceGroup = useMemo(
+  const selectedServiceGroup = useMemo(
     () => SERVICE_GROUPS.find((g) => g.label === subCategory) || null,
     [subCategory]
   );
-
-  if (!part) return null;
 
   const isService = category === 'SERVICE';
 

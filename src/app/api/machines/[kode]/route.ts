@@ -58,6 +58,7 @@ export async function GET(
         WHERE UPPER(TRIM(equipment)) = UPPER(${machineName})
           AND stop_at IS NOT NULL
           AND ready_at IS NULL
+          AND UPPER(TRIM(status)) <> 'CLOSED'
           AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         ORDER BY stop_at ASC
       `,
@@ -85,7 +86,11 @@ export async function GET(
                 NULLIF(TRIM(teknisi), '') IS NULL
                 OR EXISTS (
                   SELECT 1 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
-                  WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+                  WHERE TRIM(t) <> ''
+                    AND (
+                      LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_panggilan}))
+                      OR LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_karyawan || ''}))
+                    )
                 )
               )
             ORDER BY no_spk DESC

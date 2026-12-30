@@ -119,7 +119,8 @@ export async function GET(req: NextRequest) {
       const rows = await sql`
         SELECT id_teknisi, nik, nama_karyawan, nama_panggilan, jabatan_role, seksi_line, aktif
         FROM master_teknisi
-        WHERE COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
+        WHERE aktif = TRUE
+          AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
           AND (
             ${qPattern}::text IS NULL
             OR nama_karyawan ILIKE ${qPattern}
@@ -161,7 +162,7 @@ export async function GET(req: NextRequest) {
           pelaksana_usulan, durasi_estimasi_menit, jumlah_personel,
           is_predictive, parameter_ukur, satuan_ukur
         FROM master_task_list
-        WHERE (${freq} = 'ALL' OR frekuensi = ${freq})
+        WHERE (${freq} = 'ALL' OR LOWER(TRIM(COALESCE(frekuensi, ''))) = LOWER(${freq}))
           AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
             ARRAY(
               SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
@@ -207,21 +208,30 @@ export async function GET(req: NextRequest) {
       filename = `Master_Template_PM_SUQMA_${dateStamp}.xlsx`;
     } else if (type === 'kategori_sparepart') {
       const cat = (searchParams.get('category') || 'ALL').trim().toUpperCase();
+      const family = (searchParams.get('family') || 'ALL').trim();
       const rows = await sql`
+        WITH part_counts AS (
+          SELECT
+            UPPER(TRIM(category)) AS cat_key,
+            LOWER(TRIM(COALESCE(sub_category, ''))) AS sub_key,
+            COUNT(*)::int AS cnt
+          FROM master_parts
+          GROUP BY 1, 2
+        )
         SELECT
           c.sub_cat_code,
-          c.category,
-          c.type_code,
-          c.type_name,
-          c.sub_category,
-          c.description,
-          COUNT(p.item_id)::int AS sku_count
+          UPPER(TRIM(c.category)) AS category,
+          COALESCE(c.type_code, '') AS type_code,
+          TRIM(c.type_name) AS type_name,
+          TRIM(c.sub_category) AS sub_category,
+          COALESCE(c.description, '') AS description,
+          COALESCE(pc.cnt, 0)::int AS sku_count
         FROM master_part_categories c
-        LEFT JOIN master_parts p
-          ON UPPER(TRIM(COALESCE(p.category, ''))) = UPPER(TRIM(COALESCE(c.category, '')))
-         AND UPPER(TRIM(COALESCE(p.type_name, ''))) = UPPER(TRIM(COALESCE(c.type_name, '')))
-         AND UPPER(TRIM(COALESCE(p.sub_category, ''))) = UPPER(TRIM(COALESCE(c.sub_category, '')))
+        LEFT JOIN part_counts pc
+          ON pc.cat_key = UPPER(TRIM(c.category))
+         AND pc.sub_key = LOWER(TRIM(c.sub_category))
         WHERE (${cat} = 'ALL' OR UPPER(TRIM(c.category)) = ${cat})
+          AND (${family} = 'ALL' OR LOWER(TRIM(COALESCE(c.type_name, ''))) = LOWER(${family}))
           AND (
             ${qPattern}::text IS NULL
             OR c.sub_cat_code ILIKE ${qPattern}
@@ -229,8 +239,7 @@ export async function GET(req: NextRequest) {
             OR COALESCE(c.sub_category, '') ILIKE ${qPattern}
             OR COALESCE(c.description, '') ILIKE ${qPattern}
           )
-        GROUP BY c.sub_cat_code, c.category, c.type_code, c.type_name, c.sub_category, c.description
-        ORDER BY c.category ASC, c.type_name ASC, c.sub_category ASC
+        ORDER BY UPPER(TRIM(c.category)) ASC, TRIM(c.type_name) ASC, TRIM(c.sub_category) ASC
       `;
       const ws = wb.addWorksheet('Kategori Sparepart');
       ws.columns = [

@@ -263,7 +263,16 @@ export async function GET(req: NextRequest) {
         const sh = shiftMap.get(id) || null;
         const pKey = String(t.nama_panggilan || '').trim().toLowerCase();
         const fKey = String(t.nama_karyawan || '').trim().toLowerCase();
-        const activeTickets = loadMap.get(pKey) ?? loadMap.get(fKey) ?? [];
+        const mergedTickets = new Map<number, { no_spk: number; equipment: string; status: string }>();
+        for (const key of [pKey, fKey]) {
+          if (!key) continue;
+          for (const ticket of loadMap.get(key) ?? []) {
+            if (!mergedTickets.has(ticket.no_spk)) {
+              mergedTickets.set(ticket.no_spk, ticket);
+            }
+          }
+        }
+        const activeTickets = Array.from(mergedTickets.values());
         return {
           id_teknisi: id,
           nama_karyawan: String(t.nama_karyawan || t.nama_panggilan),
@@ -292,6 +301,7 @@ export async function GET(req: NextRequest) {
 
       const [spk] = await sql`
         SELECT
+          xmin::text AS version,
           id_spk, no_spk, timestamp_input, departemen, shift,
           tanggal::text AS tanggal, jam_kejadian::text AS jam_kejadian,
           requester, grup_equipment, equipment, sub_equipment, kode_sub_equipment,
@@ -371,7 +381,37 @@ export async function GET(req: NextRequest) {
         )
       ).slice(0, 80);
 
-      const procurement = await fetchProcurementBySpkNumbers(nums);
+      let targetNums = nums;
+      if (!canViewAll && nums.length > 0) {
+        const spkScopeRows = await sql`
+          SELECT no_spk, teknisi, COALESCE(jenis_spk, 'CORRECTIVE') AS jenis_spk
+          FROM spk_corrective
+          WHERE no_spk = ANY(${nums}::int[])
+        `;
+        const allowedNums = new Set<number>();
+        let hasForbidden = false;
+        for (const r of spkScopeRows) {
+          const assigned = String(r.teknisi || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
+          const isUnassigned =
+            assigned.length === 0 &&
+            String(r.jenis_spk || 'CORRECTIVE').toUpperCase() !== 'PREVENTIVE';
+          const isMine = assigned.some((n) => (nick && n === nick) || (full && n === full));
+          if (isUnassigned || isMine) {
+            allowedNums.add(Number(r.no_spk));
+          } else {
+            hasForbidden = true;
+          }
+        }
+        if (hasForbidden) {
+          return NextResponse.json({ error: 'Anda tidak memiliki akses ke SPK ini.' }, { status: 403 });
+        }
+        targetNums = nums.filter((n) => allowedNums.has(n));
+      }
+
+      const procurement = await fetchProcurementBySpkNumbers(targetNums);
       return NextResponse.json(
         { procurement },
         { headers: { 'Cache-Control': 'private, no-store' } }

@@ -4,18 +4,29 @@ import { ensureUserSchema, hashPassword } from '@/lib/auth';
 import { ensurePasswordResetSchema } from '@/lib/passwordReset';
 import { consumeAuthRateLimit, getClientIp } from '@/lib/rateLimit';
 
+const MAX_PASSWORD_LENGTH = 128;
+
 export async function POST(req: NextRequest) {
   try {
     await Promise.all([ensureUserSchema(), ensurePasswordResetSchema()]);
 
     const body = await req.json();
-    const username = String(body.username || '').trim();
+    const username = String(body.username || '').trim().slice(0, 120);
     const newPassword = String(body.new_password || '');
     const confirmPassword = String(body.confirm_password || '');
     const reason = String(body.reason || '').trim().slice(0, 200) || null;
 
     if (!username) {
-      return NextResponse.json({ error: 'Username wajib diisi.' }, { status: 400 });
+      return NextResponse.json({ error: 'Username atau email wajib diisi.' }, { status: 400 });
+    }
+    if (newPassword.length < 6 || newPassword.length > MAX_PASSWORD_LENGTH) {
+      return NextResponse.json(
+        { error: `Password baru harus 6–${MAX_PASSWORD_LENGTH} karakter.` },
+        { status: 400 }
+      );
+    }
+    if (newPassword !== confirmPassword) {
+      return NextResponse.json({ error: 'Konfirmasi password baru tidak sama.' }, { status: 400 });
     }
 
     const ip = getClientIp(req);
@@ -33,29 +44,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (newPassword.length < 6) {
-      return NextResponse.json({ error: 'Password baru minimal 6 karakter.' }, { status: 400 });
-    }
-    if (newPassword !== confirmPassword) {
-      return NextResponse.json({ error: 'Konfirmasi password baru tidak sama.' }, { status: 400 });
-    }
-
     const userRows = await sql`
       SELECT id_teknisi, username, nama_karyawan, status_akun
       FROM master_teknisi
       WHERE LOWER(TRIM(COALESCE(username, ''))) = LOWER(${username})
+         OR LOWER(TRIM(COALESCE(email, ''))) = LOWER(${username})
       LIMIT 1
     `;
     const target = userRows[0];
-    if (!target || !target.username) {
+    if (!target || !target.username || String(target.status_akun || '').toUpperCase() !== 'ACTIVE') {
       return NextResponse.json(
-        { error: 'Username tidak ditemukan. Periksa kembali ID Login Anda.' },
-        { status: 404 }
-      );
-    }
-    if (String(target.status_akun || '').toUpperCase() !== 'ACTIVE') {
-      return NextResponse.json(
-        { error: 'Akun Anda belum aktif atau sedang dinonaktifkan. Hubungi Admin Sistem.' },
+        { error: 'Akun aktif dengan ID Login / email tersebut tidak ditemukan. Periksa kembali atau hubungi Admin Sistem.' },
         { status: 400 }
       );
     }

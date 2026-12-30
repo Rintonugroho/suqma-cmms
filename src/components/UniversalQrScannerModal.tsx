@@ -59,6 +59,7 @@ function UniversalQrSession({
   const resolvingRef = useRef(false);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const mountedRef = useRef(true);
+  const skipHistoryBackRef = useRef(false);
 
   const stopCamera = useCallback(async () => {
     const inst = scannerRef.current;
@@ -103,13 +104,18 @@ function UniversalQrSession({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') handleCloseSafe();
     };
+    const onPageHide = () => {
+      skipHistoryBackRef.current = true;
+    };
 
     window.addEventListener('popstate', onPopState);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKeyDown);
-      if (pushed && window.history.state?.suqmaQrModal) {
+      window.removeEventListener('pagehide', onPageHide);
+      if (!skipHistoryBackRef.current && pushed && window.history.state?.suqmaQrModal) {
         try {
           window.history.back();
         } catch {
@@ -586,7 +592,14 @@ function UniversalQrSession({
                     key={act.id}
                     type="button"
                     onClick={() => {
+                      const prevHref = window.location.href;
+                      if (act.id === 'CREATE_SPK_EQ') {
+                        skipHistoryBackRef.current = true;
+                      }
                       onResolvedAction?.(resolved, act.id);
+                      if (window.location.href !== prevHref) {
+                        skipHistoryBackRef.current = true;
+                      }
                       handleCloseSafe();
                     }}
                     className={`min-h-[44px] w-full rounded-xl px-4 text-sm font-semibold transition ${

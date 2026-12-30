@@ -577,6 +577,15 @@ export async function buildMaintenanceReportData(
         closed_at
       FROM spk_corrective
       WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+        AND (
+          ${canSeeAll}
+          OR NULLIF(TRIM(teknisi), '') IS NULL
+          OR EXISTS (
+            SELECT 1 FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
+            WHERE LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_panggilan || ''}))
+               OR LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_karyawan || ''}))
+          )
+        )
       ORDER BY no_spk DESC
     `,
     sql`
@@ -786,12 +795,14 @@ export async function buildMaintenanceReportData(
       const stMs = new Date(r.stop_at).getTime();
       if (!Number.isFinite(stMs)) continue;
       const rdMs = r.ready_at ? new Date(r.ready_at).getTime() : null;
+      const isActive = normalizeSpkStatus(r.status) !== 'CLOSED';
+      if (rdMs === null && !isActive) continue;
       stopEvents.push({
         machine: m,
         ticket: String(r.no_spk),
         start: stMs,
         end: rdMs !== null && Number.isFinite(rdMs) ? rdMs : null,
-        active: normalizeSpkStatus(r.status) !== 'CLOSED',
+        active: isActive,
         description: r.masalah ? String(r.masalah) : null,
         subEquipment: r.sub_equipment ? String(r.sub_equipment) : null,
         pic: r.teknisi ? String(r.teknisi) : null,
@@ -837,15 +848,24 @@ export async function buildMaintenanceReportData(
 
     const stopIso = toIsoOrNull(r.stop_at);
     const readyIso = toIsoOrNull(r.ready_at);
+    const isClosed = normalizeSpkStatus(r.status) === 'CLOSED';
     let downtimeMinutes: number | null = null;
     let downtimeOngoing = false;
     if (stopIso) {
       const sMs = Date.parse(stopIso);
-      const effectiveEnd = readyIso ? Math.min(Date.parse(readyIso), win.asOfMs) : win.asOfMs;
-      if (Number.isFinite(sMs) && Number.isFinite(effectiveEnd) && effectiveEnd > sMs) {
-        downtimeMinutes = Math.round((effectiveEnd - sMs) / 60000);
+      if (readyIso) {
+        const effectiveEnd = Math.min(Date.parse(readyIso), win.asOfMs);
+        if (Number.isFinite(sMs) && Number.isFinite(effectiveEnd) && effectiveEnd > sMs) {
+          downtimeMinutes = Math.round((effectiveEnd - sMs) / 60000);
+        }
+        downtimeOngoing = Date.parse(readyIso) > win.asOfMs;
+      } else if (!isClosed) {
+        const effectiveEnd = win.asOfMs;
+        if (Number.isFinite(sMs) && Number.isFinite(effectiveEnd) && effectiveEnd > sMs) {
+          downtimeMinutes = Math.round((effectiveEnd - sMs) / 60000);
+        }
+        downtimeOngoing = true;
       }
-      downtimeOngoing = !readyIso || Date.parse(readyIso) > win.asOfMs;
     }
 
     const statusAtEnd = resolveHistoricalStatusAt(r, historyBySpk.get(idSpk) ?? [], win.asOfMs);

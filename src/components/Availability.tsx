@@ -23,9 +23,16 @@ export default function Availability() {
   const [days, setDays] = useState('1'),
     [machine, setMachine] = useState(''),
     [shift, setShift] = useState('0');
-  const [data, setData] = useState<Data | null>(null),
-    [error, setError] = useState(''),
-    [choices, setChoices] = useState<string[]>([]);
+  const [loadedState, setLoadedState] = useState<{
+    key: string;
+    data: Data | null;
+    error: string;
+  }>({ key: '', data: null, error: '' });
+  const [choices, setChoices] = useState<string[]>([]);
+  const queryKey = `${days}|${machine}|${shift}`;
+  const data = loadedState.key === queryKey ? loadedState.data : null;
+  const error = loadedState.key === queryKey ? loadedState.error : '';
+
   useEffect(() => {
     const controller = new AbortController();
     let busy = false;
@@ -46,18 +53,19 @@ export default function Availability() {
         const d: Data = await response.json();
         if (!controller.signal.aborted) {
           setChoices(d.machines);
-          setData(d);
-          setError('');
+          setLoadedState({ key: queryKey, data: d, error: '' });
         }
       } catch (e) {
         if (!controller.signal.aborted)
-          setError(e instanceof Error ? e.message : 'Gagal memuat data.');
+          setLoadedState({
+            key: queryKey,
+            data: null,
+            error: e instanceof Error ? e.message : 'Gagal memuat data.',
+          });
       } finally {
         busy = false;
       }
     }
-    setData(null);
-    setError('');
     void load();
     const timer = setInterval(() => {
       if (document.hidden) return;
@@ -67,7 +75,7 @@ export default function Availability() {
       controller.abort();
       clearInterval(timer);
     };
-  }, [days, machine, shift]);
+  }, [days, machine, shift, queryKey]);
   const filters = [
     {
       label: 'Periode',
@@ -189,14 +197,16 @@ export default function Availability() {
               ))}
               {series.map((v, i) => {
                 if (v.value === null) return null;
-                const x = 40 + (545 * i) / (series.length - 1),
+                const xAt = (idx: number) =>
+                  series.length <= 1 ? 312.5 : 40 + (545 * idx) / (series.length - 1);
+                const x = xAt(i),
                   y = 102 - 0.92 * v.value,
                   prev = series[i - 1]?.value;
                 return (
                   <g key={v.day}>
                     {prev != null && (
                       <line
-                        x1={40 + (545 * (i - 1)) / (series.length - 1)}
+                        x1={xAt(i - 1)}
                         y1={102 - 0.92 * prev}
                         x2={x}
                         y2={y}

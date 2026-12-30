@@ -697,11 +697,22 @@ export async function PATCH(req: NextRequest) {
       if (!canCheckPp(user.role_akses) && !canApprovePp(user.role_akses)) {
         return NextResponse.json({ error: 'Anda tidak memiliki wewenang mengembalikan jadwal.' }, { status: 403 });
       }
+      if (cur.status !== 'MENUNGGU_CHECK_MGR' && cur.status !== 'MENUNGGU_APPROVE_PM') {
+        return NextResponse.json(
+          {
+            error:
+              cur.status === 'APPROVED_PLANT_MGR' || cur.status === 'SUBMITTED_HRD'
+                ? 'Jadwal yang sudah disetujui / diserahkan ke HRD tidak dapat ditolak langsung. Gunakan "Buka Revisi".'
+                : 'Jadwal tidak berada dalam tahap menunggu pemeriksaan / persetujuan.',
+          },
+          { status: 409 }
+        );
+      }
       const note = cleanStr(body.rejection_note, 400);
       if (!note) {
         return NextResponse.json({ error: 'Catatan revisi wajib diisi saat mengembalikan jadwal.' }, { status: 400 });
       }
-      await sql`
+      const upd = await sql`
         UPDATE shift_schedules
         SET status = 'DRAFT',
             rejected_by = ${actor},
@@ -714,7 +725,12 @@ export async function PATCH(req: NextRequest) {
             updated_by = ${actor},
             updated_at = NOW()
         WHERE id = ${id}
+          AND status IN ('MENUNGGU_CHECK_MGR', 'MENUNGGU_APPROVE_PM')
+        RETURNING id
       `;
+      if (!upd[0]) {
+        return NextResponse.json({ error: 'Status jadwal telah berubah oleh pengguna lain. Muat ulang halaman.' }, { status: 409 });
+      }
       return NextResponse.json({
         success: true,
         message: `Jadwal ${cur.doc_no} dikembalikan ke Draft untuk revisi.`,
@@ -725,8 +741,16 @@ export async function PATCH(req: NextRequest) {
       if (!isCmmsAdmin(user.role_akses)) {
         return NextResponse.json({ error: 'Anda tidak memiliki akses mencatat serah terima HRD.' }, { status: 403 });
       }
-      if (cur.status === 'DRAFT') {
-        return NextResponse.json({ error: 'Submit jadwal terlebih dahulu sebelum menyerahkan ke HRD.' }, { status: 400 });
+      if (cur.status !== 'APPROVED_PLANT_MGR') {
+        return NextResponse.json(
+          {
+            error:
+              cur.status === 'SUBMITTED_HRD'
+                ? 'Jadwal ini sudah dicatat diserahkan ke HRD.'
+                : 'Jadwal harus disetujui Plant Manager terlebih dahulu sebelum diserahkan ke HRD.',
+          },
+          { status: 409 }
+        );
       }
       const receiver = cleanStr(body.hrd_receiver_name, 120) || 'HRD';
       const hrdNote = cleanStr(body.hrd_note, 300) || null;
@@ -740,11 +764,11 @@ export async function PATCH(req: NextRequest) {
             updated_by = ${actor},
             updated_at = NOW()
         WHERE id = ${id}
-          AND status <> 'DRAFT'
+          AND status = 'APPROVED_PLANT_MGR'
         RETURNING id
       `;
       if (!upd[0]) {
-        return NextResponse.json({ error: 'Status jadwal telah berubah menjadi Draft. Muat ulang halaman.' }, { status: 409 });
+        return NextResponse.json({ error: 'Status jadwal telah berubah. Pastikan jadwal berstatus Approved Plant Manager.' }, { status: 409 });
       }
       return NextResponse.json({
         success: true,

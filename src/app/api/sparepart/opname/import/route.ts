@@ -6,7 +6,11 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { sendRolePushNotification } from '@/lib/notify';
 import { canManageInventory } from '@/lib/roles';
-import { getWibDateString } from '@/lib/sparepart';
+import { getWibDateString, toNumber } from '@/lib/sparepart';
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_IMPORT_ROWS = 2000;
+const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'] as const;
 
 let batchColPromise: Promise<void> | null = null;
 async function ensureBatchCol(): Promise<void> {
@@ -43,14 +47,8 @@ function isBlank(v: unknown): boolean {
 }
 
 function parseNonNegativeQty(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 ? raw : null;
-  }
-  const s = String(raw ?? '').trim().replace(/\s+/g, '');
-  if (!s) return null;
-  const normalized = s.includes(',') && !s.includes('.') ? s.replace(',', '.') : s;
-  const n = Number(normalized);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  const n = toNumber(raw);
+  return n !== null && n >= 0 ? n : null;
 }
 
 function normalizeCondition(raw: unknown): string {
@@ -79,7 +77,10 @@ export async function POST(req: NextRequest) {
   try {
     await ensureBatchCol();
     const user = await getSessionUser();
-    if (!user || !canManageInventory(user.role_akses)) {
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canManageInventory(user.role_akses)) {
       return NextResponse.json(
         { error: 'Hanya Staff/Supervisor atau Manager Maintenance yang dapat mengimpor Excel Stock Opname.' },
         { status: 403 }
@@ -90,6 +91,22 @@ export async function POST(req: NextRequest) {
     const file = formData.get('file');
     if (!(file instanceof File)) {
       return NextResponse.json({ error: 'File Excel (.xlsx / .xls / .csv) wajib diunggah.' }, { status: 400 });
+    }
+    if (file.size === 0) {
+      return NextResponse.json({ error: 'File yang diunggah kosong.' }, { status: 400 });
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: 'Ukuran file maksimal 10 MB.' },
+        { status: 400 }
+      );
+    }
+    const lowerFileName = String(file.name || '').trim().toLowerCase();
+    if (!ALLOWED_EXTENSIONS.some((ext) => lowerFileName.endsWith(ext))) {
+      return NextResponse.json(
+        { error: 'Format file harus .xlsx, .xls, atau .csv.' },
+        { status: 400 }
+      );
     }
 
     const checkedByRaw = formData.get('checked_by');
@@ -112,6 +129,14 @@ export async function POST(req: NextRequest) {
     const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
     if (rawRows.length === 0) {
       return NextResponse.json({ error: 'Sheet Excel kosong.' }, { status: 400 });
+    }
+    if (rawRows.length > MAX_IMPORT_ROWS) {
+      return NextResponse.json(
+        {
+          error: `Jumlah baris Excel (${rawRows.length}) melebihi batas maksimal ${MAX_IMPORT_ROWS} baris per impor. Pecah file menjadi beberapa bagian.`,
+        },
+        { status: 400 }
+      );
     }
 
     interface ParsedCandidate {

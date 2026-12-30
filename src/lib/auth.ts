@@ -24,17 +24,28 @@ export async function ensureUserSchema(): Promise<void> {
   return;
 }
 
+const MAX_SCRYPT_PASSWORD_LENGTH = 256;
+
 function getSecret(): string {
-  return process.env.CRON_SECRET || process.env.MAINTENANCE_PIN || 'suqma-cmms-secret-2027';
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.CRON_SECRET ||
+    process.env.MAINTENANCE_PIN ||
+    'suqma-cmms-secret-2027'
+  );
 }
 
 export function hashPassword(password: string): string {
+  if (password.length > MAX_SCRYPT_PASSWORD_LENGTH) {
+    throw new Error('Password terlalu panjang.');
+  }
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${derived}`;
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!password || password.length > MAX_SCRYPT_PASSWORD_LENGTH) return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;

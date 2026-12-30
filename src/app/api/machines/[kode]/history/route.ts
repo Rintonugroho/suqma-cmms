@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { canAccessPurchaseRequest } from '@/lib/roles';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
 export async function GET(
   _req: NextRequest,
@@ -19,12 +20,16 @@ export async function GET(
       return NextResponse.json({ error: 'Kode equipment tidak valid.' }, { status: 400 });
     }
 
+    await ensureAssetLifecycleColumns();
+
     const eqRows = await sql`
       SELECT
         TRIM(kode_equipment) AS kode_equipment,
-        TRIM(equipment) AS equipment
+        MAX(TRIM(equipment)) AS equipment,
+        MAX(active_since)::text AS active_since
       FROM master_equipment_sub
       WHERE UPPER(TRIM(kode_equipment)) = ${kodeNorm}
+      GROUP BY TRIM(kode_equipment)
       LIMIT 1
     `;
 
@@ -34,9 +39,10 @@ export async function GET(
 
     const eqCode = String(eqRows[0].kode_equipment);
     const eqName = String(eqRows[0].equipment);
+    const eqActiveSinceYmd = eqRows[0].active_since ? String(eqRows[0].active_since).slice(0, 10) : null;
     const allowPr = canAccessPurchaseRequest(user.role_akses, Boolean(user.is_system_admin));
 
-    const [linkedParts, replacementHistory, associatedPr, spkMetricRows, pdmRows] =
+    const [linkedParts, replacementHistory, associatedPr, spkMetricRows, pdmRows, trackingRows] =
       await Promise.all([
         sql`
           SELECT
@@ -119,12 +125,28 @@ export async function GET(
           SELECT
             id_spk, no_spk, sub_equipment,
             kondisi_mesin_saat_lapor AS kondisi,
-            masalah, status, stop_at, ready_at
+            masalah, status, stop_at, ready_at,
+            selesai_perbaikan,
+            (to_jsonb(spk_corrective)->>'closed_at')::timestamptz AS closed_at
           FROM spk_corrective
           WHERE UPPER(TRIM(equipment)) = UPPER(${eqName})
             AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
             AND (
-              (stop_at IS NOT NULL AND stop_at <= NOW() AND (ready_at IS NULL OR ready_at >= NOW() - INTERVAL '90 days'))
+              (
+                stop_at IS NOT NULL
+                AND stop_at <= NOW()
+                AND (
+                  (ready_at IS NULL AND UPPER(TRIM(status)) <> 'CLOSED')
+                  OR COALESCE(
+                    ready_at,
+                    CASE
+                      WHEN UPPER(TRIM(status)) = 'CLOSED'
+                        THEN COALESCE(selesai_perbaikan, (to_jsonb(spk_corrective)->>'closed_at')::timestamptz)
+                      ELSE NULL
+                    END
+                  ) >= NOW() - INTERVAL '90 days'
+                )
+              )
               OR (
                 stop_at IS NULL
                 AND COALESCE(timestamp_input, (tanggal::timestamp AT TIME ZONE 'Asia/Jakarta')) >= NOW() - INTERVAL '90 days'
@@ -136,7 +158,11 @@ export async function GET(
         sql`
           SELECT
             id_jadwal, date::text AS date, sub_equipment, kode_task, maintenance_task,
-            responsible_party, status, hasil_ukur, satuan, catatan
+            responsible_party, status,
+            nilai_aktual, satuan_aktual, comment,
+            nilai_aktual AS hasil_ukur,
+            satuan_aktual AS satuan,
+            comment AS catatan
           FROM jadwal_pm
           WHERE UPPER(TRIM(COALESCE(kode_equipment, ''))) = UPPER(${eqCode})
              OR UPPER(TRIM(COALESCE(equipment, ''))) = UPPER(${eqName})
@@ -154,28 +180,55 @@ export async function GET(
             LIMIT 40
           `.catch(() => [])
         ),
+        sql`SELECT started_at FROM availability_tracking WHERE singleton LIMIT 1`.catch(() => []),
       ]);
 
-    // Periode observasi konsisten 90 hari (24 jam/hari), potong & gabungkan interval tumpang tindih
+    // Periode observasi maksimal 90 hari, dibatasi oleh availability_tracking.started_at & active_since
     const observationDays = 90;
     const nowMs = Date.now();
-    const windowStartMs = nowMs - observationDays * 24 * 60 * 60 * 1000;
-    const observationHours = observationDays * 24;
+    const nominalWindowStartMs = nowMs - observationDays * 24 * 60 * 60 * 1000;
+    const trackingStartMs = trackingRows[0]?.started_at
+      ? Date.parse(String(trackingRows[0].started_at))
+      : Number.NaN;
+    const activeSinceMs = eqActiveSinceYmd
+      ? Date.parse(`${eqActiveSinceYmd}T08:00:00+07:00`)
+      : Number.NaN;
+    let windowStartMs = nominalWindowStartMs;
+    if (Number.isFinite(trackingStartMs)) windowStartMs = Math.max(windowStartMs, trackingStartMs);
+    if (Number.isFinite(activeSinceMs)) windowStartMs = Math.max(windowStartMs, activeSinceMs);
+    const observationHours =
+      nowMs > windowStartMs ? (nowMs - windowStartMs) / (60 * 60 * 1000) : 0;
 
-    const rawIntervals: Array<{ start: number; end: number; recovered: boolean }> = [];
+    const rawIntervals: Array<{
+      start: number;
+      end: number;
+      fullStart: number;
+      fullEnd: number;
+      recovered: boolean;
+    }> = [];
     let breakdownWithoutStopCount = 0;
     for (const r of spkMetricRows) {
       const startMs = r.stop_at ? Date.parse(String(r.stop_at)) : Number.NaN;
+      const isClosed = String(r.status || '').trim().toUpperCase() === 'CLOSED';
       if (Number.isFinite(startMs)) {
         if (startMs > nowMs) continue;
-        const rawEndMs = r.ready_at ? Date.parse(String(r.ready_at)) : Number.NaN;
-        const ongoing = !Number.isFinite(rawEndMs) || rawEndMs > nowMs;
+        const fallbackEndRaw =
+          r.ready_at || (isClosed ? r.selesai_perbaikan || r.closed_at : null);
+        const rawEndMs = fallbackEndRaw ? Date.parse(String(fallbackEndRaw)) : Number.NaN;
+        if (isClosed && !Number.isFinite(rawEndMs)) continue;
+        const ongoing = !isClosed && (!Number.isFinite(rawEndMs) || rawEndMs > nowMs);
         const endMs = ongoing ? nowMs : rawEndMs;
-        if (endMs <= startMs) continue;
+        if (!Number.isFinite(endMs) || endMs <= startMs) continue;
         const clampedStart = Math.max(startMs, windowStartMs);
         const clampedEnd = Math.min(endMs, nowMs);
         if (clampedEnd > clampedStart) {
-          rawIntervals.push({ start: clampedStart, end: clampedEnd, recovered: !ongoing });
+          rawIntervals.push({
+            start: clampedStart,
+            end: clampedEnd,
+            fullStart: startMs,
+            fullEnd: Math.min(endMs, nowMs),
+            recovered: !ongoing,
+          });
         }
       } else {
         const kd = String(r.kondisi || '').toUpperCase();
@@ -184,33 +237,45 @@ export async function GET(
     }
 
     rawIntervals.sort((a, b) => a.start - b.start);
-    const mergedEpisodes: Array<{ start: number; end: number; recovered: boolean }> = [];
+    const mergedEpisodes: Array<{
+      start: number;
+      end: number;
+      fullStart: number;
+      fullEnd: number;
+      recovered: boolean;
+    }> = [];
     for (const iv of rawIntervals) {
       const prev = mergedEpisodes[mergedEpisodes.length - 1];
       if (!prev || iv.start > prev.end) {
         mergedEpisodes.push({ ...iv });
       } else {
         if (iv.end > prev.end) prev.end = iv.end;
+        if (iv.fullStart < prev.fullStart) prev.fullStart = iv.fullStart;
+        if (iv.fullEnd > prev.fullEnd) prev.fullEnd = iv.fullEnd;
         if (!iv.recovered) prev.recovered = false;
       }
     }
 
     const totalDowntimeMs = mergedEpisodes.reduce((sum, ep) => sum + (ep.end - ep.start), 0);
     const resolvedEpisodes = mergedEpisodes.filter((ep) => ep.recovered);
-    const resolvedDowntimeMs = resolvedEpisodes.reduce((sum, ep) => sum + (ep.end - ep.start), 0);
-    const activeDowntimeMs = Math.max(0, totalDowntimeMs - resolvedDowntimeMs);
+    const resolvedWindowDowntimeMs = resolvedEpisodes.reduce((sum, ep) => sum + (ep.end - ep.start), 0);
+    const resolvedFullDowntimeMs = resolvedEpisodes.reduce(
+      (sum, ep) => sum + Math.max(0, ep.fullEnd - ep.fullStart),
+      0
+    );
+    const activeDowntimeMs = Math.max(0, totalDowntimeMs - resolvedWindowDowntimeMs);
 
     const totalDowntimeMin = totalDowntimeMs / 60000;
     const breakdownFrequency = mergedEpisodes.length + breakdownWithoutStopCount;
     const mttrMinutes =
-      resolvedEpisodes.length > 0 ? resolvedDowntimeMs / 60000 / resolvedEpisodes.length : null;
+      resolvedEpisodes.length > 0 ? resolvedFullDowntimeMs / 60000 / resolvedEpisodes.length : null;
     const downtimeHours = totalDowntimeMin / 60;
-    const availabilityPct = Math.max(
-      0,
-      Math.min(100, ((observationHours - downtimeHours) / observationHours) * 100)
-    );
+    const availabilityPct =
+      observationHours > 0
+        ? Math.max(0, Math.min(100, ((observationHours - downtimeHours) / observationHours) * 100))
+        : null;
     const mtbfHours =
-      breakdownFrequency > 0
+      observationHours > 0 && breakdownFrequency > 0
         ? Math.max(0, (observationHours - downtimeHours) / breakdownFrequency)
         : null;
 
@@ -246,7 +311,7 @@ export async function GET(
           activeDowntimeMin: Math.round(activeDowntimeMs / 60000),
           mttrMinutes: mttrMinutes !== null ? Math.round(mttrMinutes) : null,
           mtbfHours: mtbfHours !== null ? Number(mtbfHours.toFixed(1)) : null,
-          availabilityPct: Number(availabilityPct.toFixed(1)),
+          availabilityPct: availabilityPct !== null ? Number(availabilityPct.toFixed(1)) : null,
           repeatedFailures,
           maintenanceCostAvailable: false,
         },

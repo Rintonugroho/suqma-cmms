@@ -97,15 +97,12 @@ export function useDebouncedValue<T>(value: T, delayMs = 300): T {
   const [debounced, setDebounced] = useState<T>(value);
 
   useEffect(() => {
-    if (typeof value === 'string' && value.trim() === '') {
-      setDebounced(value);
-      return;
-    }
+    const effectiveDelay = typeof value === 'string' && value.trim() === '' ? 0 : delayMs;
     const timer = window.setTimeout(() => {
       setDebounced(value);
-    }, delayMs);
+    }, effectiveDelay);
     return () => window.clearTimeout(timer);
   }, [value, delayMs]);
 
-  return debounced;
+  return typeof value === 'string' && value.trim() === '' ? value : debounced;
 }

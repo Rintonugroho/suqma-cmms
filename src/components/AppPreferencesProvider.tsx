@@ -1,7 +1,14 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from 'react';
 
 export type AppTheme = 'light' | 'dark';
 export type AppLang = 'id' | 'en';
@@ -28,6 +35,57 @@ const AppPreferencesContext = createContext<AppPreferencesValue>({
 
 const THEME_STORAGE_KEY = 'suqma_theme';
 const LANG_STORAGE_KEY = 'suqma_lang';
+const PREFS_EVENT = 'suqma-prefs-change';
+
+let memoryTheme: AppTheme = 'light';
+let memoryLang: AppLang = 'id';
+
+function subscribePrefs(callback: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => callback();
+  window.addEventListener(PREFS_EVENT, handler);
+  window.addEventListener('storage', handler);
+  return () => {
+    window.removeEventListener(PREFS_EVENT, handler);
+    window.removeEventListener('storage', handler);
+  };
+}
+
+function getThemeSnapshot(): AppTheme {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') {
+      memoryTheme = saved;
+      return saved;
+    }
+  } catch {
+    // fallback ke memoryTheme
+  }
+  return memoryTheme;
+}
+
+function getThemeServerSnapshot(): AppTheme {
+  return 'light';
+}
+
+function getLangSnapshot(): AppLang {
+  if (typeof window === 'undefined') return 'id';
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'en' || saved === 'id') {
+      memoryLang = saved;
+      return saved;
+    }
+  } catch {
+    // fallback ke memoryLang
+  }
+  return memoryLang;
+}
+
+function getLangServerSnapshot(): AppLang {
+  return 'id';
+}
 
 function applyDomPreferences(theme: AppTheme, lang: AppLang) {
   if (typeof document === 'undefined') return;
@@ -38,70 +96,51 @@ function applyDomPreferences(theme: AppTheme, lang: AppLang) {
 }
 
 export function AppPreferencesProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<AppTheme>('light');
-  const [lang, setLangState] = useState<AppLang>('id');
+  const theme = useSyncExternalStore(subscribePrefs, getThemeSnapshot, getThemeServerSnapshot);
+  const lang = useSyncExternalStore(subscribePrefs, getLangSnapshot, getLangServerSnapshot);
 
   useEffect(() => {
-    try {
-      const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
-      const savedLang = localStorage.getItem(LANG_STORAGE_KEY);
-      const initialTheme: AppTheme = savedTheme === 'dark' ? 'dark' : 'light';
-      const initialLang: AppLang = savedLang === 'en' ? 'en' : 'id';
-      setThemeState(initialTheme);
-      setLangState(initialLang);
-      applyDomPreferences(initialTheme, initialLang);
-    } catch {
-      applyDomPreferences('light', 'id');
-    }
-  }, []);
+    applyDomPreferences(theme, lang);
+  }, [theme, lang]);
 
   const setTheme = useCallback((next: AppTheme) => {
-    setThemeState(next);
+    memoryTheme = next;
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {}
     if (typeof document !== 'undefined') {
       document.documentElement.dataset.theme = next;
       document.documentElement.classList.toggle('dark', next === 'dark');
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(PREFS_EVENT));
+    }
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemeState((prev) => {
-      const next: AppTheme = prev === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {}
-      if (typeof document !== 'undefined') {
-        document.documentElement.dataset.theme = next;
-        document.documentElement.classList.toggle('dark', next === 'dark');
-      }
-      return next;
-    });
-  }, []);
+    const current = getThemeSnapshot();
+    const next: AppTheme = current === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+  }, [setTheme]);
 
   const setLang = useCallback((next: AppLang) => {
-    setLangState(next);
+    memoryLang = next;
     try {
-      localStorage.setItem(LANG_STORAGE_KEY, next);
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
     } catch {}
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next;
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(PREFS_EVENT));
+    }
   }, []);
 
   const toggleLang = useCallback(() => {
-    setLangState((prev) => {
-      const next: AppLang = prev === 'en' ? 'id' : 'en';
-      try {
-        localStorage.setItem(LANG_STORAGE_KEY, next);
-      } catch {}
-      if (typeof document !== 'undefined') {
-        document.documentElement.lang = next;
-      }
-      return next;
-    });
-  }, []);
+    const current = getLangSnapshot();
+    const next: AppLang = current === 'en' ? 'id' : 'en';
+    setLang(next);
+  }, [setLang]);
 
   const tr = useCallback(
     (idText: string, enText: string) => (lang === 'en' ? enText : idText),

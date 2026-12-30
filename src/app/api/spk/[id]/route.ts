@@ -41,6 +41,31 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             .map((s) => s.trim())
             .filter(Boolean);
       const uniqueNames = Array.from(new Set(rawList));
+      if (uniqueNames.length > 0) {
+        const lowerNames = uniqueNames.map((n) => n.toLowerCase());
+        const matchedTechs = await sql`
+          SELECT nama_panggilan, nama_karyawan
+          FROM master_teknisi
+          WHERE aktif = TRUE
+            AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
+            AND (
+              LOWER(TRIM(COALESCE(nama_panggilan, ''))) = ANY(${lowerNames}::text[])
+              OR LOWER(TRIM(COALESCE(nama_karyawan, ''))) = ANY(${lowerNames}::text[])
+            )
+        `;
+        const validSet = new Set<string>();
+        for (const t of matchedTechs) {
+          if (t.nama_panggilan) validSet.add(String(t.nama_panggilan).trim().toLowerCase());
+          if (t.nama_karyawan) validSet.add(String(t.nama_karyawan).trim().toLowerCase());
+        }
+        const invalidNames = uniqueNames.filter((n) => !validSet.has(n.toLowerCase()));
+        if (invalidNames.length > 0) {
+          return fail(
+            `Teknisi tidak ditemukan atau tidak aktif di master_teknisi: ${invalidNames.join(', ')}.`,
+            400
+          );
+        }
+      }
       const nextTeknisi = uniqueNames.length > 0 ? uniqueNames.join(', ') : null;
 
       const rows = await sql.query(
@@ -82,6 +107,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       });
     }
 
+    const oldStatusNorm = String(old.status || 'OPEN').trim().toUpperCase();
+    if (!admin && oldStatusNorm === 'CLOSED') {
+      return fail('SPK yang sudah CLOSED hanya dapat dibuka kembali atau diubah oleh Admin/Supervisor.', 403);
+    }
+
     const people = String(old.teknisi || '')
       .split(',')
       .map((s) => s.trim().toLowerCase())
@@ -107,8 +137,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const { times, corrections, date, clock, shift, repair, part, down } = update;
     const audit = Object.keys(corrections).length > 0;
-        const oldStatusNorm = String(old.status || 'OPEN').trim().toUpperCase();
     const nextStatusNorm = String(status).trim().toUpperCase();
+    const nextTeknisi = admin
+      ? (body.teknisi ?? old.teknisi ?? user.nama_panggilan)
+      : people.length > 0
+        ? old.teknisi
+        : user.nama_panggilan;
+    const nextMenungguPart =
+      nextStatusNorm === 'PENDING PART'
+        ? 'Y'
+        : nextStatusNorm === 'CLOSED' || nextStatusNorm === 'IN PROGRESS' || nextStatusNorm === 'OPEN'
+          ? 'T'
+          : (body.apakah_menunggu_part ?? old.apakah_menunggu_part);
     const nextClosedAt =
       nextStatusNorm === 'CLOSED'
         ? old.closed_at
@@ -127,7 +167,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const args: unknown[] = [
       id,
       old.version,
-      body.teknisi ?? old.teknisi ?? user.nama_panggilan,
+      nextTeknisi,
       body.action ?? old.action,
       body.sparepart_dipakai ?? old.sparepart_dipakai,
       status,
@@ -137,10 +177,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       times.selesai_perbaikan,
       times.waktu_datang_part,
       times.selesai_pasang_part,
-      body.apakah_menunggu_part ?? old.apakah_menunggu_part,
-      repair ?? 0,
-      part ?? 0,
-      down ?? 0,
+      nextMenungguPart,
+      repair ?? null,
+      part ?? null,
+      down ?? null,
       date,
       clock || null,
       shift,

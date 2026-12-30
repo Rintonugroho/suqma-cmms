@@ -6,12 +6,19 @@ type Stored = Record<string, unknown>;
 
 function asIso(value: unknown): string | null {
   if (value == null || value === '') return null;
-  if (value instanceof Date) return value.toISOString();
-  const s = String(value);
-  if (/^\d{4}-\d{2}-\d{2}T/.test(s) && !/(?:Z|[+-]\d\d:\d\d)$/i.test(s)) return wibInstant(s);
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  const s = String(value).trim();
+  const hasTz = /(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(s);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s) && !hasTz) {
+    return wibInstant(s.replace(/(\.\d{3})\d+$/, '$1'));
+  }
   if (!/^\d{4}-\d{2}-\d{2}[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(s)) return null;
   if (!wibInstant(s.slice(0, 16).replace(' ', 'T'))) return null;
-  const ms = Date.parse(s);
+  const normalizedTz = s
+    .replace(' ', 'T')
+    .replace(/([+-]\d\d)$/, '$1:00')
+    .replace(/([+-]\d\d)(\d\d)$/, '$1:$2');
+  const ms = Date.parse(normalizedTz);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
@@ -38,7 +45,10 @@ export function prepareSpkTimes(row: Stored, body: Stored, admin: boolean, now =
     times[key] = after;
     if (before || row.status === 'CLOSED') corrections[key] = { before, after };
   }
-  let date = row.tanggal instanceof Date ? row.tanggal.toISOString().slice(0, 10) : String(row.tanggal).slice(0, 10);
+  let date =
+    row.tanggal instanceof Date
+      ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(row.tanggal)
+      : String(row.tanggal).slice(0, 10);
   let clock = String(row.jam_kejadian || '');
   let shift = row.shift;
   if (body.kejadian_wib != null) {
@@ -63,7 +73,8 @@ export function prepareSpkTimes(row: Stored, body: Stored, admin: boolean, now =
   sequence('start_perbaikan', 'selesai_perbaikan', 'Periksa urutan mulai dan selesai perbaikan.');
   sequence('stop_at', 'ready_at', 'Siap produksi memerlukan waktu stop sebelumnya.');
   sequence('waktu_datang_part', 'selesai_pasang_part', 'Periksa urutan kedatangan dan pemasangan part.');
-  const event = wibInstant(date + 'T' + clock);
+  const normalizedClock = clock.trim().replace(/^\d:/, '0$&').replace(/\.\d+$/, '');
+  const event = wibInstant(date + 'T' + normalizedClock);
   if (event && times.start_perbaikan && (closing || changed.has('kejadian') || changed.has('start_perbaikan')) && times.start_perbaikan < event) throw new Error('Mulai perbaikan mendahului kejadian.');
   if ((closing || (row.status === 'CLOSED' && (changed.has('start_perbaikan') || changed.has('selesai_perbaikan')))) && corrective && (!times.start_perbaikan || !times.selesai_perbaikan)) throw new Error('Isi waktu mulai dan selesai perbaikan sebelum menutup SPK.');
   if ((closing || (row.status === 'CLOSED' && (changed.has('stop_at') || changed.has('ready_at')))) && corrective && (times.stop_at || row.kondisi_mesin_saat_lapor === 'BREAKDOWN / STOP TOTAL') && !times.ready_at) throw new Error('Catat waktu siap produksi sebelum menutup SPK mesin stop.');

@@ -93,6 +93,7 @@ interface EventCandidate {
   event_type: string;
   title: string;
   body: string;
+  neutral_body?: string;
   reference_type: NotificationReferenceType;
   reference_id: string;
   reference_label: string;
@@ -101,7 +102,216 @@ interface EventCandidate {
   metadata: NotificationMetadata;
   action_required: boolean;
   target_url: string;
+  neutral_target_url?: string;
   event_at: string;
+}
+
+const SPK_QUERY_LIMIT = 200;
+const PM_QUERY_LIMIT = 150;
+const PR_QUERY_LIMIT = 80;
+const PO_QUERY_LIMIT = 80;
+const SHIFT_QUERY_LIMIT = 30;
+const PART_QUERY_LIMIT = 50;
+
+function stripRoleMetadata(meta: NotificationMetadata): NotificationMetadata {
+  const {
+    can_assign_pic: _canAssign,
+    primary_action_label: _primaryLabel,
+    secondary_action_label: _secondaryLabel,
+    ...neutral
+  } = meta;
+  void _canAssign;
+  void _primaryLabel;
+  void _secondaryLabel;
+  return neutral;
+}
+
+function isNeutralActionableEvent(eventType: string): boolean {
+  return (
+    eventType !== 'SPK_CLOSED' &&
+    eventType !== 'PO_PARTIAL'
+  );
+}
+
+function projectRowForUser(
+  eventType: string,
+  storedMeta: NotificationMetadata,
+  storedBody: string,
+  isResolved: boolean,
+  user: NotificationUserContext
+): {
+  body: string;
+  metadata: NotificationMetadata;
+  action_required: boolean;
+} {
+  const cleanMeta = stripRoleMetadata(storedMeta);
+  if (isResolved) {
+    return {
+      body: storedBody,
+      metadata: { ...cleanMeta, can_assign_pic: false },
+      action_required: false,
+    };
+  }
+
+  const role: UserRole = normalizeRole(user.role_akses);
+  const admin = isCmmsAdmin(role);
+  const isMgr = role === 'MGR_MAINTENANCE' || role === 'ADMIN';
+  const isPm = role === 'PLANT_MANAGER';
+  const isSpv = role === 'STAFF_SUPERVISOR';
+  const isPurch = role === 'PURCHASING';
+  const isViewer = role === 'VIEWER';
+  const nick = String(user.nama_panggilan || '').trim().toLowerCase();
+  const full = String(user.nama_karyawan || '').trim().toLowerCase();
+  const teknisi = String(cleanMeta.teknisi || '').trim();
+  const isUnassigned = !teknisi;
+  const isMine = matchesUserTech(teknisi, nick, full);
+
+  switch (eventType) {
+    case 'SPK_STOP_TOTAL':
+      return {
+        body: storedBody,
+        metadata: {
+          ...cleanMeta,
+          can_assign_pic: admin && isUnassigned,
+          primary_action_label: admin && isUnassigned ? 'Tugaskan PIC' : 'Detail SPK',
+          secondary_action_label: admin && isUnassigned ? 'Detail SPK' : undefined,
+        },
+        action_required: !isViewer && (isUnassigned || isMine),
+      };
+    case 'SPK_UNASSIGNED':
+      return {
+        body: storedBody,
+        metadata: {
+          ...cleanMeta,
+          can_assign_pic: admin,
+          primary_action_label: admin ? 'Tugaskan PIC' : 'Ambil / Detail SPK',
+          secondary_action_label: admin ? 'Detail SPK' : undefined,
+        },
+        action_required: !isViewer,
+      };
+    case 'SPK_PART_READY':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Buka SPK' },
+        action_required: !isViewer && (isMgr || isSpv || isMine),
+      };
+    case 'SPK_ASSIGNED':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Buka SPK' },
+        action_required: !isViewer && isMine,
+      };
+    case 'SPK_CLOSED':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Detail SPK' },
+        action_required: false,
+      };
+    case 'PM_NG_FINDING':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Buka Checklist' },
+        action_required: !isViewer,
+      };
+    case 'PM_OVERDUE':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Buka PM' },
+        action_required: !isViewer,
+      };
+    case 'PM_DUE_TODAY':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Kerjakan PM' },
+        action_required: !isViewer,
+      };
+    case 'PP_WAITING_MGR':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: isMgr ? 'Periksa PP' : 'Lihat PP' },
+        action_required: isMgr,
+      };
+    case 'PP_WAITING_PM':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: isPm ? 'Approve PP' : 'Lihat PP' },
+        action_required: isPm,
+      };
+    case 'PP_REJECTED':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Periksa PP' },
+        action_required: isSpv,
+      };
+    case 'PP_APPROVED':
+      return {
+        body: isPurch
+          ? 'Siap diproses ke pembuatan Purchase Order.'
+          : 'Pengajuan telah disetujui Plant Manager.',
+        metadata: { ...cleanMeta, primary_action_label: isPurch ? 'Proses PO' : 'Lihat PP' },
+        action_required: isPurch,
+      };
+    case 'PO_ETA_OVERDUE':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Cek PO' },
+        action_required: isPurch || isMgr,
+      };
+    case 'PO_READY':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Buat PO' },
+        action_required: isPurch,
+      };
+    case 'PO_PARTIAL':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Monitor PO' },
+        action_required: false,
+      };
+    case 'SHIFT_WAITING_MGR':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Periksa Jadwal' },
+        action_required: isMgr,
+      };
+    case 'SHIFT_WAITING_PM':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: isPm ? 'Approve Jadwal' : 'Lihat Jadwal' },
+        action_required: isPm,
+      };
+    case 'SHIFT_REVISION':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Revisi Jadwal' },
+        action_required: isSpv,
+      };
+    case 'SHIFT_APPROVED':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Lihat Jadwal' },
+        action_required: isSpv,
+      };
+    case 'PART_CRITICAL_LOW':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Cek Katalog' },
+        action_required: !isViewer,
+      };
+    case 'OPNAME_DRAFT':
+      return {
+        body: storedBody,
+        metadata: { ...cleanMeta, primary_action_label: 'Buka Opname' },
+        action_required: isMgr || isPm || Boolean(user.is_system_admin),
+      };
+    default:
+      return {
+        body: storedBody,
+        metadata: cleanMeta,
+        action_required: false,
+      };
+  }
 }
 
 function isMissingRelation(err: unknown): boolean {
@@ -154,7 +364,7 @@ function fmtShortDateId(ymd: string): string {
  */
 async function collectRoleEventCandidates(
   user: NotificationUserContext
-): Promise<EventCandidate[]> {
+): Promise<{ candidates: EventCandidate[]; truncatedPrefixes: Set<string> }> {
   const role: UserRole = normalizeRole(user.role_akses);
   const admin = isCmmsAdmin(role);
   const isMgr = role === 'MGR_MAINTENANCE' || role === 'ADMIN';
@@ -167,6 +377,24 @@ async function collectRoleEventCandidates(
   const nick = String(user.nama_panggilan || '').trim().toLowerCase();
   const full = String(user.nama_karyawan || '').trim().toLowerCase();
   const today = todayWibYmd();
+  const truncatedPrefixes = new Set<string>();
+
+  const runLimited = async <T,>(
+    prefix: string,
+    limit: number,
+    queryPromise: Promise<T[]>
+  ): Promise<T[]> => {
+    try {
+      const rows = await queryPromise;
+      if (rows.length >= limit) {
+        truncatedPrefixes.add(prefix);
+      }
+      return rows;
+    } catch {
+      truncatedPrefixes.add(prefix);
+      return [];
+    }
+  };
 
   const [
     spkRows,
@@ -177,123 +405,147 @@ async function collectRoleEventCandidates(
     partCritRows,
     opnameRows,
   ] = await Promise.all([
-    sql`
-      SELECT
-        id_spk, no_spk, equipment, sub_equipment, kondisi_mesin_saat_lapor,
-        masalah, teknisi, status, status_part_spk, jenis_spk,
-        timestamp_input, stop_at, ready_at, closed_at, xmin::text AS version
-      FROM spk_corrective
-      WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
-        AND (
-          UPPER(TRIM(status)) <> 'CLOSED'
-          OR closed_at >= NOW() - interval '3 days'
-        )
-      ORDER BY
-        CASE WHEN UPPER(TRIM(status)) <> 'CLOSED' THEN 0 ELSE 1 END,
-        COALESCE(stop_at, timestamp_input, NOW()) DESC
-      LIMIT 120
-    `.catch(() => []),
-
-    sql`
-      SELECT
-        id_jadwal, date::text AS date, kode_equipment, equipment, sub_equipment,
-        kode_task, maintenance_task, responsible_party, status, hasil_eval,
-        nilai_aktual, satuan_aktual, executed_at, executed_by
-      FROM jadwal_pm
-      WHERE (
-        (LOWER(COALESCE(status, 'open')) = 'open' AND date <= ${today}::date)
-        OR (UPPER(COALESCE(hasil_eval, '')) = 'NG' AND date >= (${today}::date - 7))
-        OR (UPPER(COALESCE(status, '')) LIKE '%NG%' AND date >= (${today}::date - 7))
-      )
-      AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
-            ARRAY(
-              SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
-              FROM master_equipment_sub me
-              WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
-                AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
-            )
+    runLimited(
+      'spk',
+      SPK_QUERY_LIMIT,
+      sql`
+        SELECT
+          id_spk, no_spk, equipment, sub_equipment, kondisi_mesin_saat_lapor,
+          masalah, teknisi, status, status_part_spk, jenis_spk,
+          timestamp_input, stop_at, ready_at, closed_at, xmin::text AS version
+        FROM spk_corrective
+        WHERE COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
+          AND (
+            UPPER(TRIM(status)) <> 'CLOSED'
+            OR closed_at >= NOW() - interval '3 days'
           )
-      ORDER BY
-        CASE WHEN UPPER(COALESCE(hasil_eval, '')) = 'NG' THEN 0 WHEN date < ${today}::date THEN 1 ELSE 2 END,
-        date DESC
-      LIMIT 60
-    `.catch(() => []),
+        ORDER BY
+          CASE WHEN UPPER(TRIM(status)) <> 'CLOSED' THEN 0 ELSE 1 END,
+          COALESCE(stop_at, timestamp_input, NOW()) DESC
+        LIMIT ${SPK_QUERY_LIMIT}
+      `
+    ),
+
+    runLimited(
+      'pm',
+      PM_QUERY_LIMIT,
+      sql`
+        SELECT
+          id_jadwal, date::text AS date, kode_equipment, equipment, sub_equipment,
+          kode_task, maintenance_task, responsible_party, status, hasil_eval,
+          nilai_aktual, satuan_aktual, executed_at, executed_by
+        FROM jadwal_pm
+        WHERE (
+          (LOWER(COALESCE(status, 'open')) = 'open' AND date <= ${today}::date)
+          OR (UPPER(COALESCE(hasil_eval, '')) = 'NG' AND date >= (${today}::date - 7))
+          OR (UPPER(COALESCE(status, '')) LIKE '%NG%' AND date >= (${today}::date - 7))
+        )
+        AND COALESCE(UPPER(TRIM(kode_equipment)), '') <> ALL(
+              ARRAY(
+                SELECT DISTINCT UPPER(TRIM(me.kode_equipment))
+                FROM master_equipment_sub me
+                WHERE UPPER(TRIM(COALESCE(me.status_aset, 'ACTIVE'))) IN ('ON_ORDER', 'COMMISSIONING', 'INACTIVE')
+                  AND NULLIF(TRIM(me.kode_equipment), '') IS NOT NULL
+              )
+            )
+        ORDER BY
+          CASE WHEN UPPER(COALESCE(hasil_eval, '')) = 'NG' THEN 0 WHEN date < ${today}::date THEN 1 ELSE 2 END,
+          date DESC
+        LIMIT ${PM_QUERY_LIMIT}
+      `
+    ),
 
     !isTech
-      ? sql`
-          SELECT
-            pp_no,
-            MAX(pp_date)::text AS pp_date,
-            MAX(approval_status) AS approval_status,
-            COUNT(*)::int AS item_count,
-            MAX(COALESCE(equipment, '')) AS equipment,
-            MAX(COALESCE(rejection_reason, '')) AS rejection_reason,
-            MAX(COALESCE(updated_at, approved_at, checked_at, rejected_at, created_at)) AS event_ts
-          FROM (
+      ? runLimited(
+          'pr',
+          PR_QUERY_LIMIT,
+          sql`
             SELECT
-              pp_no, pp_date, approval_status, equipment, rejection_reason,
-              created_at, checked_at, approved_at, rejected_at,
-              COALESCE(rejected_at, approved_at, checked_at, created_at) AS updated_at
-            FROM purchase_requests
-            WHERE (
-              approval_status IN ('MENUNGGU_CHECK_MGR', 'MENUNGGU_APPROVE_PM', 'REJECTED')
-              OR (approval_status = 'APPROVED' AND approved_at >= NOW() - interval '7 days')
-            )
-          ) t
-          GROUP BY pp_no
-          ORDER BY event_ts DESC
-          LIMIT 40
-        `.catch(() => [])
+              pp_no,
+              MAX(pp_date)::text AS pp_date,
+              MAX(approval_status) AS approval_status,
+              COUNT(*)::int AS item_count,
+              MAX(COALESCE(equipment, '')) AS equipment,
+              MAX(COALESCE(rejection_reason, '')) AS rejection_reason,
+              MAX(COALESCE(updated_at, approved_at, checked_at, rejected_at, created_at)) AS event_ts
+            FROM (
+              SELECT
+                pp_no, pp_date, approval_status, equipment, rejection_reason,
+                created_at, checked_at, approved_at, rejected_at,
+                COALESCE(rejected_at, approved_at, checked_at, created_at) AS updated_at
+              FROM purchase_requests
+              WHERE (
+                approval_status IN ('MENUNGGU_CHECK_MGR', 'MENUNGGU_APPROVE_PM', 'REJECTED')
+                OR (approval_status IN ('APPROVED', 'APPROVED_PLANT_MGR') AND approved_at >= NOW() - interval '7 days')
+              )
+            ) t
+            GROUP BY pp_no
+            ORDER BY event_ts DESC
+            LIMIT ${PR_QUERY_LIMIT}
+          `
+        )
       : Promise.resolve([]),
 
     isPurch || isMgr || isPm || isViewer || user.is_system_admin
-      ? sql`
-          SELECT
-            id_monitoring, pp_no, po_no, equipment, item_id, description,
-            qty_ordered, qty_received, qty_remaining, eta_date::text AS eta_date,
-            current_status, updated_at
-          FROM purchase_orders_monitoring
-          WHERE (
-            current_status = 'Siap Dibuat PO'
-            OR (eta_date IS NOT NULL AND eta_date < ${today}::date AND COALESCE(qty_remaining, 0) > 0 AND COALESCE(current_status, '') NOT IN ('Selesai', 'Diterima Lengkap', 'CLOSED', 'CANCELLED'))
-            OR (COALESCE(qty_received, 0) > 0 AND COALESCE(qty_remaining, 0) > 0)
-            OR (COALESCE(current_status, '') IN ('Selesai', 'Diterima Lengkap') AND updated_at >= NOW() - interval '3 days')
-          )
-          ORDER BY
-            CASE WHEN eta_date IS NOT NULL AND eta_date < ${today}::date AND COALESCE(qty_remaining, 0) > 0 THEN 0 ELSE 1 END,
-            updated_at DESC
-          LIMIT 40
-        `.catch(() => [])
+      ? runLimited(
+          'po',
+          PO_QUERY_LIMIT,
+          sql`
+            SELECT
+              id_monitoring, pp_no, po_no, equipment, item_id, description,
+              qty_ordered, qty_received, qty_remaining, eta_date::text AS eta_date,
+              current_status, updated_at
+            FROM purchase_orders_monitoring
+            WHERE (
+              current_status = 'Siap Dibuat PO'
+              OR (eta_date IS NOT NULL AND eta_date < ${today}::date AND COALESCE(qty_remaining, 0) > 0 AND COALESCE(current_status, '') NOT IN ('Selesai', 'Diterima Lengkap', 'CLOSED', 'CANCELLED'))
+              OR (COALESCE(qty_received, 0) > 0 AND COALESCE(qty_remaining, 0) > 0)
+              OR (COALESCE(current_status, '') IN ('Selesai', 'Diterima Lengkap') AND updated_at >= NOW() - interval '3 days')
+            )
+            ORDER BY
+              CASE WHEN eta_date IS NOT NULL AND eta_date < ${today}::date AND COALESCE(qty_remaining, 0) > 0 THEN 0 ELSE 1 END,
+              updated_at DESC
+            LIMIT ${PO_QUERY_LIMIT}
+          `
+        )
       : Promise.resolve([]),
 
-    sql`
-      SELECT
-        s.id, s.doc_no, s.week_start::text AS week_start, s.week_end::text AS week_end,
-        s.status, s.revision_no, s.rejected_at, s.rejection_note,
-        COALESCE(s.approved_at, s.checked_at, s.submitted_at, s.rejected_at, s.updated_at, s.created_at) AS event_ts,
-        EXISTS (
-          SELECT 1 FROM shift_schedule_items si
-          WHERE si.schedule_id = s.id AND si.id_teknisi = ${user.id_teknisi}
-        ) AS includes_me
-      FROM shift_schedules s
-      WHERE (
-        s.status IN ('MENUNGGU_CHECK_MGR', 'MENUNGGU_APPROVE_PM', 'APPROVED_PLANT_MGR')
-        OR (s.status = 'DRAFT' AND (s.rejected_at IS NOT NULL OR s.revision_no > 0))
-      )
-      ORDER BY event_ts DESC
-      LIMIT 15
-    `.catch(() => []),
+    runLimited(
+      'shift',
+      SHIFT_QUERY_LIMIT,
+      sql`
+        SELECT
+          s.id, s.doc_no, s.week_start::text AS week_start, s.week_end::text AS week_end,
+          s.status, s.revision_no, s.rejected_at, s.rejection_note,
+          COALESCE(s.approved_at, s.checked_at, s.submitted_at, s.rejected_at, s.updated_at, s.created_at) AS event_ts,
+          EXISTS (
+            SELECT 1 FROM shift_schedule_items si
+            WHERE si.schedule_id = s.id AND si.id_teknisi = ${user.id_teknisi}
+          ) AS includes_me
+        FROM shift_schedules s
+        WHERE (
+          s.status IN ('MENUNGGU_CHECK_MGR', 'MENUNGGU_APPROVE_PM', 'APPROVED_PLANT_MGR')
+          OR (s.status = 'DRAFT' AND (s.rejected_at IS NOT NULL OR s.revision_no > 0))
+        )
+        ORDER BY event_ts DESC
+        LIMIT ${SHIFT_QUERY_LIMIT}
+      `
+    ),
 
     isMgr || isSpv || isViewer || user.is_system_admin
-      ? sql`
-          SELECT item_id, category, descriptions, equipment, current_stock, min_stock, updated_at
-          FROM master_parts
-          WHERE COALESCE(aktif, TRUE) = TRUE
-            AND COALESCE(is_critical, FALSE) = TRUE
-            AND COALESCE(current_stock, 0) <= COALESCE(min_stock, 0)
-          ORDER BY COALESCE(current_stock, 0) ASC, updated_at DESC
-          LIMIT 25
-        `.catch(() => [])
+      ? runLimited(
+          'part',
+          PART_QUERY_LIMIT,
+          sql`
+            SELECT item_id, category, descriptions, equipment, current_stock, min_stock, updated_at
+            FROM master_parts
+            WHERE COALESCE(aktif, TRUE) = TRUE
+              AND COALESCE(is_critical, FALSE) = TRUE
+              AND COALESCE(current_stock, 0) <= COALESCE(min_stock, 0)
+            ORDER BY COALESCE(current_stock, 0) ASC, updated_at DESC
+            LIMIT ${PART_QUERY_LIMIT}
+          `
+        )
       : Promise.resolve([]),
 
     isMgr || isPm || user.is_system_admin
@@ -301,7 +553,10 @@ async function collectRoleEventCandidates(
           SELECT COUNT(*)::int AS draft_cnt
           FROM stock_opname_logs
           WHERE process_status = 'DRAFT'
-        `.catch(() => [])
+        `.catch(() => {
+          truncatedPrefixes.add('opname');
+          return [];
+        })
       : Promise.resolve([]),
   ]);
 
@@ -645,7 +900,7 @@ async function collectRoleEventCandidates(
         target_url: `/dashboard?section=sparepart&sub=PR&pp=${encodeURIComponent(ppNo)}`,
         event_at: eventAt,
       });
-    } else if (st === 'APPROVED' && (isPurch || isSpv || isMgr)) {
+    } else if ((st === 'APPROVED' || st === 'APPROVED_PLANT_MGR') && (isPurch || isSpv || isMgr)) {
       candidates.push({
         dedup_key: `pr:approved:${ppNo}`,
         module: 'PROCUREMENT',
@@ -653,6 +908,7 @@ async function collectRoleEventCandidates(
         event_type: 'PP_APPROVED',
         title: 'PP disetujui',
         body: isPurch ? 'Siap diproses ke pembuatan Purchase Order.' : 'Pengajuan telah disetujui Plant Manager.',
+        neutral_body: 'Pengajuan telah disetujui Plant Manager.',
         reference_type: 'PP',
         reference_id: ppNo,
         reference_label: `PP #${ppNo} · ${count} item`,
@@ -665,6 +921,7 @@ async function collectRoleEventCandidates(
         },
         action_required: isPurch,
         target_url: `/dashboard?section=sparepart&sub=${isPurch ? 'PO' : 'PR'}`,
+        neutral_target_url: `/dashboard?section=sparepart&sub=PR`,
         event_at: eventAt,
       });
     }
@@ -905,7 +1162,7 @@ async function collectRoleEventCandidates(
     });
   }
 
-  return candidates;
+  return { candidates, truncatedPrefixes };
 }
 
 function sortNotifications(items: NotificationItemDto[]): NotificationItemDto[] {
@@ -975,10 +1232,11 @@ export async function getNotificationsForUser(
   opts: { tab: NotificationTab; module: NotificationModule; page: number; pageSize: number }
 ): Promise<NotificationListResponse> {
   const nowMs = Date.now();
-  const candidates = await collectRoleEventCandidates(user);
+  const { candidates, truncatedPrefixes } = await collectRoleEventCandidates(user);
+  const candidateByKey = new Map(candidates.map((c) => [c.dedup_key, c]));
 
   try {
-    // Bulk upsert event & penerima secara kondisional (2 query total, 0 UPDATE jika tidak ada perubahan)
+    // Bulk upsert event netral (role-agnostic) & penerima secara kondisional
     const activeKeys = Array.from(new Set(candidates.map((c) => c.dedup_key)));
     if (candidates.length > 0) {
       const candidatesJson = JSON.stringify(
@@ -988,15 +1246,15 @@ export async function getNotificationsForUser(
           priority: c.priority,
           event_type: c.event_type,
           title: c.title,
-          body: c.body,
+          body: c.neutral_body ?? c.body,
           reference_type: c.reference_type,
           reference_id: c.reference_id,
           reference_label: c.reference_label,
           equipment: c.equipment,
           status_badge: c.status_badge,
-          metadata: c.metadata,
-          action_required: c.action_required,
-          target_url: c.target_url,
+          metadata: stripRoleMetadata(c.metadata),
+          action_required: isNeutralActionableEvent(c.event_type),
+          target_url: c.neutral_target_url ?? c.target_url,
           event_at: c.event_at,
         }))
       );
@@ -1097,25 +1355,27 @@ export async function getNotificationsForUser(
       `;
     }
 
-    // Tandai resolved otomatis untuk event milik user yang tidak lagi aktif di sumber
+    // Hapus penerima HANYA untuk user ini bila event tidak lagi relevan/aktif baginya
+    // (JANGAN resolve notification_events global yang dipakai user lain, dan jangan hapus prefix yang terkena SQL LIMIT)
+    const truncatedArr = Array.from(truncatedPrefixes);
     if (activeKeys.length > 0) {
       await sql`
-        UPDATE notification_events e
-        SET resolved_at = NOW(), action_required = FALSE, updated_at = NOW()
-        FROM notification_recipients r
+        DELETE FROM notification_recipients r
+        USING notification_events e
         WHERE r.id_event = e.id_event
           AND r.id_teknisi = ${user.id_teknisi}
           AND e.resolved_at IS NULL
           AND NOT (e.dedup_key = ANY(${activeKeys}::text[]))
+          AND NOT (split_part(e.dedup_key, ':', 1) = ANY(${truncatedArr}::text[]))
       `;
     } else {
       await sql`
-        UPDATE notification_events e
-        SET resolved_at = NOW(), action_required = FALSE, updated_at = NOW()
-        FROM notification_recipients r
+        DELETE FROM notification_recipients r
+        USING notification_events e
         WHERE r.id_event = e.id_event
           AND r.id_teknisi = ${user.id_teknisi}
           AND e.resolved_at IS NULL
+          AND NOT (split_part(e.dedup_key, ':', 1) = ANY(${truncatedArr}::text[]))
       `;
     }
 
@@ -1147,24 +1407,37 @@ export async function getNotificationsForUser(
     `;
 
     const mapped: NotificationItemDto[] = dbRows.map((row) => {
+      const dedupKey = String(row.dedup_key);
+      const eventType = String(row.event_type || '');
       const eventAtIso = toIso(row.event_at);
       const resolvedAtIso = row.resolved_at ? toIso(row.resolved_at) : null;
       const prio = (String(row.priority || 'INFORMATION').toUpperCase() as NotificationPriority);
+      const storedMeta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as NotificationMetadata;
+      const storedBody = String(row.body || '');
+      const cand = !resolvedAtIso ? candidateByKey.get(dedupKey) : undefined;
+      const projected = cand
+        ? {
+            body: cand.body,
+            metadata: { ...stripRoleMetadata(storedMeta), ...cand.metadata },
+            action_required: cand.action_required,
+          }
+        : projectRowForUser(eventType, storedMeta, storedBody, Boolean(resolvedAtIso), user);
+
       return {
         id_event: String(row.id_event),
-        dedup_key: String(row.dedup_key),
+        dedup_key: dedupKey,
         module: String(row.module || 'SPK') as NotificationItemDto['module'],
         priority: prio in NOTIFICATION_PRIORITY_CONFIG ? prio : 'INFORMATION',
-        event_type: String(row.event_type || ''),
+        event_type: eventType,
         title: String(row.title || ''),
-        body: String(row.body || ''),
+        body: projected.body,
         reference_type: String(row.reference_type || 'SPK') as NotificationReferenceType,
         reference_id: String(row.reference_id || ''),
         reference_label: String(row.reference_label || ''),
         equipment: row.equipment ? String(row.equipment) : null,
         status_badge: row.status_badge ? String(row.status_badge) : null,
-        metadata: (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as NotificationMetadata,
-        action_required: Boolean(row.action_required),
+        metadata: projected.metadata,
+        action_required: projected.action_required,
         is_read: Boolean(row.read_at),
         read_at: row.read_at ? toIso(row.read_at) : null,
         resolved_at: resolvedAtIso,

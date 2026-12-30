@@ -48,7 +48,9 @@ interface MachineProfileData {
     tanggal?: string;
     sub_equipment?: string;
     kondisi?: string;
+    kondisi_mesin_saat_lapor?: string;
     masalah?: string;
+    action?: string | null;
     tindakan?: string;
     status?: string;
     teknisi?: string | null;
@@ -64,11 +66,18 @@ interface MachineProfileData {
     responsible_party?: string;
     status?: string;
   }>;
-  nextPm?: {
-    date?: string;
-    maintenance_task?: string;
-    responsible_party?: string;
-  } | null;
+  nextPm?:
+    | Array<{
+        date?: string;
+        maintenance_task?: string;
+        responsible_party?: string;
+      }>
+    | {
+        date?: string;
+        maintenance_task?: string;
+        responsible_party?: string;
+      }
+    | null;
 }
 
 interface DigitalHistoryData {
@@ -114,6 +123,9 @@ interface DigitalHistoryData {
     maintenance_task?: string;
     responsible_party?: string;
     status?: string;
+    nilai_aktual?: string | number | null;
+    satuan_aktual?: string | null;
+    comment?: string | null;
     hasil_ukur?: string | number | null;
     satuan?: string | null;
     catatan?: string | null;
@@ -162,12 +174,21 @@ export default function EquipmentDetailTabs({
   const { lang, tr } = useAppPreferences();
   const [machines, setMachines] = useState<MachineOption[]>([]);
   const [selectedKode, setSelectedKode] = useState<string>(initialKode || '');
+  const [prevInitialKode, setPrevInitialKode] = useState<string | null | undefined>(initialKode);
   const [activeTab, setActiveTab] = useState<DetailTabKey>('OVERVIEW');
   const [profile, setProfile] = useState<MachineProfileData | null>(null);
   const [history, setHistory] = useState<DigitalHistoryData | null>(null);
   const [loadedKode, setLoadedKode] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  if (initialKode !== prevInitialKode) {
+    setPrevInitialKode(initialKode);
+    if (initialKode) {
+      setSelectedKode(initialKode);
+      setError('');
+    }
+  }
 
   const allowPr = canAccessPurchaseRequest(userRole, isSystemAdmin);
   const allowExec = canExecuteMaintenance(userRole);
@@ -254,6 +275,12 @@ export default function EquipmentDetailTabs({
     );
     return done || profile?.pmHistory?.[0] || null;
   }, [profile?.pmHistory]);
+
+  const nextPmItem = useMemo(() => {
+    const raw = profile?.nextPm;
+    if (!raw) return null;
+    return Array.isArray(raw) ? (raw[0] ?? null) : raw;
+  }, [profile?.nextPm]);
 
   const machineStatus = useMemo(() => {
     if (!profile) return { label: '—', tone: 'neutral' as const };
@@ -500,8 +527,8 @@ export default function EquipmentDetailTabs({
                     <div className="flex justify-between gap-2">
                       <dt className="text-[#64748B]">{tr('PM Berikutnya', 'Next PM')}</dt>
                       <dd className="font-semibold text-[#0F172A]">
-                        {profile.nextPm?.date
-                          ? `${formatLocaleDate(profile.nextPm.date, lang)} · ${profile.nextPm.maintenance_task || ''}`
+                        {nextPmItem?.date
+                          ? `${formatLocaleDate(nextPmItem.date, lang)}${nextPmItem.maintenance_task ? ` · ${nextPmItem.maintenance_task}` : ''}`
                           : 'N/A'}
                       </dd>
                     </div>
@@ -526,14 +553,16 @@ export default function EquipmentDetailTabs({
                 />
               ) : (
                 <div className="divide-y divide-[#E2E8F0]">
-                  {activeSpks.map((spk) => (
+                  {activeSpks.map((spk) => {
+                    const spkKondisi = spk.kondisi_mesin_saat_lapor || spk.kondisi;
+                    return (
                     <div key={spk.id_spk} className="flex flex-wrap items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-extrabold text-[#0369A1]">#SPK-{spk.no_spk}</span>
                           <StatusBadge label={spk.status || 'OPEN'} tone={resolveOperationalTone(spk.status)} />
-                          {spk.kondisi && (
-                            <StatusBadge label={spk.kondisi} tone={resolveOperationalTone(spk.kondisi)} />
+                          {spkKondisi && (
+                            <StatusBadge label={spkKondisi} tone={resolveOperationalTone(spkKondisi)} />
                           )}
                         </div>
                         <p className="mt-1 text-sm font-semibold text-[#0F172A]">{spk.masalah || '—'}</p>
@@ -551,7 +580,8 @@ export default function EquipmentDetailTabs({
                         </ActionButton>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -589,7 +619,9 @@ export default function EquipmentDetailTabs({
                         <td className="px-3.5 py-2.5 text-[#0F172A]">{s.sub_equipment || '—'}</td>
                         <td className="max-w-md px-3.5 py-2.5">
                           <p className="font-medium text-[#0F172A]">{s.masalah || '—'}</p>
-                          {s.tindakan && <p className="mt-0.5 text-[11px] text-[#64748B]">{s.tindakan}</p>}
+                          {(s.action || s.tindakan) && (
+                            <p className="mt-0.5 text-[11px] text-[#64748B]">{s.action || s.tindakan}</p>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-3.5 py-2.5 text-[#475569]">{s.teknisi || '—'}</td>
                         <td className="whitespace-nowrap px-3.5 py-2.5">
@@ -657,7 +689,11 @@ export default function EquipmentDetailTabs({
                 />
               ) : (
                 <div className="divide-y divide-[#E2E8F0]">
-                  {history.pdmReadings.slice(0, 25).map((r) => (
+                  {history.pdmReadings.slice(0, 25).map((r) => {
+                    const readingValue = r.nilai_aktual ?? r.hasil_ukur;
+                    const readingUnit = r.satuan_aktual || r.satuan || '';
+                    const readingComment = r.comment || r.catatan || '';
+                    return (
                     <div key={r.id_jadwal} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
                       <div>
                         <p className="font-semibold text-[#0F172A]">
@@ -666,11 +702,14 @@ export default function EquipmentDetailTabs({
                         <p className="text-[11px] text-[#64748B]">
                           {formatLocaleDate(r.date, lang)} · {r.sub_equipment || '—'} · PIC: {r.responsible_party || '—'}
                         </p>
+                        {readingComment && (
+                          <p className="mt-0.5 text-[11px] text-[#475569]">{readingComment}</p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
-                        {r.hasil_ukur != null && String(r.hasil_ukur).trim() !== '' && (
+                        {readingValue != null && String(readingValue).trim() !== '' && (
                           <span className="rounded-md bg-sky-50 px-2 py-1 font-bold text-[#0369A1]">
-                            {String(r.hasil_ukur)} {r.satuan || ''}
+                            {String(readingValue)} {readingUnit}
                           </span>
                         )}
                         <StatusBadge label={r.status || 'Open'} tone={resolveOperationalTone(r.status)} />
@@ -681,7 +720,8 @@ export default function EquipmentDetailTabs({
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

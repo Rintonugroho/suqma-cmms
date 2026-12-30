@@ -58,12 +58,43 @@ function getDayAndWeek(isoDate: string): { day: string; weekNo: string } {
   return { day, weekNo: `W${String(weekNum).padStart(2, '0')}` };
 }
 
+function isValidCalendarYmd(isoDate: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() + 1 === m &&
+    dt.getUTCDate() === d
+  );
+}
+
 function parseIntSafe(val: unknown, fallback = 0): number {
-  if (typeof val === 'number' && Number.isFinite(val)) return Math.max(0, Math.round(val));
-  const cleaned = String(val ?? '').replace(/[^\d]/g, '');
-  if (!cleaned) return fallback;
-  const parsed = Number.parseInt(cleaned, 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  const safeFallback = Number.isFinite(fallback) && fallback >= 0 ? Math.round(fallback) : 0;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val >= 0 ? Math.round(val) : safeFallback;
+  }
+  const raw = String(val ?? '').trim();
+  if (!raw) return safeFallback;
+  const normalized = raw.replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(normalized)) return safeFallback;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : safeFallback;
+}
+
+const ALLOWED_PM_STATUS_MAP: Record<string, string> = {
+  open: 'Open',
+  closed: 'Closed',
+  done: 'Closed',
+  selesai: 'Closed',
+  'ng - pending': 'NG - Pending',
+  'ng - escalated': 'NG - Escalated',
+  ng: 'NG - Pending',
+};
+
+function normalizePmImportStatus(raw: unknown): string {
+  const key = String(raw ?? '').trim().toLowerCase();
+  return ALLOWED_PM_STATUS_MAP[key] || 'Open';
 }
 
 export async function POST(req: NextRequest) {
@@ -157,8 +188,8 @@ export async function POST(req: NextRequest) {
       const lineLabel = r.rowNum ? `Baris ${r.rowNum}` : `Baris #${idx + 2}`;
 
       const dateStr = String(r.date || '').trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-        errors.push(`${lineLabel}: Format tanggal tidak valid ("${r.date ?? ''}").`);
+      if (!isValidCalendarYmd(dateStr)) {
+        errors.push(`${lineLabel}: Tanggal kalender tidak valid ("${r.date ?? ''}").`);
         continue;
       }
 
@@ -231,7 +262,7 @@ export async function POST(req: NextRequest) {
         ),
         responsible_party: resolvedPic,
         comment: String(r.comment || '').trim() || null,
-        status: String(r.status || '').trim() || 'Open',
+        status: normalizePmImportStatus(r.status),
       });
     }
 

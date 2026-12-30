@@ -10,6 +10,17 @@ import {
 } from '@/lib/assetLifecycle';
 import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
+function isValidCalendarYmd(ymd: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ kode: string }> }
@@ -67,10 +78,19 @@ export async function PATCH(
     if (body.active_since !== undefined) {
       const rawDate = body.active_since === null ? '' : String(body.active_since).trim();
       if (!rawDate) {
-        nextActiveSince = null;
-      } else if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        if (
+          body.auto_fill_active_since === true &&
+          rawStatus === 'ACTIVE' &&
+          prevStatus !== 'ACTIVE' &&
+          !prevActiveSince
+        ) {
+          nextActiveSince = getTodayWibYmd();
+        } else {
+          nextActiveSince = null;
+        }
+      } else if (!isValidCalendarYmd(rawDate)) {
         return NextResponse.json(
-          { error: 'Format tanggal active_since harus YYYY-MM-DD.' },
+          { error: 'Tanggal active_since tidak valid. Gunakan tanggal kalender YYYY-MM-DD yang valid.' },
           { status: 400 }
         );
       } else {

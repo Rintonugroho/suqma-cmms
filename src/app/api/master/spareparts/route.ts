@@ -45,8 +45,12 @@ export async function GET(req: NextRequest) {
     const category = (searchParams.get('category') || 'SPAREPART').trim().toUpperCase();
     const equipment = (searchParams.get('equipment') || 'ALL').trim();
     const includeMeta = searchParams.get('meta') === '1';
-    const page = Math.max(1, Number(searchParams.get('page') || 1));
-    const pageSize = Math.min(200, Math.max(10, Number(searchParams.get('pageSize') || 50)));
+    const rawPage = Number(searchParams.get('page'));
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const rawPageSize = Number(searchParams.get('pageSize'));
+    const pageSize = Number.isFinite(rawPageSize)
+      ? Math.min(200, Math.max(10, Math.floor(rawPageSize)))
+      : 50;
     const offset = (page - 1) * pageSize;
     const qPattern = q ? `%${q}%` : null;
 

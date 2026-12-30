@@ -6,6 +6,12 @@ import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 
 
+function safeExcelText(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const str = String(val);
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
 function parseDateParam(raw: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -89,7 +95,11 @@ export async function GET(req: NextRequest) {
           AND EXISTS (
             SELECT 1
             FROM unnest(string_to_array(COALESCE(teknisi, ''), ',')) AS t
-            WHERE LOWER(TRIM(t)) = LOWER(${user.nama_panggilan})
+            WHERE TRIM(t) <> ''
+              AND (
+                LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_panggilan}))
+                OR LOWER(TRIM(t)) = LOWER(TRIM(${user.nama_karyawan || ''}))
+              )
           )
         ORDER BY no_spk DESC
       `;
@@ -154,17 +164,17 @@ export async function GET(req: NextRequest) {
         timestamp_input: formatDateTime(r.timestamp_input), stop_at: formatDateTime(r.stop_at), ready_at: formatDateTime(r.ready_at),
         jam_kejadian: r.jam_kejadian ? String(r.jam_kejadian).slice(0, 8) : '',
         shift: r.shift ?? '',
-        departemen: r.departemen ?? '',
-        requester: r.requester ?? '',
-        grup_equipment: r.grup_equipment ?? '',
-        equipment: r.equipment ?? '',
-        sub_equipment: r.sub_equipment ?? '',
-        kode_sub_equipment: r.kode_sub_equipment ?? '',
-        kondisi_mesin_saat_lapor: r.kondisi_mesin_saat_lapor ?? '',
-        masalah: r.masalah ?? '',
-        teknisi: r.teknisi ?? '',
-        action: r.action ?? '',
-        sparepart_dipakai: r.sparepart_dipakai ?? '',
+        departemen: safeExcelText(r.departemen),
+        requester: safeExcelText(r.requester),
+        grup_equipment: safeExcelText(r.grup_equipment),
+        equipment: safeExcelText(r.equipment),
+        sub_equipment: safeExcelText(r.sub_equipment),
+        kode_sub_equipment: safeExcelText(r.kode_sub_equipment),
+        kondisi_mesin_saat_lapor: safeExcelText(r.kondisi_mesin_saat_lapor),
+        masalah: safeExcelText(r.masalah),
+        teknisi: safeExcelText(r.teknisi),
+        action: safeExcelText(r.action),
+        sparepart_dipakai: safeExcelText(r.sparepart_dipakai),
         start_perbaikan: formatDateTime(r.start_perbaikan),
         selesai_perbaikan: formatDateTime(r.selesai_perbaikan),
         waktu_perbaikan_menit: spanMinutes(r.start_perbaikan, r.selesai_perbaikan),

@@ -243,6 +243,7 @@ interface OpnameRow {
 
 interface PrDraftLine {
   item_id: string;
+  category?: string;
   label: string;
   qty: string;
   equipment: string;
@@ -1692,6 +1693,7 @@ export default function SparepartModule({
     const partUnit = String(part.unit || (isSvc ? 'lot' : 'pcs')).trim();
     return {
       item_id: part.item_id,
+      category: part.category,
       label: isSvc
         ? `${part.item_id} — ${part.descriptions} (Jasa • ${partUnit})`
         : `${part.item_id} — ${part.descriptions} (Stok: ${part.current_stock} ${partUnit})`,
@@ -4371,6 +4373,8 @@ export default function SparepartModule({
                           );
                     const lineUnit = (line.unit || 'pcs').trim();
                     const isStdUnit = Boolean(findMasterUnit(lineUnit));
+                    const isServiceLine = String(line.category || '').trim().toUpperCase() === 'SERVICE';
+                    const isUnitLocked = Boolean(line.item_id) && !isServiceLine;
                     const lineUsages = Array.isArray(line.usages) ? line.usages : [];
 
                     return (
@@ -4387,7 +4391,16 @@ export default function SparepartModule({
                           </div>
                           <button
                             type="button"
-                            onClick={() => setPrLines((prev) => prev.filter((_, i) => i !== idx))}
+                            onClick={() => {
+                              const nextLines = prLines.filter((_, i) => i !== idx);
+                              setPrLines(nextLines);
+                              const hasService = nextLines.some(
+                                (l) => String(l.category || '').trim().toUpperCase() === 'SERVICE'
+                              );
+                              if (!hasService && prHeader.kategori_pembelian === 'Jasa') {
+                                setPrHeader((prev) => ({ ...prev, kategori_pembelian: 'Spare Part' }));
+                              }
+                            }}
                             className="shrink-0 rounded bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-700 hover:bg-rose-200"
                           >
                             Hapus
@@ -4459,18 +4472,25 @@ export default function SparepartModule({
 
                           <div className="sm:col-span-3">
                             <label className="block text-[10px] font-semibold text-slate-600">
-                              Satuan *
+                              Satuan *{isUnitLocked ? ' (Katalog)' : ''}
                             </label>
                             <select
                               value={lineUnit}
-                              onChange={(e) =>
+                              disabled={isUnitLocked}
+                              title={
+                                isUnitLocked
+                                  ? 'Satuan dikunci mengikuti Master Part agar tidak gagal saat penerimaan PO di Gudang.'
+                                  : undefined
+                              }
+                              onChange={(e) => {
+                                if (isUnitLocked) return;
                                 setPrLines((prev) =>
                                   prev.map((x, i) =>
                                     i === idx ? { ...x, unit: e.target.value } : x
                                   )
-                                )
-                              }
-                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                                );
+                              }}
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-600"
                             >
                               {lineUnit && !isStdUnit && (
                                 <option value={lineUnit}>{lineUnit} (Satuan lama)</option>

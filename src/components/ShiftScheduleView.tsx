@@ -978,11 +978,17 @@ export default function ShiftScheduleView({
   }, [dates, mobileDayIdx, personnel, seksiFilter, searchPerson, shiftFilter, grid]);
 
   function updateCell(idTeknisi: number, workDate: string, updater: (prev: CellData) => CellData) {
+    const k = cellKey(idTeknisi, workDate);
     setGrid((prev) => {
-      const k = cellKey(idTeknisi, workDate);
       const dayIdx = dates.indexOf(workDate);
       const cur = prev[k] || defaultCell(dayIdx >= 0 ? dayIdx : 0);
       return { ...prev, [k]: updater(cur) };
+    });
+    setUnsetKeys((prev) => {
+      if (!prev.has(k)) return prev;
+      const next = new Set(prev);
+      next.delete(k);
+      return next;
     });
     setDirty(true);
   }
@@ -1827,7 +1833,7 @@ export default function ShiftScheduleView({
 
   const hasSecondaryActions =
     isEditable ||
-    Boolean(schedule && canEdit && status !== 'DRAFT' && status !== 'SUBMITTED_HRD') ||
+    Boolean(schedule && canEdit && status === 'APPROVED_PLANT_MGR') ||
     Boolean(schedule && canEdit && isLocked);
 
   const mobileGroupDefs: Array<{
@@ -2058,7 +2064,7 @@ export default function ShiftScheduleView({
                       </>
                     )}
 
-                    {schedule && canEdit && status !== 'DRAFT' && status !== 'SUBMITTED_HRD' && (
+                    {schedule && canEdit && status === 'APPROVED_PLANT_MGR' && (
                       <>
                         {isEditable && <div className="my-1 h-px bg-[#E2E8F0]" />}
                         <button

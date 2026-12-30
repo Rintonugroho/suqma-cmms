@@ -18,21 +18,20 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
   const rows = await sql`
     WITH global_spk AS (
       SELECT
-        COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'OPEN')::int AS open,
+        COUNT(*) FILTER (WHERE UPPER(TRIM(status)) IN ('OPEN', 'IN PROGRESS'))::int AS open,
         COUNT(*) FILTER (WHERE UPPER(TRIM(status)) = 'PENDING PART')::int AS pending,
         COUNT(*) FILTER (
-          WHERE UPPER(TRIM(status)) = 'OPEN'
+          WHERE UPPER(TRIM(status)) IN ('OPEN', 'IN PROGRESS')
             AND NULLIF(TRIM(teknisi), '') IS NULL
-            AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         )::int AS unassigned_open,
         COUNT(*) FILTER (
-          WHERE UPPER(TRIM(status)) = 'OPEN'
+          WHERE UPPER(TRIM(status)) IN ('OPEN', 'IN PROGRESS')
             AND NULLIF(TRIM(teknisi), '') IS NULL
-            AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
             AND UPPER(COALESCE(kondisi_mesin_saat_lapor, '')) LIKE '%BREAKDOWN%'
         )::int AS breakdown_unassigned_open
       FROM spk_corrective
-      WHERE UPPER(TRIM(status)) IN ('OPEN', 'PENDING PART')
+      WHERE UPPER(TRIM(status)) IN ('OPEN', 'IN PROGRESS', 'PENDING PART')
+        AND COALESCE(jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
     )
     SELECT
       m.id_teknisi,
@@ -51,7 +50,8 @@ export async function getSpkBadges(userId: number | null): Promise<SpkBadgeRecor
     CROSS JOIN LATERAL (
       SELECT COUNT(*)::int AS mine_open
       FROM spk_corrective s
-      WHERE UPPER(TRIM(s.status)) = 'OPEN'
+      WHERE UPPER(TRIM(s.status)) IN ('OPEN', 'IN PROGRESS')
+        AND COALESCE(s.jenis_spk, 'CORRECTIVE') <> 'PREVENTIVE'
         AND EXISTS (
           SELECT 1
           FROM unnest(string_to_array(COALESCE(s.teknisi, ''), ',')) AS tech(name)

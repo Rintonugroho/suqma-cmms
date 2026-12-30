@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { canManageUsers } from '@/lib/roles';
+import { ensureAssetLifecycleColumns } from '@/lib/assetLifecycleServer';
 
 function isPgErrorCode(err: unknown, code: string): boolean {
   return Boolean(
@@ -15,7 +16,13 @@ function isPgErrorCode(err: unknown, code: string): boolean {
 function parseOptionalNum(val: unknown): number | null {
   if (val === null || val === undefined || String(val).trim() === '') return null;
   const n = Number(String(val).replace(',', '.'));
-  return Number.isFinite(n) ? n : null;
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function parsePositiveInt(val: unknown): number | null {
+  if (val === null || val === undefined || String(val).trim() === '') return null;
+  const n = Number(val);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 async function requireSystemAdmin() {
@@ -41,19 +48,22 @@ async function requireSystemAdmin() {
 
 export async function GET(req: NextRequest) {
   try {
+    const user = await getSessionUser();
     const forContext = (req.nextUrl.searchParams.get('for') || '').trim().toLowerCase();
-    const excludeNonOperational = forContext === 'spk';
+    const excludeNonOperational = !user || forContext === 'spk';
 
     const [departemen, teknisi, equipmentSub] = await Promise.all([
       sql`SELECT id_departemen, nama_departemen FROM master_departemen ORDER BY id_departemen ASC`,
-      sql`
-        SELECT id_teknisi, nama_karyawan, nama_panggilan, jabatan_role, seksi_line, aktif
-        FROM master_teknisi
-        WHERE aktif = TRUE
-          AND COALESCE(is_field_technician, TRUE) = TRUE
-          AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
-        ORDER BY id_teknisi ASC
-      `,
+      user
+        ? sql`
+            SELECT id_teknisi, nama_karyawan, nama_panggilan, jabatan_role, seksi_line, aktif
+            FROM master_teknisi
+            WHERE aktif = TRUE
+              AND COALESCE(is_field_technician, TRUE) = TRUE
+              AND COALESCE(status_akun, 'ACTIVE') <> 'NONAKTIF'
+            ORDER BY id_teknisi ASC
+          `
+        : Promise.resolve([]),
       excludeNonOperational
         ? sql`
             SELECT no_urut, grup_equipment, equipment, kode_equipment, sub_equipment, kode_sub_equipment
@@ -68,7 +78,10 @@ export async function GET(req: NextRequest) {
           `,
     ]);
 
-    return NextResponse.json({ departemen, teknisi, equipmentSub });
+    return NextResponse.json(
+      { departemen, teknisi, equipmentSub },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Gagal memuat master data';
     return NextResponse.json({ error: message }, { status: 500 });
@@ -89,10 +102,14 @@ export async function POST(req: NextRequest) {
       const equipment = String(body.equipment || '').trim();
       const kodeSubEquipment = String(body.kode_sub_equipment || '').trim().toUpperCase();
       const subEquipment = String(body.sub_equipment || '').trim();
-      const rawUrut =
-        body.no_urut !== undefined && String(body.no_urut).trim() !== ''
-          ? Number(body.no_urut)
-          : null;
+      const hasRawUrut = body.no_urut !== undefined && body.no_urut !== null && String(body.no_urut).trim() !== '';
+      const rawUrut = hasRawUrut ? parsePositiveInt(body.no_urut) : null;
+      if (hasRawUrut && !rawUrut) {
+        return NextResponse.json(
+          { error: 'No. Urut harus berupa bilangan bulat positif.' },
+          { status: 400 }
+        );
+      }
 
       if (!kodeEquipment || !equipment || !kodeSubEquipment || !subEquipment) {
         return NextResponse.json(
@@ -101,12 +118,23 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const dup = await sql`
-        SELECT kode_sub_equipment
-        FROM master_equipment_sub
-        WHERE UPPER(TRIM(kode_sub_equipment)) = ${kodeSubEquipment}
-        LIMIT 1
-      `;
+      await ensureAssetLifecycleColumns();
+
+      const [dup, parentLifecycleRows] = await Promise.all([
+        sql`
+          SELECT kode_sub_equipment
+          FROM master_equipment_sub
+          WHERE UPPER(TRIM(kode_sub_equipment)) = ${kodeSubEquipment}
+          LIMIT 1
+        `,
+        sql`
+          SELECT status_aset, active_since, lifecycle_note
+          FROM master_equipment_sub
+          WHERE UPPER(TRIM(kode_equipment)) = ${kodeEquipment}
+          ORDER BY no_urut ASC
+          LIMIT 1
+        `,
+      ]);
       if (dup[0]) {
         return NextResponse.json(
           { error: `Kode Sub-Equipment "${kodeSubEquipment}" sudah terdaftar.` },
@@ -114,22 +142,33 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      let noUrut = Number.isInteger(rawUrut) && (rawUrut as number) > 0 ? (rawUrut as number) : 0;
+      let noUrut = rawUrut ?? 0;
       if (!noUrut) {
         const maxRows = await sql`SELECT COALESCE(MAX(no_urut), 0)::int AS max_urut FROM master_equipment_sub`;
         noUrut = Number(maxRows[0]?.max_urut ?? 0) + 1;
       }
 
+      const parentLifecycle = parentLifecycleRows[0];
+      const inheritedStatus = parentLifecycle?.status_aset
+        ? String(parentLifecycle.status_aset)
+        : 'ACTIVE';
+      const inheritedActiveSince = parentLifecycle?.active_since ?? null;
+      const inheritedLifecycleNote = parentLifecycle?.lifecycle_note ?? null;
+
       const inserted = await sql`
         INSERT INTO master_equipment_sub (
-          kode_sub_equipment, no_urut, grup_equipment, equipment, kode_equipment, sub_equipment
+          kode_sub_equipment, no_urut, grup_equipment, equipment, kode_equipment, sub_equipment,
+          status_aset, active_since, lifecycle_note
         ) VALUES (
           ${kodeSubEquipment},
           ${noUrut},
           ${grupEquipment || 'LAINNYA'},
           ${equipment},
           ${kodeEquipment},
-          ${subEquipment}
+          ${subEquipment},
+          ${inheritedStatus},
+          ${inheritedActiveSince},
+          ${inheritedLifecycleNote}
         )
         RETURNING no_urut, grup_equipment, equipment, kode_equipment, sub_equipment, kode_sub_equipment
       `;
@@ -195,6 +234,13 @@ export async function POST(req: NextRequest) {
       const batasMin = isPredictive ? parseOptionalNum(body.batas_min) : null;
       const batasWarn = isPredictive ? parseOptionalNum(body.batas_warning) : null;
       const batasMax = isPredictive ? parseOptionalNum(body.batas_max) : null;
+
+      if (Number.isNaN(batasMin) || Number.isNaN(batasWarn) || Number.isNaN(batasMax)) {
+        return NextResponse.json(
+          { error: 'Batas Min / Warning / Max harus berupa angka valid atau kosong.' },
+          { status: 400 }
+        );
+      }
 
       if (!kodeTask || !kodeSubEquipment || !frekuensi || !pekerjaanPm) {
         return NextResponse.json(
@@ -299,10 +345,14 @@ export async function PATCH(req: NextRequest) {
       const kodeEquipment = String(body.kode_equipment || '').trim().toUpperCase();
       const equipment = String(body.equipment || '').trim();
       const subEquipment = String(body.sub_equipment || '').trim();
-      const noUrut =
-        body.no_urut !== undefined && String(body.no_urut).trim() !== ''
-          ? Number(body.no_urut)
-          : null;
+      const hasNoUrut = body.no_urut !== undefined && body.no_urut !== null && String(body.no_urut).trim() !== '';
+      const noUrut = hasNoUrut ? parsePositiveInt(body.no_urut) : null;
+      if (hasNoUrut && !noUrut) {
+        return NextResponse.json(
+          { error: 'No. Urut harus berupa bilangan bulat positif.' },
+          { status: 400 }
+        );
+      }
 
       if (!kodeSub || !kodeEquipment || !equipment || !subEquipment) {
         return NextResponse.json(
@@ -314,7 +364,7 @@ export async function PATCH(req: NextRequest) {
       const updated = await sql`
         UPDATE master_equipment_sub
         SET
-          no_urut = COALESCE(${Number.isInteger(noUrut) ? noUrut : null}::int, no_urut),
+          no_urut = COALESCE(${noUrut}::int, no_urut),
           grup_equipment = ${grupEquipment || 'LAINNYA'},
           kode_equipment = ${kodeEquipment},
           equipment = ${equipment},
@@ -333,10 +383,10 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (entity === 'DEPT') {
-      const idDept = Number(body.id_departemen);
+      const idDept = parsePositiveInt(body.id_departemen);
       const nama = String(body.nama_departemen || '').trim();
       if (!idDept || !nama) {
-        return NextResponse.json({ error: 'ID dan nama departemen wajib diisi.' }, { status: 400 });
+        return NextResponse.json({ error: 'ID dan nama departemen wajib diisi dengan benar.' }, { status: 400 });
       }
       const dup = await sql`
         SELECT id_departemen FROM master_departemen
@@ -364,7 +414,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (entity === 'TEKNISI') {
-      const idTeknisi = Number(body.id_teknisi);
+      const idTeknisi = parsePositiveInt(body.id_teknisi);
       const namaKaryawan = String(body.nama_karyawan || '').trim();
       const namaPanggilan = String(body.nama_panggilan || '').trim();
       const jabatanRole = String(body.jabatan_role || '').trim();
@@ -373,9 +423,40 @@ export async function PATCH(req: NextRequest) {
 
       if (!idTeknisi || !namaKaryawan || !namaPanggilan) {
         return NextResponse.json(
-          { error: 'ID Teknisi, Nama Karyawan, dan Nama Panggilan wajib diisi.' },
+          { error: 'ID Teknisi, Nama Karyawan, dan Nama Panggilan wajib diisi dengan benar.' },
           { status: 400 }
         );
+      }
+
+      if (!aktif) {
+        if (idTeknisi === auth.user.id_teknisi) {
+          return NextResponse.json(
+            { error: 'Tidak dapat menonaktifkan akun Anda sendiri.' },
+            { status: 400 }
+          );
+        }
+        const targetRows = await sql`
+          SELECT COALESCE(is_system_admin, FALSE) AS is_system_admin
+          FROM master_teknisi
+          WHERE id_teknisi = ${idTeknisi}
+          LIMIT 1
+        `;
+        if (targetRows[0]?.is_system_admin) {
+          const cnt = await sql`
+            SELECT COUNT(*)::int AS total
+            FROM master_teknisi
+            WHERE COALESCE(is_system_admin, FALSE) = TRUE
+              AND aktif = TRUE
+              AND COALESCE(status_akun, 'ACTIVE') = 'ACTIVE'
+              AND id_teknisi <> ${idTeknisi}
+          `;
+          if (Number(cnt[0]?.total ?? 0) === 0) {
+            return NextResponse.json(
+              { error: 'Admin Sistem aktif terakhir tidak boleh dinonaktifkan.' },
+              { status: 400 }
+            );
+          }
+        }
       }
 
       const dup = await sql`
@@ -433,6 +514,13 @@ export async function PATCH(req: NextRequest) {
       const batasMin = isPredictive ? parseOptionalNum(body.batas_min) : null;
       const batasWarn = isPredictive ? parseOptionalNum(body.batas_warning) : null;
       const batasMax = isPredictive ? parseOptionalNum(body.batas_max) : null;
+
+      if (Number.isNaN(batasMin) || Number.isNaN(batasWarn) || Number.isNaN(batasMax)) {
+        return NextResponse.json(
+          { error: 'Batas Min / Warning / Max harus berupa angka valid atau kosong.' },
+          { status: 400 }
+        );
+      }
 
       if (!kodeTask || !frekuensi || !pekerjaanPm) {
         return NextResponse.json(
@@ -498,6 +586,10 @@ export async function PATCH(req: NextRequest) {
         const synced = await sql`
           UPDATE jadwal_pm
           SET
+            kode_equipment = COALESCE(${eqKode}::text, kode_equipment),
+            equipment = COALESCE(${eqName}::text, equipment),
+            sub_equipment = COALESCE(${subName}::text, sub_equipment),
+            frequency = ${frekuensi},
             maintenance_task = ${pekerjaanPm},
             kondisi_mesin = COALESCE(${kondisiMesin}::text, kondisi_mesin),
             durasi_menit = ${durasi},

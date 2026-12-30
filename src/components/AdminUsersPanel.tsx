@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ALL_USER_ROLES,
   getRoleLabel,
@@ -94,7 +94,42 @@ export default function AdminUsersPanel({
   const [regLinkMap, setRegLinkMap] = useState<Record<number, string>>({});
   const [regRoleMap, setRegRoleMap] = useState<Record<number, UserRole>>({});
 
-  const loadData = useCallback(async () => {
+  function applyUsersData(d: {
+    pendingRegistrations?: PendingRegRow[];
+    pendingPasswordResets?: PendingResetRow[];
+    users?: AdminUserRow[];
+  }) {
+    const nextRegs: PendingRegRow[] = d.pendingRegistrations || [];
+    const nextResets: PendingResetRow[] = d.pendingPasswordResets || [];
+    const nextUsers: AdminUserRow[] = (d.users || []).map((u: AdminUserRow) => ({
+      ...u,
+      role_akses: normalizeRole(u.role_akses),
+      is_field_technician: u.is_field_technician !== false,
+      is_system_admin: Boolean(u.is_system_admin),
+    }));
+    setPendingRegs(nextRegs);
+    setPendingResets(nextResets);
+    setUsers(nextUsers);
+
+    const linkInit: Record<number, string> = {};
+    const roleInit: Record<number, UserRole> = {};
+    const availableMaster = nextUsers.filter(
+      (u) => !u.username || u.status_akun !== 'ACTIVE'
+    );
+    for (const reg of nextRegs) {
+      const match = availableMaster.find(
+        (u) =>
+          u.nama_panggilan.toLowerCase() === reg.nama_panggilan.toLowerCase() ||
+          u.nama_karyawan.toLowerCase() === reg.nama_karyawan.toLowerCase()
+      );
+      linkInit[reg.id_reg] = match ? String(match.id_teknisi) : 'NEW';
+      roleInit[reg.id_reg] = match ? normalizeRole(match.role_akses) : 'TEKNISI';
+    }
+    setRegLinkMap((prev) => ({ ...linkInit, ...prev }));
+    setRegRoleMap((prev) => ({ ...roleInit, ...prev }));
+  }
+
+  async function loadData() {
     setLoading(true);
     try {
       const res = await fetch('/api/admin/users', { cache: 'no-store' });
@@ -103,42 +138,34 @@ export default function AdminUsersPanel({
         setNotice({ type: 'err', text: d.error || 'Gagal memuat daftar akun.' });
         return;
       }
-      const nextRegs: PendingRegRow[] = d.pendingRegistrations || [];
-      const nextResets: PendingResetRow[] = d.pendingPasswordResets || [];
-      const nextUsers: AdminUserRow[] = (d.users || []).map((u: AdminUserRow) => ({
-        ...u,
-        role_akses: normalizeRole(u.role_akses),
-        is_field_technician: u.is_field_technician !== false,
-        is_system_admin: Boolean(u.is_system_admin),
-      }));
-      setPendingRegs(nextRegs);
-      setPendingResets(nextResets);
-      setUsers(nextUsers);
-
-      const linkInit: Record<number, string> = {};
-      const roleInit: Record<number, UserRole> = {};
-      const availableMaster = nextUsers.filter(
-        (u) => !u.username || u.status_akun !== 'ACTIVE'
-      );
-      for (const reg of nextRegs) {
-        const match = availableMaster.find(
-          (u) =>
-            u.nama_panggilan.toLowerCase() === reg.nama_panggilan.toLowerCase() ||
-            u.nama_karyawan.toLowerCase() === reg.nama_karyawan.toLowerCase()
-        );
-        linkInit[reg.id_reg] = match ? String(match.id_teknisi) : 'NEW';
-        roleInit[reg.id_reg] = match ? normalizeRole(match.role_akses) : 'TEKNISI';
-      }
-      setRegLinkMap((prev) => ({ ...linkInit, ...prev }));
-      setRegRoleMap((prev) => ({ ...roleInit, ...prev }));
+      applyUsersData(d);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let active = true;
+    fetch('/api/admin/users', { cache: 'no-store' })
+      .then(async (res) => ({ ok: res.ok, d: await res.json() }))
+      .then(({ ok, d }) => {
+        if (!active) return;
+        if (!ok) {
+          setNotice({ type: 'err', text: d.error || 'Gagal memuat daftar akun.' });
+          return;
+        }
+        applyUsersData(d);
+      })
+      .catch(() => {
+        if (active) setNotice({ type: 'err', text: 'Gagal memuat daftar akun.' });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const unlinkedMaster = useMemo(
     () => users.filter((u) => !u.username || u.status_akun !== 'ACTIVE'),

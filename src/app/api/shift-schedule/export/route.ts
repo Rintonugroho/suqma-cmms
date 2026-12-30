@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { safeExcelText } from '@/lib/pmAnalytics';
 import {
   addDaysIso,
   buildShiftDocNo,
@@ -160,7 +161,7 @@ export async function GET(req: NextRequest) {
     ws1.getRow(1).height = 24;
 
     ws1.mergeCells('A2:K2');
-    ws1.getCell('A2').value = `Periode: ${formatFullDateId(weekStart)} s/d ${formatFullDateId(weekEnd)}  |  No. Dok: ${docNo}${revSuffix}  |  Status: ${statusLabel}`;
+    ws1.getCell('A2').value = safeExcelText(`Periode: ${formatFullDateId(weekStart)} s/d ${formatFullDateId(weekEnd)}  |  No. Dok: ${docNo}${revSuffix}  |  Status: ${statusLabel}`);
     ws1.getCell('A2').font = { size: 10, color: { argb: 'FF334155' } };
     ws1.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
     ws1.getRow(2).height = 18;
@@ -204,8 +205,8 @@ export async function GET(req: NextRequest) {
       let personOt = 0;
       const rowData: (string | number)[] = [
         idx + 1,
-        String(p.nama_karyawan),
-        String(p.seksi_line || '-'),
+        safeExcelText(String(p.nama_karyawan)),
+        safeExcelText(String(p.seksi_line || '-')),
       ];
 
       const cellStyles: Array<{ code: ShiftCode; ot: number }> = [];
@@ -238,16 +239,16 @@ export async function GET(req: NextRequest) {
           otRowsList.push({
             date: d,
             dayName: `${DAY_NAMES_ID[dayIdx]}, ${formatShortDateId(d)}`,
-            nama: String(p.nama_karyawan),
-            seksi: String(p.seksi_line || '-'),
+            nama: safeExcelText(String(p.nama_karyawan)),
+            seksi: safeExcelText(String(p.seksi_line || '-')),
             baseShift:
               dayIdx === 6
                 ? 'Libur (Minggu)'
                 : `${code} (${getRegularTimeForDay(code, dayIdx)})`,
-            otTime,
+            otTime: safeExcelText(otTime),
             otHours: ot,
-            otReason: entry?.ot_reason || '-',
-            note: entry?.note || '-',
+            otReason: safeExcelText(entry?.ot_reason || '-'),
+            note: safeExcelText(entry?.note || '-'),
           });
         }
       });
@@ -351,15 +352,15 @@ export async function GET(req: NextRequest) {
 
     const sigValRow = ws1.addRow([
       '',
-      sched?.submitted_by ? `${sched.submitted_by}\n${fmtWibStamp(sched.submitted_at)}` : '(Tanda Tangan)',
+      sched?.submitted_by ? safeExcelText(`${sched.submitted_by}\n${fmtWibStamp(sched.submitted_at)}`) : '(Tanda Tangan)',
       '',
-      sched?.checked_by ? `${sched.checked_by}\n${fmtWibStamp(sched.checked_at)}` : '(Tanda Tangan)',
-      '',
-      '',
-      sched?.approved_by ? `${sched.approved_by}\n${fmtWibStamp(sched.approved_at)}` : '(Tanda Tangan)',
+      sched?.checked_by ? safeExcelText(`${sched.checked_by}\n${fmtWibStamp(sched.checked_at)}`) : '(Tanda Tangan)',
       '',
       '',
-      sched?.hrd_receiver_name ? `Diterima: ${sched.hrd_receiver_name}` : '(Tanda Tangan Basah HRD)',
+      sched?.approved_by ? safeExcelText(`${sched.approved_by}\n${fmtWibStamp(sched.approved_at)}`) : '(Tanda Tangan)',
+      '',
+      '',
+      sched?.hrd_receiver_name ? safeExcelText(`Diterima: ${sched.hrd_receiver_name}`) : '(Tanda Tangan Basah HRD)',
       '',
     ]);
     sigValRow.height = 42;
@@ -392,7 +393,7 @@ export async function GET(req: NextRequest) {
     ];
 
     ws2.mergeCells('A1:I1');
-    ws2.getCell('A1').value = `LAMPIRAN RENCANA LEMBUR (OVERTIME) — ${docNo}${revSuffix}`;
+    ws2.getCell('A1').value = safeExcelText(`LAMPIRAN RENCANA LEMBUR (OVERTIME) — ${docNo}${revSuffix}`);
     ws2.getCell('A1').font = { bold: true, size: 12, color: { argb: 'FF0F172A' } };
     ws2.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
     ws2.getRow(1).height = 24;

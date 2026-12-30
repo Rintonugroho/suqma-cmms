@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { canManagePo, canAccessPurchasingProcess } from '@/lib/roles';
+import { parsePositiveInt } from '@/lib/sparepart';
 
 const MANUAL_PO_STATUSES = [
   'Siap Dibuat PO',
@@ -47,8 +48,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const status = (searchParams.get('status') || 'ALL').trim();
     const q = (searchParams.get('q') || '').trim();
-    const page = Math.max(1, Number(searchParams.get('page') || 1));
-    const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit') || 60)));
+    const page = parsePositiveInt(searchParams.get('page'), 1, 1, 100000);
+    const limit = parsePositiveInt(searchParams.get('limit'), 60, 10, 200);
     const offset = (page - 1) * limit;
     const qPattern = q ? `%${q}%` : null;
     const itemId = (searchParams.get('item_id') || '').trim();
@@ -174,7 +175,10 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const user = await getSessionUser();
-    if (!user || !canManagePo(user.role_akses)) {
+    if (!user) {
+      return NextResponse.json({ error: 'Sesi login berakhir. Silakan login ulang.' }, { status: 401 });
+    }
+    if (!canManagePo(user.role_akses)) {
       return NextResponse.json(
         { error: 'Akses khusus Tim Purchasing, Manager Maintenance, atau Plant Manager.' },
         { status: 403 }
@@ -275,8 +279,36 @@ export async function PATCH(req: NextRequest) {
         } else {
           nextStatusToSave = 'Siap Dibuat PO';
         }
-      } else if (!requestedStatus && nextPoNo && (curStatus === 'Siap Dibuat PO' || curStatus === 'PO Diajukan Direksi')) {
+    } else if (!requestedStatus && nextPoNo && (curStatus === 'Siap Dibuat PO' || curStatus === 'PO Diajukan Direksi')) {
         nextStatusToSave = 'In Order';
+      }
+    }
+
+    // Cegah pemutusan / pembatalan monitoring jika masih tertaut aktif pada Dokumen PO berstatus ISSUED
+    const activePoDocs = await sql`
+      SELECT po.id_po, po.po_no
+      FROM purchase_order_items poi
+      JOIN purchase_orders po ON po.id_po = poi.id_po
+      WHERE poi.id_monitoring = ${idMonitoring}
+        AND poi.is_active = TRUE
+        AND po.po_status = 'ISSUED'
+      LIMIT 1
+    `;
+    const linkedIssuedPo = activePoDocs[0];
+    if (linkedIssuedPo) {
+      const linkedPoNo = String(linkedIssuedPo.po_no || '').trim();
+      const isClearingOrChangingPoNo =
+        hasPoNoInput &&
+        (!nextPoNo || (linkedPoNo && nextPoNo.trim().toUpperCase() !== linkedPoNo.toUpperCase()));
+      const isCancellingOrReverting =
+        nextStatusToSave === 'Cancelled' || nextStatusToSave === 'Siap Dibuat PO';
+      if (isClearingOrChangingPoNo || isCancellingOrReverting) {
+        return NextResponse.json(
+          {
+            error: `Baris ini tertaut aktif ke Dokumen PO ${linkedPoNo || '#' + String(linkedIssuedPo.id_po)} (ISSUED). Untuk mengubah No. PO, mengembalikan ke Belum PO, atau membatalkan item, lakukan Cancel/Reject/Revisi pada menu Dokumen PO.`,
+          },
+          { status: 409 }
+        );
       }
     }
 
