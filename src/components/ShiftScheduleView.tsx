@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppPreferences } from '@/components/AppPreferencesProvider';
 import { canApprovePp, canCheckPp, isCmmsAdmin } from '@/lib/roles';
 import { findSignatureByName, type SignatureMapEntry } from '@/lib/signature';
@@ -132,9 +132,9 @@ function cellKey(idTeknisi: number, workDate: string): string {
   return `${idTeknisi}|${workDate}`;
 }
 
-function defaultCell(dayIndex: number): CellData {
+function defaultCell(dayIndex: number, isUnset = false): CellData {
   return {
-    shift_code: dayIndex === 6 ? 'OFF' : 'S1',
+    shift_code: dayIndex === 6 || isUnset ? 'OFF' : 'S1',
     ot_hours: 0,
     ot_start: '',
     ot_end: '',
@@ -646,6 +646,7 @@ export default function ShiftScheduleView({
   const [showHrdModal, setShowHrdModal] = useState(false);
   const [hrdReceiver, setHrdReceiver] = useState('HRD');
   const [hrdNote, setHrdNote] = useState('');
+  const [unsetKeys, setUnsetKeys] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -681,6 +682,7 @@ export default function ShiftScheduleView({
       setNotes(d.schedule?.notes || '');
 
       const nextGrid: Record<string, CellData> = {};
+      const nextUnset = new Set<string>();
       const itemLookup = new Map(d.items.map((it) => [cellKey(it.id_teknisi, it.work_date), it]));
 
       for (const p of d.personnel) {
@@ -697,12 +699,15 @@ export default function ShiftScheduleView({
               note: found.note || '',
             };
           } else {
-            nextGrid[k] = defaultCell(dayIdx);
+            const markUnset = dayIdx < 6;
+            nextGrid[k] = defaultCell(dayIdx, markUnset);
+            if (markUnset) nextUnset.add(k);
           }
         });
       }
 
       setGrid(nextGrid);
+      setUnsetKeys(nextUnset);
       setDirty(false);
 
       const today = getTodayWibIso();
@@ -848,11 +853,24 @@ export default function ShiftScheduleView({
     const mekanikList = personnel.filter((p) => p.seksi_line.toLowerCase().includes('mekan'));
     const elektrikList = personnel.filter((p) => p.seksi_line.toLowerCase().includes('elektr'));
 
-    if (dates.length === 7 && (mekanikList.length > 0 || elektrikList.length > 0)) {
+    const isBlankUnstarted = !schedule && personnel.length > 0 && unsetKeys.size >= personnel.length * 6;
+    if (dates.length === 7 && !isBlankUnstarted && personnel.length > 0) {
       for (let dIdx = 0; dIdx < 6; dIdx++) {
         const dt = dates[dIdx];
         for (const shift of ['S1', 'S2', 'S3'] as const) {
-          if (daily[dIdx][shift] === 0) continue;
+          if (daily[dIdx][shift] === 0) {
+            coverageWarnings.push({
+              id: `cov-empty-${dIdx}-${shift}`,
+              category: 'COVERAGE',
+              dayIndex: dIdx,
+              shiftCode: shift,
+              message:
+                lang === 'en'
+                  ? `${DAY_NAMES_EN[dIdx]} ${shift}: no personnel assigned (0).`
+                  : `${DAY_NAMES_ID[dIdx]} ${shift} masih kosong (0 personel).`,
+            });
+            continue;
+          }
           const hasMek = mekanikList.some((p) => grid[cellKey(p.id_teknisi, dt)]?.shift_code === shift);
           const hasElk = elektrikList.some((p) => grid[cellKey(p.id_teknisi, dt)]?.shift_code === shift);
           if (mekanikList.length > 0 && !hasMek) {
@@ -899,7 +917,7 @@ export default function ShiftScheduleView({
       allWarnings,
       conflictCellKeys,
     };
-  }, [dates, personnel, grid, lang]);
+  }, [dates, personnel, grid, lang, schedule, unsetKeys]);
 
   const filteredPersonnel = useMemo(() => {
     const q = searchPerson.trim().toLowerCase();
@@ -1090,6 +1108,7 @@ export default function ShiftScheduleView({
           }
           return next;
         });
+        setUnsetKeys(new Set());
         setDirty(true);
         setNotice({
           type: 'ok',
@@ -1113,9 +1132,9 @@ export default function ShiftScheduleView({
               return;
             }
             const src = prevLookup.get(cellKey(p.id_teknisi, prevDates[idx]));
-            const baseCode: ShiftCode = src ? src.shift_code : 'S1';
+            const baseCode: ShiftCode = src ? src.shift_code : 'OFF';
             const nextCode: ShiftCode =
-              rotateMode === 'NONE' ? baseCode : rotateShiftCode(baseCode, rotateMode);
+              !src ? 'OFF' : rotateMode === 'NONE' ? baseCode : rotateShiftCode(baseCode, rotateMode);
             next[k] = {
               shift_code: nextCode,
               ot_hours: 0,
@@ -1128,6 +1147,15 @@ export default function ShiftScheduleView({
         }
         return next;
       });
+      const stillUnset = new Set<string>();
+      for (const p of personnel) {
+        for (let i = 0; i < 6; i++) {
+          if (!prevLookup.has(cellKey(p.id_teknisi, prevDates[i]))) {
+            stillUnset.add(cellKey(p.id_teknisi, dates[i]));
+          }
+        }
+      }
+      setUnsetKeys(stillUnset);
       setDirty(true);
       setNotice({
         type: 'ok',
@@ -1143,10 +1171,79 @@ export default function ShiftScheduleView({
     }
   }
 
+  function handleResetBlankWeek() {
+    if (!isEditable || dates.length < 7) return;
+    if (
+      !confirm(
+        tr(
+          'Kosongkan seluruh shift Senin–Sabtu minggu ini agar bisa diisi ulang dari awal?',
+          'Clear all Mon–Sat shifts for this week to start over?'
+        )
+      )
+    ) {
+      return;
+    }
+    const nextGrid: Record<string, CellData> = {};
+    const nextUnset = new Set<string>();
+    for (const p of personnel) {
+      dates.forEach((dt, dayIdx) => {
+        const k = cellKey(p.id_teknisi, dt);
+        nextGrid[k] = defaultCell(dayIdx, dayIdx < 6);
+        if (dayIdx < 6) nextUnset.add(k);
+      });
+    }
+    setGrid(nextGrid);
+    setUnsetKeys(nextUnset);
+    setDirty(true);
+    setNotice({
+      type: 'ok',
+      text: tr(
+        'Seluruh sel Senin–Sabtu dikosongkan. Gunakan "Salin dari Minggu Lalu" atau pil S1/S2/S3/OFF per baris.',
+        'All Mon–Sat cells cleared. Use "Copy Previous Week" or row quick-fill pills.'
+      ),
+    });
+  }
+
   async function handleSaveOrSubmit(mode: 'SAVE_DRAFT' | 'SUBMIT') {
     if (!isEditable || dates.length < 7) return;
 
+    const totalWeekdaySlots = personnel.length * 6;
+    if (mode === 'SAVE_DRAFT') {
+      if (totalWeekdaySlots > 0 && unsetKeys.size >= totalWeekdaySlots) {
+        setNotice({
+          type: 'err',
+          text: tr(
+            'Jadwal minggu ini masih kosong. Klik "Salin dari Minggu Lalu" atau isi shift personel terlebih dahulu.',
+            'This week schedule is still empty. Click "Copy Previous Week" or assign shifts first.'
+          ),
+        });
+        return;
+      }
+      if (unsetKeys.size > 0) {
+        const okDraft = confirm(
+          tr(
+            `Masih ada ${unsetKeys.size} sel shift yang belum diisi (—) dan akan tersimpan sementara sebagai OFF. Tetap simpan draft?`,
+            `There are ${unsetKeys.size} unfilled shift cells (—) that will temporarily be saved as OFF. Continue saving draft?`
+          )
+        );
+        if (!okDraft) return;
+      }
+    }
+
     if (mode === 'SUBMIT') {
+      if (unsetKeys.size > 0) {
+        const incompletePersons = personnel.filter((p) =>
+          dates.slice(0, 6).some((dt) => unsetKeys.has(cellKey(p.id_teknisi, dt)))
+        ).length;
+        setNotice({
+          type: 'err',
+          text: tr(
+            `Masih ada ${unsetKeys.size} sel shift pada ${incompletePersons} personel yang belum diisi (—). Lengkapi jadwal atau gunakan "Salin dari Minggu Lalu" sebelum mengajukan persetujuan.`,
+            `${unsetKeys.size} shift cells across ${incompletePersons} personnel are still empty (—). Complete them before submitting.`
+          ),
+        });
+        return;
+      }
       const missingReason = analytics.otList.find((o) => !o.cell.ot_reason.trim());
       if (missingReason) {
         setNotice({
@@ -1155,12 +1252,23 @@ export default function ShiftScheduleView({
         });
         return;
       }
-      const confirmMsg = canApprove
+      const totS1 = analytics.daily.reduce((a, b) => a + b.S1, 0);
+      const totS2 = analytics.daily.reduce((a, b) => a + b.S2, 0);
+      const totS3 = analytics.daily.reduce((a, b) => a + b.S3, 0);
+      const summaryLines = [
+        `Ringkasan Minggu Ini (Sen–Sab):`,
+        `• S1: ${totS1} slot · S2: ${totS2} slot · S3: ${totS3} slot`,
+        `• Total Lembur (OT): ${analytics.totalOtHours} jam (${analytics.otList.length} entri)`,
+        analytics.coverageWarnings.length > 0
+          ? `• Perhatian: masih ada ${analytics.coverageWarnings.length} catatan kekosongan shift.`
+          : `• Cakupan shift: semua shift S1/S2/S3 & teknisi tercukupi.`,
+      ].join('\n');
+      const actionPrompt = canApprove
         ? tr('Submit sekaligus setujui (Approve Plant Manager) jadwal shift minggu ini?', 'Submit and approve (Plant Manager) this week shift schedule?')
         : canCheck
           ? tr('Submit dan teruskan jadwal shift minggu ini ke Plant Manager?', 'Submit and forward this week shift schedule to Plant Manager?')
           : tr('Submit jadwal shift minggu ini ke Manager Maintenance untuk pemeriksaan?', 'Submit this week shift schedule to Maintenance Manager for review?');
-      if (!confirm(confirmMsg)) return;
+      if (!confirm(`${summaryLines}\n\n${actionPrompt}`)) return;
     }
 
     setBusy(true);
@@ -1781,13 +1889,17 @@ export default function ShiftScheduleView({
                 {tr('Jadwal Shift', 'Shift Schedule')}
               </h1>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-extrabold ${statusPill.cls}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-extrabold ${
+                  !schedule
+                    ? 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    : statusPill.cls
+                }`}
               >
                 <IconSvg
-                  name={statusPill.icon === 'check' || statusPill.icon === 'hrd' ? 'checkCircle' : 'clock'}
+                  name={!schedule ? 'clock' : statusPill.icon === 'check' || statusPill.icon === 'hrd' ? 'checkCircle' : 'clock'}
                   className="h-3.5 w-3.5 shrink-0"
                 />
-                <span>{statusPill.label}</span>
+                <span>{!schedule ? tr('Belum Dibuat', 'Not Created') : statusPill.label}</span>
               </span>
               {schedule && schedule.revision_no > 0 && (
                 <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
@@ -1803,6 +1915,11 @@ export default function ShiftScheduleView({
             <p className="mt-1 text-[14px] font-medium text-[#475569]">
               {tr('No. Dok:', 'Doc No:')}{' '}
               <span className="font-mono font-bold text-[#0F172A] dark:text-slate-100">{docNoDisplay}</span>
+              {!schedule && (
+                <span className="ml-2 text-[12px] font-medium text-[#64748B]">
+                  ({tr('otomatis aktif saat disimpan', 'activated upon save')})
+                </span>
+              )}
             </p>
           </div>
 
@@ -2293,27 +2410,47 @@ export default function ShiftScheduleView({
             <p className="mt-1.5 text-[12px] text-[#64748B]">{tr('Staff & Teknisi aktif', 'Active Staff & Technicians')}</p>
           </div>
 
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center justify-between">
-              <p className="text-[13px] font-bold text-[#475569]">{tr('Kekosongan Shift', 'Shift Gaps')}</p>
-              <IconSvg
-                name="warning"
-                className={`h-4 w-4 ${analytics.coverageWarnings.length > 0 ? 'text-[#D97706]' : 'text-[#059669]'}`}
-              />
-            </div>
-            <p
-              className={`mt-1.5 text-[28px] font-black leading-none tabular-nums ${
-                analytics.coverageWarnings.length > 0 ? 'text-[#D97706]' : 'text-[#059669]'
-              }`}
-            >
-              {analytics.coverageWarnings.length}
-            </p>
-            <p className="mt-1.5 text-[12px] text-[#64748B]">
-              {analytics.coverageWarnings.length > 0
-                ? tr('Cakupan Mekanik / Elektrik', 'Mechanical / Electrical gaps')
-                : tr('Semua shift tercukupi', 'All shifts covered')}
-            </p>
-          </div>
+          {(() => {
+            const isBlankWeek = !schedule && personnel.length > 0 && unsetKeys.size >= personnel.length * 6;
+            const gapCount = analytics.coverageWarnings.length;
+            return (
+              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <div className="flex items-center justify-between">
+                  <p className="text-[13px] font-bold text-[#475569]">{tr('Kekosongan Shift', 'Shift Gaps')}</p>
+                  <IconSvg
+                    name="warning"
+                    className={`h-4 w-4 ${
+                      isBlankWeek
+                        ? 'text-[#94A3B8]'
+                        : gapCount > 0 || unsetKeys.size > 0
+                          ? 'text-[#D97706]'
+                          : 'text-[#059669]'
+                    }`}
+                  />
+                </div>
+                <p
+                  className={`mt-1.5 text-[28px] font-black leading-none tabular-nums ${
+                    isBlankWeek
+                      ? 'text-[#94A3B8]'
+                      : gapCount > 0 || unsetKeys.size > 0
+                        ? 'text-[#D97706]'
+                        : 'text-[#059669]'
+                  }`}
+                >
+                  {isBlankWeek ? '—' : gapCount}
+                </p>
+                <p className="mt-1.5 text-[12px] text-[#64748B]">
+                  {isBlankWeek
+                    ? tr('Jadwal belum mulai diisi', 'Schedule not started yet')
+                    : unsetKeys.size > 0
+                      ? tr(`${unsetKeys.size} sel belum diisi (—)`, `${unsetKeys.size} empty cells (—)`)
+                      : gapCount > 0
+                        ? tr('Shift kosong / cakupan teknisi', 'Empty shifts / tech coverage')
+                        : tr('Semua shift tercukupi', 'All shifts covered')}
+                </p>
+              </div>
+            );
+          })()}
 
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="flex items-center justify-between">
@@ -2609,6 +2746,56 @@ export default function ShiftScheduleView({
               </div>
             </div>
 
+            {isEditable && (!schedule || unsetKeys.size > 0) && (() => {
+              const filledPersons = personnel.filter((p) =>
+                dates.slice(0, 6).every((dt) => !unsetKeys.has(cellKey(p.id_teknisi, dt)))
+              ).length;
+              const isAllBlank = personnel.length > 0 && unsetKeys.size >= personnel.length * 6;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#BAE6FD] bg-[#F0F9FF]/85 px-5 py-3 dark:border-sky-900 dark:bg-sky-950/35">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13.5px] font-extrabold text-[#075985] dark:text-sky-200">
+                        {isAllBlank
+                          ? tr('Jadwal minggu ini belum dibuat', 'This week schedule has not been created')
+                          : tr('Lengkapi pembagian shift minggu ini', 'Complete this week shift assignment')}
+                      </span>
+                      <span className="rounded-full border border-[#7DD3FC] bg-white px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#0369A1] dark:border-sky-700 dark:bg-slate-900 dark:text-sky-300">
+                        {tr(`Terisi ${filledPersons}/${personnel.length} personel`, `Filled ${filledPersons}/${personnel.length} personnel`)}
+                      </span>
+                    </div>
+                    <p className="text-[12px] text-[#334155] dark:text-slate-300">
+                      {tr(
+                        'Klik "Salin dari Minggu Lalu" untuk mengisi cepat (OT direset), atau klik pil S1 / S2 / S3 / OFF di bawah nama personel untuk mengisi Senin–Sabtu sekaligus.',
+                        'Click "Copy Previous Week" to prefill quickly (OT reset), or use the S1 / S2 / S3 / OFF pills under each name to fill Mon–Sat at once.'
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || loading}
+                      onClick={() => void handleCopyFromPrevWeek('NONE')}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0284C7] px-3.5 text-[13px] font-bold text-white shadow-xs transition hover:bg-[#0369A1] disabled:opacity-50"
+                    >
+                      <IconSvg name="refresh" className="h-3.5 w-3.5" />
+                      <span>{tr('Salin dari Minggu Lalu', 'Copy Previous Week')}</span>
+                    </button>
+                    {!isAllBlank && (
+                      <button
+                        type="button"
+                        disabled={busy || loading}
+                        onClick={handleResetBlankWeek}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 text-[12.5px] font-bold text-[#475569] transition hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        {tr('Kosongkan Semua', 'Clear All')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="max-h-[580px] overflow-auto">
               <table className="w-full min-w-[880px] border-collapse">
                 <thead className="sticky top-0 z-20 bg-[#F8FAFC] dark:bg-slate-900">
@@ -2651,13 +2838,29 @@ export default function ShiftScheduleView({
                       </td>
                     </tr>
                   ) : (
-                    filteredPersonnel.map((p) => {
+                    filteredPersonnel.map((p, rowIdx) => {
+                      const prevSection = rowIdx > 0 ? filteredPersonnel[rowIdx - 1].seksi_line : null;
+                      const showSectionHeader = rowIdx === 0 || p.seksi_line !== prevSection;
+                      const sectionCount = showSectionHeader
+                        ? filteredPersonnel.filter((x) => x.seksi_line === p.seksi_line).length
+                        : 0;
                       const isMe = p.id_teknisi === currentUser.id_teknisi;
                       const isHighlightedRow = highlightTarget?.personId === p.id_teknisi;
                       const personOt = dates.reduce(
                         (acc, dt, idx) => acc + (grid[cellKey(p.id_teknisi, dt)] || defaultCell(idx)).ot_hours,
                         0
                       );
+                      const rowWeekdayCells = dates.slice(0, 6).map((dt, idx) => ({
+                        key: cellKey(p.id_teknisi, dt),
+                        cell: grid[cellKey(p.id_teknisi, dt)] || defaultCell(idx),
+                      }));
+                      const rowHasUnset = rowWeekdayCells.some((x) => unsetKeys.has(x.key));
+                      const uniformCode =
+                        !rowHasUnset &&
+                        rowWeekdayCells.length === 6 &&
+                        rowWeekdayCells.every((x) => x.cell.shift_code === rowWeekdayCells[0].cell.shift_code)
+                          ? rowWeekdayCells[0].cell.shift_code
+                          : null;
 
                       const rowBgClass = isHighlightedRow
                         ? 'bg-amber-50/90 dark:bg-amber-950/40'
@@ -2672,28 +2875,71 @@ export default function ShiftScheduleView({
                           : 'bg-white group-hover:bg-[#F8FAFC] dark:bg-slate-900 dark:group-hover:bg-slate-800/60';
 
                       return (
-                        <tr key={p.id_teknisi} className={`group transition ${rowBgClass}`}>
+                        <Fragment key={p.id_teknisi}>
+                          {showSectionHeader && (
+                            <tr className="bg-[#F1F5F9]/90 dark:bg-slate-800/80">
+                              <td
+                                colSpan={9}
+                                className="px-5 py-1.5 text-[11.5px] font-extrabold uppercase tracking-wider text-[#475569] dark:text-slate-300"
+                              >
+                                {p.seksi_line || 'Maintenance'}{' '}
+                                <span className="font-semibold text-[#64748B]">({sectionCount})</span>
+                              </td>
+                            </tr>
+                          )}
+                          <tr className={`group transition ${rowBgClass}`}>
                           <td className={`sticky left-0 z-10 px-5 py-2.5 align-middle transition ${stickyBgClass}`}>
                             <div className="min-w-0">
-                              <p className="truncate text-[15px] font-bold leading-snug text-[#0F172A]">
-                                {p.nama_karyawan}
-                              </p>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                <span className="text-[13px] font-medium text-[#64748B]">{p.seksi_line}</span>
-                                {isEditable && (
-                                  <div className="hidden items-center gap-0.5 group-hover:inline-flex">
-                                    {(['S1', 'S2', 'S3', 'OFF'] as const).map((code) => (
+                              <div className="flex items-center gap-1.5">
+                                <p className="truncate text-[14.5px] font-bold leading-snug text-[#0F172A]">
+                                  {p.nama_karyawan}
+                                </p>
+                                {isEditable && rowHasUnset && (
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title={tr('Belum lengkap', 'Incomplete')} />
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                {isEditable ? (
+                                  (['S1', 'S2', 'S3', 'OFF'] as const).map((code) => {
+                                    const active = uniformCode === code;
+                                    const pillCls =
+                                      code === 'S1'
+                                        ? active
+                                          ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                                          : 'border-[#BAE6FD] bg-[#F0F9FF] text-[#075985] hover:border-[#0284C7]'
+                                        : code === 'S2'
+                                          ? active
+                                            ? 'border-[#EA580C] bg-[#EA580C] text-white'
+                                            : 'border-[#FED7AA] bg-[#FFF7ED] text-[#9A3412] hover:border-[#EA580C]'
+                                          : code === 'S3'
+                                            ? active
+                                              ? 'border-[#7C3AED] bg-[#7C3AED] text-white'
+                                              : 'border-[#DDD6FE] bg-[#F5F3FF] text-[#5B21B6] hover:border-[#7C3AED]'
+                                            : active
+                                              ? 'border-[#475569] bg-[#475569] text-white'
+                                              : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#475569] hover:border-[#64748B]';
+                                    return (
                                       <button
                                         key={code}
                                         type="button"
-                                        title={`Isi Sen–Sab ${code}`}
-                                        onClick={() => handleRowQuickFill(p, code)}
-                                        className="rounded border border-[#CBD5E1] bg-white px-1 py-0.5 text-[9.5px] font-bold text-[#475569] hover:border-[#0284C7] hover:bg-[#F0F9FF] hover:text-[#0369A1]"
+                                        title={`Isi penuh Senin–Sabtu: ${code}`}
+                                        onClick={() => {
+                                          handleRowQuickFill(p, code);
+                                          setUnsetKeys((prev) => {
+                                            if (prev.size === 0) return prev;
+                                            const next = new Set(prev);
+                                            for (let i = 0; i < 6; i++) next.delete(cellKey(p.id_teknisi, dates[i]));
+                                            return next;
+                                          });
+                                        }}
+                                        className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold leading-none transition ${pillCls}`}
                                       >
                                         {code}
                                       </button>
-                                    ))}
-                                  </div>
+                                    );
+                                  })
+                                ) : (
+                                  <span className="text-[12.5px] font-medium text-[#64748B]">{p.seksi_line}</span>
                                 )}
                               </div>
                             </div>
@@ -2740,24 +2986,42 @@ export default function ShiftScheduleView({
                               );
                             }
 
+                            const isUnsetCell = unsetKeys.has(cellKey(p.id_teknisi, dt));
                             return (
                               <td key={dt} className={`px-2 py-2.5 text-center align-middle ${tdTone}`}>
                                 {isEditable ? (
                                   <div className="flex flex-col items-center gap-1">
                                     <select
-                                      value={c.shift_code}
-                                      onChange={(e) =>
-                                        handleQuickShiftChange(p, dt, idx, e.target.value as ShiftCode)
-                                      }
-                                      className={`h-9 w-full min-w-[74px] cursor-pointer rounded-lg border px-2 text-center text-[14px] font-extrabold transition focus:outline-none focus:ring-2 focus:ring-[#0284C7]/30 ${getShiftBadgeTone(code, 0, isConflictCell)}`}
+                                      value={isUnsetCell ? '' : c.shift_code}
+                                      onChange={(e) => {
+                                        const val = e.target.value as ShiftCode | '';
+                                        if (!val) return;
+                                        handleQuickShiftChange(p, dt, idx, val);
+                                        setUnsetKeys((prev) => {
+                                          if (!prev.has(cellKey(p.id_teknisi, dt))) return prev;
+                                          const next = new Set(prev);
+                                          next.delete(cellKey(p.id_teknisi, dt));
+                                          return next;
+                                        });
+                                      }}
+                                      className={`h-9 w-full min-w-[74px] cursor-pointer rounded-lg border px-2 text-center text-[14px] font-extrabold transition focus:outline-none focus:ring-2 focus:ring-[#0284C7]/30 ${
+                                        isUnsetCell
+                                          ? 'border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#94A3B8] hover:border-[#0284C7] dark:border-slate-600 dark:bg-slate-800/60 dark:text-slate-400'
+                                          : getShiftBadgeTone(code, 0, isConflictCell)
+                                      }`}
                                     >
+                                      {isUnsetCell && (
+                                        <option value="" disabled>
+                                          —
+                                        </option>
+                                      )}
                                       {SHIFT_CODES.map((sc) => (
                                         <option key={sc} value={sc}>
                                           {sc}
                                         </option>
                                       ))}
                                     </select>
-                                    {isSat && (code === 'S1' || code === 'S2' || code === 'S3') && (
+                                    {isSat && !isUnsetCell && (code === 'S1' || code === 'S2' || code === 'S3') && (
                                       <button
                                         type="button"
                                         onClick={() => openCellModal(p, dt, 5, c.ot_hours === 0)}
@@ -2809,6 +3073,7 @@ export default function ShiftScheduleView({
                             )}
                           </td>
                         </tr>
+                        </Fragment>
                       );
                     })
                   )}
