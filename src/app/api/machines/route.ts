@@ -188,7 +188,13 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    const groups = Array.from(new Set(mapped.map((m) => m.grup_equipment))).sort((a, b) =>
+    const scopedForGroups = mapped.filter((m) => {
+      if (scope === 'PRODUCTION' && m.kategori_aset !== 'PRODUCTION') return false;
+      if (scope === 'UTILITY' && m.kategori_aset !== 'UTILITY') return false;
+      if (statusFilter !== 'ALL' && m.status_aset !== statusFilter) return false;
+      return true;
+    });
+    const groups = Array.from(new Set(scopedForGroups.map((m) => m.grup_equipment))).sort((a, b) =>
       a.localeCompare(b, 'id')
     );
 

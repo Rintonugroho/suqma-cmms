@@ -822,7 +822,7 @@ export default function AnalisisSpkView({
         <span className="text-xs font-bold text-[#475569]">{tr('Grup Equipment', 'Equipment Group')}</span>
         <select
           value={equipmentGroup}
-          onChange={(e) => { setEquipmentGroup(e.target.value); setPage(1); }}
+          onChange={(e) => { setEquipmentGroup(e.target.value); setMachine(''); setSubEquipment(''); setPage(1); }}
           className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#0F172A]"
         >
           <option value="">{tr('Semua Grup', 'All Groups')}</option>
@@ -1017,7 +1017,7 @@ export default function AnalisisSpkView({
             <select
               aria-label={tr('Cakupan Aset', 'Asset Scope')}
               value={scope}
-              onChange={(e) => { setScope(e.target.value as SpkScopeKey); setMachine(''); setPage(1); }}
+              onChange={(e) => { setScope(e.target.value as SpkScopeKey); setEquipmentGroup(''); setMachine(''); setSubEquipment(''); setPage(1); }}
               className="h-full w-full cursor-pointer bg-transparent pr-1 text-[13px] font-semibold text-[#0F172A] focus:outline-none"
             >
               <option value="ALL">{tr('Semua Aset', 'All Assets')}</option>
@@ -1035,7 +1035,7 @@ export default function AnalisisSpkView({
             <select
               aria-label={tr('Mesin', 'Machine')}
               value={machine}
-              onChange={(e) => { setMachine(e.target.value); setPage(1); }}
+              onChange={(e) => { setMachine(e.target.value); setSubEquipment(''); setPage(1); }}
               className="h-full w-full cursor-pointer truncate bg-transparent pr-1 text-[13px] font-semibold text-[#0F172A] focus:outline-none"
             >
               <option value="">{tr('Semua Mesin', 'All Machines')}</option>
@@ -2447,7 +2447,7 @@ export default function AnalisisSpkView({
             </div>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <select value={scope} onChange={(e) => { setScope(e.target.value as SpkScopeKey); setPage(1); }} className="min-h-[44px] rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-xs font-bold">
+            <select value={scope} onChange={(e) => { setScope(e.target.value as SpkScopeKey); setEquipmentGroup(''); setMachine(''); setSubEquipment(''); setPage(1); }} className="min-h-[44px] rounded-xl border border-[#CBD5E1] bg-white px-2.5 text-xs font-bold">
               <option value="ALL">{tr('Semua Aset', 'All Assets')}</option>
               <option value="PRODUCTION">{tr('Produksi', 'Production')}</option>
               <option value="UTILITY">Utility</option>
@@ -2460,7 +2460,7 @@ export default function AnalisisSpkView({
               <option value="CLOSED">Closed</option>
             </select>
           </div>
-          <select value={machine} onChange={(e) => { setMachine(e.target.value); setPage(1); }} className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-xs font-bold">
+          <select value={machine} onChange={(e) => { setMachine(e.target.value); setSubEquipment(''); setPage(1); }} className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-xs font-bold">
             <option value="">{tr('Semua Mesin', 'All Machines')}</option>
             {(data?.filterOptions.machines || []).map((m) => (
               <option key={m} value={m}>{m}</option>

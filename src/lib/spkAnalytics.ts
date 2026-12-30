@@ -485,11 +485,27 @@ export function buildSpkAnalytics({
   const subSet = new Set<string>();
   const techNameSet = new Set<string>();
 
+  const targetGroupUpper = filter.equipmentGroup.trim().toUpperCase();
+  const targetMachineUpper = filter.machine.trim().toUpperCase();
+
   for (const r of allRows) {
+    const grpRaw = (r.grup_equipment || '').trim();
+    const eqUpper = (r.equipment || '').trim().toUpperCase();
+    const matchesScope =
+      filter.scope === 'ALL'
+        ? true
+        : filter.scope === 'UTILITY'
+          ? isUtilityGroup(grpRaw)
+          : !isUtilityGroup(grpRaw);
+    const matchesGroup = !targetGroupUpper || grpRaw.toUpperCase() === targetGroupUpper;
+    const matchesMachine = !targetMachineUpper || eqUpper === targetMachineUpper;
+
     if (r.departemen?.trim()) deptSet.add(r.departemen.trim());
-    if (r.grup_equipment?.trim()) groupSet.add(r.grup_equipment.trim());
-    if (r.equipment?.trim()) machineSet.add(r.equipment.trim().toUpperCase());
-    if (r.sub_equipment?.trim()) subSet.add(r.sub_equipment.trim());
+    if (matchesScope && grpRaw) groupSet.add(grpRaw);
+    if (matchesScope && matchesGroup && eqUpper) machineSet.add(eqUpper);
+    if (matchesScope && matchesGroup && matchesMachine && r.sub_equipment?.trim()) {
+      subSet.add(r.sub_equipment.trim());
+    }
     for (const t of splitTechnicians(r.teknisi)) techNameSet.add(t);
   }
   for (const t of technicians) {

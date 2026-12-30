@@ -1264,7 +1264,13 @@ export async function loadPmAnalyticsPayload(req: NextRequest, options?: { forEx
         },
       },
       filterOptions: {
-        equipments: filterOptEquipRes.map((r) => String(r.equipment)),
+        equipments: filterOptEquipRes
+          .filter(
+            (r) =>
+              !f.equipmentGroup ||
+              String(r.grup_equipment || '').trim().toUpperCase() === f.equipmentGroup.trim().toUpperCase()
+          )
+          .map((r) => String(r.equipment)),
         equipmentGroups: [
           ...new Set(
             filterOptEquipRes

@@ -768,7 +768,7 @@ export default function AnalisisPmView({
         <span className="text-xs font-bold text-[#475569]">{tr('Grup Equipment', 'Equipment Group')}</span>
         <select
           value={equipmentGroup}
-          onChange={(e) => { setEquipmentGroup(e.target.value); setPage(1); }}
+          onChange={(e) => { setEquipmentGroup(e.target.value); setEquipment(''); setSubEquipment(''); setPage(1); }}
           className="min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#0F172A]"
         >
           <option value="">{tr('Semua Grup', 'All Groups')}</option>
@@ -951,7 +951,7 @@ export default function AnalisisPmView({
             <select
               aria-label={tr('Pilih Mesin', 'Select Equipment')}
               value={equipment}
-              onChange={(e) => { setEquipment(e.target.value); setPage(1); }}
+              onChange={(e) => { setEquipment(e.target.value); setSubEquipment(''); setPage(1); }}
               className="h-full w-full cursor-pointer truncate bg-transparent pr-1 text-[13px] font-semibold text-[#0F172A] focus:outline-none"
             >
               <option value="">{tr('Semua Mesin', 'All Equipment')}</option>
@@ -2467,7 +2467,7 @@ export default function AnalisisPmView({
               <input type="date" value={customTo} min={customFrom} onChange={(e) => setCustomTo(e.target.value)} className="min-h-[44px] rounded-xl border border-[#CBD5E1] px-2.5 text-sm" />
             </div>
           )}
-          <select value={equipment} onChange={(e) => { setEquipment(e.target.value); setPage(1); }} className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm font-bold">
+          <select value={equipment} onChange={(e) => { setEquipment(e.target.value); setSubEquipment(''); setPage(1); }} className="min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-sm font-bold">
             <option value="">{tr('Semua Mesin', 'All Equipment')}</option>
             {(data?.filterOptions.equipments || []).map((eq) => <option key={eq} value={eq}>{eq}</option>)}
           </select>
