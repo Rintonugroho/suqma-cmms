@@ -94,7 +94,10 @@ async function resolveEquipment(code: string, role: ReturnType<typeof normalizeR
       { id: 'OPEN_PM_EQ', labelId: 'Buka Checklist PM', labelEn: 'Open PM Checklist' }
     );
   }
-  actions.push({ id: 'OPEN_PARTS_EQ', labelId: 'Lihat Sparepart Terkait', labelEn: 'View Linked Spareparts' });
+  actions.push(
+    { id: 'OPEN_DOCS_EQ', labelId: 'Buka Dokumen Teknis', labelEn: 'Open Technical Docs' },
+    { id: 'OPEN_PARTS_EQ', labelId: 'Lihat Sparepart Terkait', labelEn: 'View Linked Spareparts' }
+  );
 
   return {
     entityType: 'EQUIPMENT' as const,

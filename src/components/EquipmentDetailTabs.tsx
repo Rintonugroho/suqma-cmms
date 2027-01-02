@@ -20,6 +20,7 @@ import {
 } from '@/lib/designSystem';
 import { buildEquipmentPublicQrUrl } from '@/lib/qrParser';
 import { canAccessPurchaseRequest, canExecuteMaintenance } from '@/lib/roles';
+import EquipmentDocumentsPanel from '@/components/EquipmentDocumentsPanel';
 
 interface MachineOption {
   kode_equipment: string;
@@ -142,7 +143,7 @@ interface DigitalHistoryData {
   };
 }
 
-type DetailTabKey =
+export type DetailTabKey =
   | 'OVERVIEW'
   | 'ACTIVE_SPK'
   | 'HISTORY'
@@ -154,8 +155,11 @@ type DetailTabKey =
 
 export interface EquipmentDetailTabsProps {
   initialKode?: string | null;
+  initialTab?: DetailTabKey | null;
+  initialTabNonce?: number;
   userRole: string;
   isSystemAdmin?: boolean;
+  currentUserNames?: string[];
   onOpenSpk?: (noSpk: string, equipment: string) => void;
   onOpenTrend?: (kodeTask: string) => void;
   onOpenQrLabel?: () => void;
@@ -164,8 +168,11 @@ export interface EquipmentDetailTabsProps {
 
 export default function EquipmentDetailTabs({
   initialKode,
+  initialTab,
+  initialTabNonce = 0,
   userRole,
   isSystemAdmin = false,
+  currentUserNames = [],
   onOpenSpk,
   onOpenTrend,
   onOpenQrLabel,
@@ -175,9 +182,11 @@ export default function EquipmentDetailTabs({
   const [machines, setMachines] = useState<MachineOption[]>([]);
   const [selectedKode, setSelectedKode] = useState<string>(initialKode || '');
   const [prevInitialKode, setPrevInitialKode] = useState<string | null | undefined>(initialKode);
-  const [activeTab, setActiveTab] = useState<DetailTabKey>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<DetailTabKey>(initialTab || 'OVERVIEW');
+  const [prevTabKey, setPrevTabKey] = useState<string>(`${initialTab || ''}:${initialTabNonce}`);
   const [profile, setProfile] = useState<MachineProfileData | null>(null);
   const [history, setHistory] = useState<DigitalHistoryData | null>(null);
+  const [docsCount, setDocsCount] = useState<number | undefined>(undefined);
   const [loadedKode, setLoadedKode] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
@@ -187,6 +196,13 @@ export default function EquipmentDetailTabs({
     if (initialKode) {
       setSelectedKode(initialKode);
       setError('');
+    }
+  }
+  const nextTabKey = `${initialTab || ''}:${initialTabNonce}`;
+  if (nextTabKey !== prevTabKey) {
+    setPrevTabKey(nextTabKey);
+    if (initialTab) {
+      setActiveTab(initialTab);
     }
   }
 
@@ -225,11 +241,22 @@ export default function EquipmentDetailTabs({
       })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch(`/api/machines/${encodeURIComponent(effectiveKode)}/documents`, {
+        signal: controller.signal,
+        cache: 'no-store',
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([profData, histData]) => {
+      .then(([profData, histData, docsData]) => {
         if (controller.signal.aborted) return;
         setProfile(profData as MachineProfileData);
         setHistory(histData as DigitalHistoryData | null);
+        setDocsCount(
+          docsData && typeof docsData?.counts?.active === 'number'
+            ? Number(docsData.counts.active)
+            : 0
+        );
         setError('');
         setLoadedKode(effectiveKode);
       })
@@ -296,7 +323,7 @@ export default function EquipmentDetailTabs({
     { key: 'PM', label: 'Preventive Maintenance', count: profile?.pmHistory?.length },
     { key: 'PDM', label: 'Predictive Maintenance', count: history?.pdmReadings?.length },
     { key: 'SPAREPART', label: 'Sparepart & BOM', count: history?.linkedParts?.length },
-    { key: 'DOCS', label: tr('Dokumen Teknis', 'Technical Documents') },
+    { key: 'DOCS', label: tr('Dokumen Teknis', 'Technical Documents'), count: docsCount },
     { key: 'ANALYTICS', label: tr('Performa & Analitik', 'Performance Analytics') },
   ];
 
@@ -798,12 +825,14 @@ export default function EquipmentDetailTabs({
           )}
 
           {activeTab === 'DOCS' && (
-            <EmptyState
-              title={tr('Dokumen Teknis Mesin Belum Diunggah', 'No Technical Documents Uploaded Yet')}
-              description={tr(
-                'Manual operasi, wiring diagram, dan lembar spesifikasi mesin akan tersedia pada tab ini setelah repositori dokumen aset (tabel lampiran teknis) diaktifkan melalui migrasi database terpisah.',
-                'Operation manuals, wiring diagrams, and datasheets will appear here once the asset document attachment table is enabled via an additive database migration.'
-              )}
+            <EquipmentDocumentsPanel
+              kodeEquipment={profile.machine.kode_equipment}
+              equipmentName={profile.machine.equipment}
+              subEquipments={profile.subEquipments}
+              userRole={userRole}
+              isSystemAdmin={isSystemAdmin}
+              currentUserNames={currentUserNames}
+              onCountChanged={setDocsCount}
             />
           )}
 

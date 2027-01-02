@@ -213,6 +213,8 @@ export default function DashboardPage() {
   const [sparepartSubTab, setSparepartSubTab] = useState<SparepartSubTab>('KATALOG');
   const [mesinSubTab, setMesinSubTab] = useState<MesinSubTab>('ASSETS');
   const [selectedEquipmentKode, setSelectedEquipmentKode] = useState<string>('');
+  const [selectedEquipmentTab, setSelectedEquipmentTab] = useState<'OVERVIEW' | 'DOCS'>('OVERVIEW');
+  const [selectedEquipmentTabNonce, setSelectedEquipmentTabNonce] = useState(0);
   const [globalQrOpen, setGlobalQrOpen] = useState(false);
   const [notifCenterOpen, setNotifCenterOpen] = useState(false);
   const [assignPicTarget, setAssignPicTarget] = useState<AssignPicTargetSpk | null>(null);
@@ -726,9 +728,11 @@ export default function DashboardPage() {
       }, 120);
     };
 
-    if (actionId === 'OPEN_EQUIPMENT') {
+    if (actionId === 'OPEN_EQUIPMENT' || actionId === 'OPEN_DOCS_EQ') {
       const kode = String(d.kode_equipment || payload.parsed.code || '');
       if (kode) setSelectedEquipmentKode(kode);
+      setSelectedEquipmentTab(actionId === 'OPEN_DOCS_EQ' ? 'DOCS' : 'OVERVIEW');
+      setSelectedEquipmentTabNonce((n) => n + 1);
       setMesinSubTab('HISTORY');
       handleSelectSection('mesin');
       return;
@@ -2228,8 +2232,11 @@ export default function DashboardPage() {
           ) : mesinSubTab === 'HISTORY' ? (
             <EquipmentDetailTabs
               initialKode={selectedEquipmentKode}
+              initialTab={selectedEquipmentTab}
+              initialTabNonce={selectedEquipmentTabNonce}
               userRole={currentUser.role_akses}
               isSystemAdmin={Boolean(currentUser.is_system_admin)}
+              currentUserNames={[currentUser.nama_panggilan, currentUser.nama_karyawan].filter(Boolean)}
               onOpenSpk={handleOpenSpkByNo}
               onOpenTrend={(kodeTask) => setTrendKodeTask(kodeTask)}
               onOpenQrLabel={() => setMesinSubTab('QR_LABELS')}
