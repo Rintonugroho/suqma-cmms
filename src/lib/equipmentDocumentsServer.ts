@@ -326,6 +326,32 @@ export async function abortNextcloudChunks(uploadId: string): Promise<void> {
   }).catch(() => {});
 }
 
+export async function streamDocFromNextcloud(relativePath: string): Promise<{
+  ok: boolean;
+  status: number;
+  stream?: ReadableStream<Uint8Array> | null;
+  contentType?: string;
+  contentLength?: string | null;
+}> {
+  const safePath = sanitizeRelativePath(relativePath);
+  const url = buildDocsDavUrl(safePath, false);
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: getAuthHeader(),
+      'Accept-Encoding': 'identity',
+    },
+    signal: AbortSignal.timeout(45000),
+  });
+  if (!res.ok) {
+    return { ok: false, status: res.status };
+  }
+  const ct = res.headers.get('content-type') || inferDocMimeFromPath(safePath);
+  const hasEncoding = Boolean(res.headers.get('content-encoding'));
+  const contentLength = hasEncoding ? null : res.headers.get('content-length');
+  return { ok: true, status: res.status, stream: res.body, contentType: ct, contentLength };
+}
+
 export async function downloadDocFromNextcloud(relativePath: string): Promise<{
   ok: boolean;
   status: number;

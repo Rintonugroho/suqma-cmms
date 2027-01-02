@@ -13,9 +13,9 @@ import {
 } from '@/lib/equipmentDocuments';
 import {
   deleteDocFromNextcloud,
-  downloadDocFromNextcloud,
   ensureEquipmentDocumentsTable,
   inferDocMimeFromPath,
+  streamDocFromNextcloud,
 } from '@/lib/equipmentDocumentsServer';
 
 const ALLOWED_SERVE_MIMES = new Set([
@@ -79,8 +79,8 @@ export async function GET(
       return NextResponse.json({ error: 'File dokumen tidak tersedia di Nextcloud.' }, { status: 404 });
     }
 
-    const dl = await downloadDocFromNextcloud(String(doc.storage_path));
-    if (!dl.ok || !dl.buffer) {
+    const dl = await streamDocFromNextcloud(String(doc.storage_path));
+    if (!dl.ok || !dl.stream) {
       return NextResponse.json(
         { error: 'Gagal mengambil file dokumen dari Nextcloud.' },
         { status: dl.status === 404 ? 404 : 502 }
@@ -97,18 +97,40 @@ export async function GET(
 
     const forceDownload = req.nextUrl.searchParams.get('download') === '1';
     const isOfficeFile = safeMime.includes('officedocument');
+    const isPdf = safeMime === 'application/pdf';
+    const isImage = safeMime.startsWith('image/');
     const dispMode = forceDownload || isOfficeFile ? 'attachment' : 'inline';
     const fileName = safeDispositionName(String(doc.file_name || `doc_${idDoc}`));
+    const asciiFileName = fileName.replace(/[^\x20-\x7E]/g, '_') || 'document';
+    const encodedFileName = encodeURIComponent(fileName);
 
-    return new NextResponse(dl.buffer, {
+    // Penting: Jangan gunakan "CSP: sandbox" atau "default-src 'none'" pada PDF inline,
+    // karena Chromium/Edge PDF Viewer memblokir render PDF pada navigasi tab baru (top-level).
+    // X-Content-Type-Options: nosniff memastikan browser tidak pernah mengeksekusi PDF sebagai HTML.
+    const cspHeader =
+      dispMode === 'attachment'
+        ? "default-src 'none'; sandbox"
+        : isPdf
+          ? "frame-ancestors 'self'"
+          : isImage
+            ? "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; frame-ancestors 'self'"
+            : "default-src 'none'; sandbox";
+
+    const headers: Record<string, string> = {
+      'Content-Type': safeMime,
+      'Content-Disposition': `${dispMode}; filename="${asciiFileName}"; filename*=UTF-8''${encodedFileName}`,
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'SAMEORIGIN',
+      'Content-Security-Policy': cspHeader,
+      'Cache-Control': 'private, max-age=300',
+    };
+    if (dl.contentLength) {
+      headers['Content-Length'] = dl.contentLength;
+    }
+
+    return new NextResponse(dl.stream, {
       status: 200,
-      headers: {
-        'Content-Type': safeMime,
-        'Content-Disposition': `${dispMode}; filename="${fileName}"`,
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox",
-        'Cache-Control': 'private, max-age=300',
-      },
+      headers,
     });
   } catch (err) {
     console.error('GET /api/machines/[kode]/documents/[docId] error:', err);

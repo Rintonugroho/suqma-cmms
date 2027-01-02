@@ -141,6 +141,7 @@ export default function EquipmentDocumentsPanel({
 
   // Preview Modal
   const [previewDoc, setPreviewDoc] = useState<EquipmentDocumentRow | null>(null);
+  const [previewExpanded, setPreviewExpanded] = useState(false);
 
   const onCountChangedRef = useRef(onCountChanged);
   useEffect(() => {
@@ -1363,15 +1364,24 @@ export default function EquipmentDocumentsPanel({
       {/* ================================================================= */}
       {previewDoc && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 md:p-6"
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 ${
+            previewExpanded ? 'p-0' : 'p-3 md:p-6'
+          }`}
           role="dialog"
           aria-modal="true"
           aria-label={previewDoc.title}
-          onClick={() => setPreviewDoc(null)}
+          onClick={() => {
+            setPreviewDoc(null);
+            setPreviewExpanded(false);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl"
+            className={`flex flex-col overflow-hidden border border-[#CBD5E1] bg-white shadow-2xl ${
+              previewExpanded
+                ? 'h-screen w-screen rounded-none border-0'
+                : 'h-[88vh] w-full max-w-5xl rounded-2xl'
+            }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-slate-50 px-4 py-2.5">
               <div className="min-w-0">
@@ -1385,6 +1395,13 @@ export default function EquipmentDocumentsPanel({
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewExpanded((v) => !v)}
+                  className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] hover:bg-slate-100"
+                >
+                  {previewExpanded ? tr('Perkecil', 'Restore') : tr('Layar Penuh', 'Fullscreen')}
+                </button>
                 <a
                   href={getDocProxyUrl(previewDoc, false)}
                   target="_blank"
@@ -1402,7 +1419,10 @@ export default function EquipmentDocumentsPanel({
                 </a>
                 <button
                   type="button"
-                  onClick={() => setPreviewDoc(null)}
+                  onClick={() => {
+                    setPreviewDoc(null);
+                    setPreviewExpanded(false);
+                  }}
                   className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#CBD5E1] bg-white text-xs font-bold text-[#334155]"
                 >
                   ✕
